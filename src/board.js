@@ -1,0 +1,618 @@
+const MIN_SCALE = 0.05;
+const MAX_SCALE = 6;
+const DRAG_THRESHOLD = 4;
+const ARROW_DIRECTIONS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+const GRID_CORNERS = {
+  nw: { x: -1, y: -1, label: 'top left' },
+  ne: { x: 1, y: -1, label: 'top right' },
+  sw: { x: -1, y: 1, label: 'bottom left' },
+  se: { x: 1, y: 1, label: 'bottom right' },
+};
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function snapToAxis(value, origin, cellSize, min, max) {
+  const firstCell = Math.ceil((min - origin) / cellSize);
+  const lastCell = Math.floor((max - origin) / cellSize);
+
+  if (firstCell > lastCell) return clamp(value, min, max);
+
+  const cell = clamp(Math.round((value - origin) / cellSize), firstCell, lastCell);
+  return origin + cell * cellSize;
+}
+
+function isBoardControl(target) {
+  return target instanceof Element && Boolean(target.closest(
+    '[data-board-ui], button:not(.board-token), input, label, select, textarea, a',
+  ));
+}
+
+function gridCellOrigin(value, offset, size) {
+  return offset + Math.floor((value - offset) / size) * size;
+}
+
+function gridHandleAxis(start, size, viewportSize) {
+  const inset = Math.min(20, viewportSize / 4);
+  const gap = Math.min(20, (viewportSize - inset * 2) / 2);
+  const center = clamp(start + size / 2, inset + gap, viewportSize - inset - gap);
+  return [
+    clamp(start, inset, center - gap),
+    center,
+    clamp(start + size, center + gap, viewportSize - inset),
+  ];
+}
+
+function gridOffsetNear(boundary, offset, size) {
+  return boundary - Math.round((boundary - offset) / size) * size;
+}
+
+function createGridEditor({ layer, onAdjust, getFrame, getPoint, canStart }) {
+  let cell;
+  let gesture;
+  const outline = document.createElement('div');
+  outline.className = 'grid-edit-cell';
+  outline.setAttribute('aria-hidden', 'true');
+  const moveHandle = makeHandle();
+  const resizeHandles = new Map(Object.entries(GRID_CORNERS).map(([name, corner]) => [name, makeHandle(corner, name)]));
+  layer.append(outline, moveHandle, ...resizeHandles.values());
+
+  function place(element, x, y) {
+    element.style.left = `${x}px`;
+    element.style.top = `${y}px`;
+  }
+
+  function render() {
+    const { active, grid, map, scale, x, y, width, height } = getFrame();
+    layer.hidden = !active || !grid || !width || !height;
+    if (layer.hidden) return;
+
+    const { size, offsetX, offsetY } = grid;
+    const left = clamp(-x / scale, 0, map.width);
+    const right = clamp((width - x) / scale, 0, map.width);
+    const top = clamp(-y / scale, 0, map.height);
+    const bottom = clamp((height - y) / scale, 0, map.height);
+
+    if (!gesture) {
+      const pinned = {
+        x: gridCellOrigin((cell?.x ?? NaN) + size / 2, offsetX, size),
+        y: gridCellOrigin((cell?.y ?? NaN) + size / 2, offsetY, size),
+      };
+      const centerX = pinned.x + size / 2;
+      const centerY = pinned.y + size / 2;
+      cell = centerX >= left && centerX <= right && centerY >= top && centerY <= bottom
+        ? pinned
+        : { x: gridCellOrigin((left + right) / 2, offsetX, size), y: gridCellOrigin((top + bottom) / 2, offsetY, size) };
+    }
+
+    const screenX = x + cell.x * scale;
+    const screenY = y + cell.y * scale;
+    const screenSize = size * scale;
+    place(outline, screenX, screenY);
+    outline.style.width = `${screenSize}px`;
+    outline.style.height = `${screenSize}px`;
+
+    // Keep targets usable even when the square is smaller than a hit target or extends beyond the view.
+    const handleX = gridHandleAxis(screenX, screenSize, width);
+    const handleY = gridHandleAxis(screenY, screenSize, height);
+    place(moveHandle, handleX[1], handleY[1]);
+    for (const [name, button] of resizeHandles) {
+      const { x: horizontal, y: vertical } = GRID_CORNERS[name];
+      place(button, handleX[horizontal + 1], handleY[vertical + 1]);
+    }
+  }
+
+  function adjust(start, dx, dy) {
+    const { grid, origin, corner } = start;
+    let patch = { size: grid.size, offsetX: grid.offsetX + dx, offsetY: grid.offsetY + dy };
+    if (corner) {
+      const size = clamp(grid.size + (corner.x * dx + corner.y * dy) / 2, 8, 512);
+      const delta = grid.size - size;
+      cell = { x: origin.x + (corner.x < 0 ? delta : 0), y: origin.y + (corner.y < 0 ? delta : 0) };
+      patch = { size, offsetX: gridOffsetNear(cell.x, grid.offsetX, size), offsetY: gridOffsetNear(cell.y, grid.offsetY, size) };
+    } else {
+      cell = { x: origin.x + dx, y: origin.y + dy };
+    }
+    onAdjust(patch);
+  }
+
+  function finish(revert = false) {
+    if (!gesture) return;
+    const { button, pointerId, origin, grid, moved } = gesture;
+    gesture = undefined;
+    delete layer.dataset.gridEditDragging;
+    if (button.hasPointerCapture(pointerId)) button.releasePointerCapture(pointerId);
+    if (revert && moved) {
+      cell = origin;
+      const { size, offsetX, offsetY } = grid;
+      onAdjust({ size, offsetX, offsetY });
+    }
+    render();
+  }
+
+  function updatePointer(event) {
+    if (gesture?.pointerId !== event.pointerId) return;
+    const point = getPoint(event);
+    const dx = point.x - gesture.start.x;
+    const dy = point.y - gesture.start.y;
+    gesture.moved ||= Math.hypot(dx, dy) * getFrame().scale >= 2;
+    if (gesture.moved) adjust(gesture, dx, dy);
+  }
+
+  function makeHandle(corner, name) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = corner ? 'grid-edit-resize' : 'grid-edit-move';
+    if (corner) button.dataset.corner = name;
+    button.setAttribute('aria-label', corner ? `Resize grid from ${corner.label} corner` : 'Move grid');
+    button.addEventListener('pointerdown', (event) => {
+      const { grid } = getFrame();
+      if (event.button !== 0 || gesture || layer.hidden || !canStart()) return;
+      event.preventDefault();
+      gesture = { button, pointerId: event.pointerId, start: getPoint(event), grid: { ...grid }, origin: { ...cell }, corner };
+      layer.dataset.gridEditDragging = name ?? 'move';
+      button.focus({ preventScroll: true });
+      button.setPointerCapture(event.pointerId);
+    });
+    button.addEventListener('lostpointercapture', (event) => {
+      if (gesture?.button === button && gesture.pointerId === event.pointerId && !button.hasPointerCapture(event.pointerId)) {
+        finish(true);
+      }
+    });
+    button.addEventListener('keydown', (event) => {
+      const direction = ARROW_DIRECTIONS[event.key];
+      if (!Array.isArray(direction) || event.ctrlKey || event.metaKey || event.altKey || gesture) return;
+      event.preventDefault();
+      const { grid } = getFrame();
+      const step = (event.shiftKey ? 10 : 1) * (corner ? 2 : 1);
+      adjust({ grid, origin: { ...cell }, corner }, direction[0] * step, direction[1] * step);
+    });
+    return button;
+  }
+
+  // Follow the gesture even when the moving handle leaves the pointer's hit target.
+  window.addEventListener('pointermove', updatePointer, true);
+  window.addEventListener('pointerup', (event) => {
+    if (gesture?.pointerId !== event.pointerId) return;
+    updatePointer(event);
+    finish();
+  }, true);
+  window.addEventListener('pointercancel', (event) => {
+    if (gesture?.pointerId === event.pointerId) finish(true);
+  }, true);
+  window.addEventListener('blur', () => finish(true));
+
+  return {
+    render,
+    isDragging: () => Boolean(gesture),
+    reset() {
+      finish();
+      cell = undefined;
+    },
+  };
+}
+
+export function createBoard({
+  viewport, world, mapImage, gridLayer, tokenLayer, alignmentLayer,
+  gridEditLayer, onGridAdjust, onTokenMove, onSelect, onAlignPoint, onZoom, onPointer,
+}) {
+  let state;
+  let renderedMap;
+  let mode = 'select';
+  let action;
+  let scale = 1;
+  let fitView = true;
+  let minimumScale = MIN_SCALE;
+  let viewX = 0;
+  let viewY = 0;
+  let viewportWidth = 0;
+  let viewportHeight = 0;
+  const tokenElements = new Map();
+  const touchPointers = new Map();
+  const gridEditor = gridEditLayer && onGridAdjust ? createGridEditor({
+    layer: gridEditLayer,
+    onAdjust: onGridAdjust,
+    getFrame: () => ({
+      active: mode === 'grid-edit', grid: state?.grid, map: state?.map,
+      scale, x: viewX, y: viewY, width: viewportWidth, height: viewportHeight,
+    }),
+    getPoint: (event) => mapPoint(localPoint(event)),
+    canStart: () => !action,
+  }) : null;
+
+  function localPoint(event) {
+    const rect = viewport.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function mapPoint(point) {
+    return { x: (point.x - viewX) / scale, y: (point.y - viewY) / scale };
+  }
+
+  function nearMap(point) {
+    return point.x >= 0 && point.x <= state.map.width && point.y >= 0 && point.y <= state.map.height;
+  }
+
+  function drawView() {
+    world.style.transform = `translate(${viewX}px, ${viewY}px) scale(${scale})`;
+    world.style.setProperty('--board-scale', scale);
+    gridEditor?.render();
+  }
+
+  function constrainView() {
+    const width = state.map.width * scale;
+    const height = state.map.height * scale;
+    const marginX = Math.min(60, width / 2, viewportWidth / 2);
+    const marginY = Math.min(60, height / 2, viewportHeight / 2);
+    viewX = clamp(viewX, marginX - width, viewportWidth - marginX);
+    viewY = clamp(viewY, marginY - height, viewportHeight - marginY);
+  }
+
+  function fit() {
+    if (!state || !viewport.clientWidth || !viewport.clientHeight) return;
+
+    fitView = true;
+    viewportWidth = viewport.clientWidth;
+    viewportHeight = viewport.clientHeight;
+    const padding = Math.min(64, viewportWidth * 0.11, viewportHeight * 0.11);
+    scale = Math.min(
+      (viewportWidth - padding * 2) / state.map.width,
+      (viewportHeight - padding * 2) / state.map.height,
+      MAX_SCALE,
+    );
+    minimumScale = Math.min(MIN_SCALE, scale);
+    viewX = (viewportWidth - state.map.width * scale) / 2;
+    viewY = (viewportHeight - state.map.height * scale) / 2;
+    drawView();
+    onZoom?.(scale);
+  }
+
+  function applyZoom(nextScale, anchor, mapAnchor = mapPoint(anchor)) {
+    fitView = false;
+    scale = clamp(nextScale, minimumScale, MAX_SCALE);
+    viewX = anchor.x - mapAnchor.x * scale;
+    viewY = anchor.y - mapAnchor.y * scale;
+    constrainView();
+    drawView();
+    onZoom?.(scale);
+  }
+
+  function zoomBy(factor) {
+    if (!state) return;
+    applyZoom(scale * factor, { x: viewportWidth / 2, y: viewportHeight / 2 });
+  }
+
+  function centerOn(x, y) {
+    if (!state) return;
+    fitView = false;
+    viewX = viewportWidth / 2 - x * scale;
+    viewY = viewportHeight / 2 - y * scale;
+    constrainView();
+    drawView();
+  }
+
+  function boundedTokenPoint(token, x, y) {
+    const { grid, map } = state;
+    const radius = token.size * grid.size / 2;
+    const minX = Math.min(radius, map.width / 2);
+    const minY = Math.min(radius, map.height / 2);
+    const maxX = map.width - minX;
+    const maxY = map.height - minY;
+
+    if (!grid.snap) return { x: clamp(x, minX, maxX), y: clamp(y, minY, maxY) };
+
+    return {
+      x: snapToAxis(x, grid.offsetX + radius, grid.size, minX, maxX),
+      y: snapToAxis(y, grid.offsetY + radius, grid.size, minY, maxY),
+    };
+  }
+
+  function positionToken(element, x, y) {
+    element.style.left = `${x}px`;
+    element.style.top = `${y}px`;
+  }
+
+  function findMovableToken(id) {
+    return state.tokens.find((token) => token.id === id && token.movable !== false);
+  }
+
+  function createTokenElement(id) {
+    const element = document.createElement('button');
+    const art = document.createElement('span');
+    const label = document.createElement('span');
+    element.type = 'button';
+    element.className = 'board-token';
+    element.dataset.tokenId = id;
+    art.className = 'board-token-art';
+    label.className = 'board-token-label';
+    art.setAttribute('aria-hidden', 'true');
+    label.setAttribute('aria-hidden', 'true');
+    element.append(art, label);
+    element.addEventListener('click', (event) => {
+      if (event.detail === 0 && mode === 'select') onSelect?.(id);
+    });
+    element.addEventListener('keydown', (event) => {
+      if (mode !== 'select' || event.ctrlKey || event.metaKey || event.altKey) return;
+      const direction = ARROW_DIRECTIONS[event.key];
+      if (!Array.isArray(direction)) return;
+      event.preventDefault();
+      if (!findMovableToken(id)) return;
+      onSelect?.(id);
+      const token = findMovableToken(id);
+      if (!token) return;
+
+      const step = (state.grid.snap ? state.grid.size : state.grid.size / 4) * (event.shiftKey ? 4 : 1);
+      const next = boundedTokenPoint(token, token.x + direction[0] * step, token.y + direction[1] * step);
+      onTokenMove?.(id, next.x, next.y);
+    });
+    return { element, art, label, image: null };
+  }
+
+  function renderToken(token) {
+    let node = tokenElements.get(token.id);
+    if (!node) {
+      node = createTokenElement(token.id);
+      tokenElements.set(token.id, node);
+      tokenLayer.append(node.element);
+    }
+
+    const { element, art, label } = node;
+    const isSelected = token.id === state.selectedTokenId;
+    const isLocked = token.movable === false;
+    const isDragging = action?.type === 'token' && action.id === token.id && action.moved;
+    element.classList.toggle('is-selected', isSelected);
+    element.classList.toggle('is-locked', isLocked);
+    element.classList.toggle('is-dragging', Boolean(isDragging));
+    element.style.setProperty('--token-size', `${token.size * state.grid.size}px`);
+    element.style.setProperty('--token-color', token.color || '#529d8a');
+    element.setAttribute('aria-label', token.name);
+    element.setAttribute('aria-pressed', String(isSelected));
+    if (isLocked) element.setAttribute('aria-description', 'Movement locked');
+    else element.removeAttribute('aria-description');
+    element.title = isLocked ? `${token.name} (movement locked)` : token.name;
+    element.tabIndex = mode === 'select' ? 0 : -1;
+    if (label.textContent !== token.name) label.textContent = token.name;
+
+    if (token.image) {
+      if (!node.image) {
+        node.image = document.createElement('img');
+        node.image.alt = '';
+        node.image.draggable = false;
+        art.replaceChildren(node.image);
+      }
+      if (node.image.getAttribute('src') !== token.image) node.image.src = token.image;
+    } else {
+      node.image = null;
+      const initials = token.name.trim().split(/\s+/u).slice(0, 2).map((word) => Array.from(word)[0]).join('');
+      const badge = initials.toUpperCase() || '?';
+      if (art.textContent !== badge) art.textContent = badge;
+    }
+
+    const point = isDragging ? action.preview : token;
+    positionToken(element, point.x, point.y);
+  }
+
+  function render(nextState) {
+    state = nextState;
+    const { map, grid, tokens, alignmentPoints } = state;
+    const mapChanged = renderedMap?.url !== map.url || renderedMap?.width !== map.width || renderedMap?.height !== map.height;
+    renderedMap = map;
+    world.style.width = `${map.width}px`;
+    world.style.height = `${map.height}px`;
+
+    if (mapImage.getAttribute('src') !== map.url) {
+      if (map.url) mapImage.src = map.url;
+      else mapImage.removeAttribute('src');
+    }
+    mapImage.hidden = !map.url;
+    mapImage.draggable = false;
+
+    gridLayer.hidden = !grid.visible;
+    gridLayer.style.backgroundImage = 'linear-gradient(to right, var(--grid-color, #dceadd) 1px, transparent 1px), linear-gradient(to bottom, var(--grid-color, #dceadd) 1px, transparent 1px)';
+    gridLayer.style.backgroundSize = `${grid.size}px ${grid.size}px`;
+    gridLayer.style.backgroundPosition = `${grid.offsetX}px ${grid.offsetY}px`;
+    gridLayer.style.opacity = grid.opacity;
+
+    if (action?.type === 'token' && (mapChanged || !findMovableToken(action.id))) clearAction();
+    const tokenIds = new Set(tokens.map((token) => token.id));
+    for (const [id, node] of tokenElements) {
+      if (!tokenIds.has(id)) {
+        node.element.remove();
+        tokenElements.delete(id);
+      }
+    }
+    for (const token of tokens) renderToken(token);
+
+    alignmentLayer.replaceChildren(...(alignmentPoints || []).map((point, index) => {
+      const marker = document.createElement('span');
+      marker.className = 'board-alignment-point';
+      marker.style.left = `${point.x ?? point[0]}px`;
+      marker.style.top = `${point.y ?? point[1]}px`;
+      marker.textContent = index + 1;
+      return marker;
+    }));
+
+    if (mapChanged) {
+      gridEditor?.reset();
+      fit();
+    } else {
+      gridEditor?.render();
+    }
+  }
+
+  function clearAction() {
+    if (action?.type === 'token') {
+      const token = state.tokens.find((item) => item.id === action.id);
+      const node = tokenElements.get(action.id);
+      node?.element.classList.remove('is-dragging');
+      if (token && node) positionToken(node.element, token.x, token.y);
+    }
+    action = undefined;
+    viewport.classList.remove('is-panning');
+  }
+
+  function setMode(nextMode) {
+    const alignMode = ['align', 'grid', 'alignment'].includes(nextMode);
+    const resolvedMode = alignMode ? 'align' : ['pan', 'grid-edit'].includes(nextMode) ? nextMode : 'select';
+    if (mode !== resolvedMode) {
+      if (action) clearAction();
+      gridEditor?.reset();
+    }
+    mode = resolvedMode;
+    viewport.dataset.mode = mode;
+    for (const node of tokenElements.values()) node.element.tabIndex = mode === 'select' ? 0 : -1;
+    gridEditor?.render();
+  }
+
+  function pinchFrame() {
+    const [first, second] = touchPointers.values();
+    return {
+      center: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
+      distance: Math.max(1, Math.hypot(first.x - second.x, first.y - second.y)),
+    };
+  }
+
+  viewport.addEventListener('pointerdown', (event) => {
+    if (!state || gridEditor?.isDragging() || isBoardControl(event.target) || event.button > 1) return;
+    const point = localPoint(event);
+    const pointerId = event.pointerId;
+
+    if (event.pointerType === 'touch') {
+      touchPointers.set(pointerId, point);
+      if (touchPointers.size >= 2) {
+        clearAction();
+        const { center, distance } = pinchFrame();
+        action = { type: 'pinch', scale, distance, anchor: mapPoint(center) };
+        viewport.setPointerCapture(pointerId);
+        return;
+      }
+    }
+    if (action) return;
+
+    const tokenElement = event.target instanceof Element ? event.target.closest('.board-token') : null;
+    const token = state.tokens.find((item) => item.id === tokenElement?.dataset.tokenId);
+    const canSelect = mode === 'select' && event.button === 0;
+    if (mode === 'align' && event.button === 0) {
+      action = { type: 'align', pointerId, start: point, origin: { x: viewX, y: viewY } };
+    } else if (canSelect && token && token.movable !== false) {
+      action = { type: 'token', pointerId, id: token.id, start: point, origin: { x: token.x, y: token.y } };
+      tokenElement.focus({ preventScroll: true });
+      onSelect?.(token.id);
+    } else {
+      action = {
+        type: 'pan', pointerId, start: point, origin: { x: viewX, y: viewY },
+        selectOnClick: canSelect ? token?.id ?? null : undefined,
+      };
+      if (canSelect && token) tokenElement.focus({ preventScroll: true });
+    }
+
+    viewport.setPointerCapture(pointerId);
+    if (event.button === 1) event.preventDefault();
+  });
+
+  viewport.addEventListener('pointermove', (event) => {
+    if (!state) return;
+    const point = localPoint(event);
+    if (touchPointers.has(event.pointerId)) touchPointers.set(event.pointerId, point);
+
+    if (action?.type === 'pinch' && touchPointers.size >= 2) {
+      const { center, distance } = pinchFrame();
+      applyZoom(action.scale * distance / action.distance, center, action.anchor);
+      return;
+    }
+
+    if (action?.pointerId === event.pointerId) {
+      const dx = point.x - action.start.x;
+      const dy = point.y - action.start.y;
+      action.moved ||= Math.hypot(dx, dy) >= DRAG_THRESHOLD;
+
+      if ((action.type === 'pan' || action.type === 'align') && action.moved) {
+        fitView = false;
+        viewX = action.origin.x + dx;
+        viewY = action.origin.y + dy;
+        constrainView();
+        drawView();
+        viewport.classList.add('is-panning');
+      }
+
+      if (action.type === 'token' && action.moved) {
+        const token = findMovableToken(action.id);
+        const node = tokenElements.get(action.id);
+        if (token && node) {
+          action.preview = boundedTokenPoint(token, action.origin.x + dx / scale, action.origin.y + dy / scale);
+          positionToken(node.element, action.preview.x, action.preview.y);
+          node.element.classList.add('is-dragging');
+        }
+      }
+    }
+
+    const coordinates = mapPoint(point);
+    if (nearMap(coordinates)) onPointer?.(coordinates.x, coordinates.y);
+    else onPointer?.(null, null);
+  });
+
+  function finishPointer(event, cancelled = false) {
+    touchPointers.delete(event.pointerId);
+    if (action?.type === 'pinch') {
+      if (touchPointers.size === 1) {
+        const [pointerId, start] = touchPointers.entries().next().value;
+        action = { type: 'pan', pointerId, start, origin: { x: viewX, y: viewY }, moved: true };
+      } else if (!touchPointers.size) {
+        clearAction();
+      }
+      return;
+    }
+    if (action?.pointerId !== event.pointerId) return;
+
+    const completed = action;
+    clearAction();
+    if (cancelled) return;
+
+    if (completed.type === 'token' && completed.preview) {
+      if (findMovableToken(completed.id)) onTokenMove?.(completed.id, completed.preview.x, completed.preview.y);
+    } else if (completed.type === 'align' && !completed.moved) {
+      const point = mapPoint(localPoint(event));
+      if (nearMap(point)) onAlignPoint?.(point.x, point.y);
+    } else if (completed.type === 'pan' && !completed.moved) {
+      const id = completed.selectOnClick;
+      if (id === null || state.tokens.some((token) => token.id === id)) onSelect?.(id);
+    }
+  }
+
+  viewport.addEventListener('pointerup', (event) => finishPointer(event));
+  viewport.addEventListener('pointercancel', (event) => finishPointer(event, true));
+  viewport.addEventListener('lostpointercapture', (event) => {
+    if (touchPointers.has(event.pointerId) || action?.pointerId === event.pointerId) finishPointer(event, true);
+  });
+  viewport.addEventListener('pointerleave', () => onPointer?.(null, null));
+  viewport.addEventListener('wheel', (event) => {
+    const onGridEditor = mode === 'grid-edit' && gridEditLayer?.contains(event.target);
+    if (!state || action || gridEditor?.isDragging() || (isBoardControl(event.target) && !onGridEditor)) return;
+    event.preventDefault();
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewportHeight : 1;
+    const delta = clamp(event.deltaY * unit, -400, 400);
+    applyZoom(scale * Math.exp(-delta * 0.0018), localPoint(event));
+  }, { passive: false });
+
+  const observer = new ResizeObserver(() => {
+    if (!state) return;
+    const width = viewport.clientWidth;
+    const height = viewport.clientHeight;
+    if (!width || !height || (width === viewportWidth && height === viewportHeight)) return;
+    if (fitView || !viewportWidth || !viewportHeight) {
+      fit();
+      return;
+    }
+    viewX += (width - viewportWidth) / 2;
+    viewY += (height - viewportHeight) / 2;
+    viewportWidth = width;
+    viewportHeight = height;
+    constrainView();
+    drawView();
+  });
+  observer.observe(viewport);
+  setMode('select');
+
+  return { render, fit, zoomBy, setMode, centerOn, positionWithinMap: boundedTokenPoint };
+}

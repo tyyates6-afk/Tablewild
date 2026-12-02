@@ -1,0 +1,10 @@
+{
+  "name": "tablewild",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js && node --check src/app.js && node --check src/board.js && node --check src/dice.js && node --check src/storage.js"
+  }
+}

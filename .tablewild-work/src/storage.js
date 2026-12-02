@@ -1,0 +1,346 @@
+const DATABASE_NAME = 'ultimate-vtt';
+const DATABASE_VERSION = 2;
+const LEGACY_STORE = 'tables';
+const CAMPAIGN_STORE = 'campaigns';
+const TABLE_KEY = 'current';
+const INITIALIZED_KEY = 'campaigns-initialized';
+const CAMPAIGN_NAME_LIMIT = 80;
+const BACKUP_FORMAT = 'ultimate-vtt-table';
+const BACKUP_VERSION = 1;
+const MAP_KINDS = new Set(['demo', 'blank', 'upload']);
+const GENERIC_MAP_NAMES = new Set(['ashenwatch ruins', 'imported map', 'blank map', 'untitled map']);
+const IMAGE_TYPES = new Set([
+  'image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif',
+]);
+const ROLL_MODES = new Set(['normal', 'advantage', 'disadvantage']);
+
+let databasePromise;
+
+function openDatabase() {
+  return new Promise((resolve, reject) => {
+    let request;
+    try {
+      request = globalThis.indexedDB?.open(DATABASE_NAME, DATABASE_VERSION);
+    } catch (error) {
+      reject(new Error('This browser could not open local table storage.', { cause: error }));
+      return;
+    }
+    if (!request) {
+      reject(new Error('Local table storage is unavailable in this browser.'));
+      return;
+    }
+
+    let blocked = false;
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains(LEGACY_STORE)) {
+        database.createObjectStore(LEGACY_STORE);
+      }
+      if (!database.objectStoreNames.contains(CAMPAIGN_STORE)) {
+        database.createObjectStore(CAMPAIGN_STORE, { keyPath: 'id' });
+      }
+    };
+    request.onblocked = () => {
+      blocked = true;
+      reject(new Error('Close other VTT tabs to unlock local table storage.'));
+    };
+    request.onerror = () => {
+      reject(new Error('This browser could not open local table storage.', { cause: request.error }));
+    };
+    request.onsuccess = () => {
+      const database = request.result;
+      if (blocked) {
+        database.close();
+        return;
+      }
+      database.onversionchange = () => {
+        database.close();
+        databasePromise = undefined;
+      };
+      database.onclose = () => {
+        databasePromise = undefined;
+      };
+      resolve(database);
+    };
+  });
+}
+
+function getDatabase() {
+  databasePromise ??= openDatabase().catch((error) => {
+    databasePromise = undefined;
+    throw error;
+  });
+  return databasePromise;
+}
+
+async function transact(stores, mode, start) {
+  const database = await getDatabase();
+  const message = mode === 'readwrite'
+    ? 'This browser could not save the table.'
+    : 'This browser could not load the saved table.';
+
+  return new Promise((resolve, reject) => {
+    let transaction;
+    let result;
+    let failure;
+    function observe(request, onSuccess = (value) => value) {
+      request.onsuccess = () => {
+        try {
+          result = onSuccess(request.result);
+        } catch (error) {
+          failure = error;
+          transaction.abort();
+        }
+      };
+    }
+
+    try {
+      transaction = database.transaction(stores, mode);
+      transaction.oncomplete = () => resolve(result);
+      transaction.onabort = () => {
+        reject(failure ?? new Error(message, { cause: transaction.error }));
+      };
+      start(transaction, observe);
+    } catch (error) {
+      transaction?.abort();
+      reject(new Error(message, { cause: error }));
+    }
+  });
+}
+
+export async function loadTable() {
+  const snapshot = await transact(LEGACY_STORE, 'readonly', (transaction, observe) => {
+    observe(transaction.objectStore(LEGACY_STORE).get(TABLE_KEY));
+  });
+  return snapshot ?? null;
+}
+
+export async function saveTable(snapshot) {
+  await transact(LEGACY_STORE, 'readwrite', (transaction, observe) => {
+    observe(transaction.objectStore(LEGACY_STORE).put(snapshot, TABLE_KEY));
+  });
+}
+
+function mapKindFor(table) {
+  return table.mapKind ?? (table.mapFile ? 'upload' : 'demo');
+}
+
+function makeCampaign(name, table) {
+  const title = typeof name === 'string' ? name.trim() : '';
+  if (!title || title.length > CAMPAIGN_NAME_LIMIT) {
+    throw new Error(`Enter a campaign name of 1 to ${CAMPAIGN_NAME_LIMIT} characters.`);
+  }
+  if (!isRecord(table)) throw new Error('The campaign needs a valid table.');
+
+  const now = Date.now();
+  return {
+    id: crypto.randomUUID(),
+    name: title,
+    createdAt: now,
+    updatedAt: now,
+    table: { ...table, mapKind: mapKindFor(table) },
+  };
+}
+
+export async function initializeCampaigns({ name, table }) {
+  return transact([LEGACY_STORE, CAMPAIGN_STORE], 'readwrite', (transaction, observe) => {
+    const legacy = transaction.objectStore(LEGACY_STORE);
+    const campaigns = transaction.objectStore(CAMPAIGN_STORE);
+    observe(legacy.get(INITIALIZED_KEY), (id) => {
+      if (id !== undefined) return id;
+
+      observe(legacy.get(TABLE_KEY), (snapshot) => {
+        const mapName = typeof snapshot?.mapName === 'string' ? snapshot.mapName.trim() : '';
+        const title = mapName && !GENERIC_MAP_NAMES.has(mapName.toLowerCase())
+          ? mapName.slice(0, CAMPAIGN_NAME_LIMIT)
+          : name;
+        const campaign = makeCampaign(title, snapshot ?? table);
+        campaigns.add(campaign);
+        legacy.put(campaign.id, INITIALIZED_KEY);
+        return campaign.id;
+      });
+    });
+  });
+}
+
+export async function listCampaigns() {
+  const campaigns = await transact(CAMPAIGN_STORE, 'readonly', (transaction, observe) => {
+    observe(transaction.objectStore(CAMPAIGN_STORE).getAll());
+  });
+  campaigns.sort((first, second) => second.updatedAt - first.updatedAt || second.createdAt - first.createdAt);
+  return campaigns.map(({ id, name, createdAt, updatedAt, table }) => ({
+    id, name, createdAt, updatedAt, mapName: table.mapName ?? null, mapKind: mapKindFor(table),
+  }));
+}
+
+export async function createCampaign(name, table) {
+  const campaign = makeCampaign(name, table);
+  return transact(CAMPAIGN_STORE, 'readwrite', (transaction, observe) => {
+    observe(transaction.objectStore(CAMPAIGN_STORE).add(campaign), () => campaign);
+  });
+}
+
+export async function loadCampaign(id) {
+  const campaign = await transact(CAMPAIGN_STORE, 'readonly', (transaction, observe) => {
+    observe(transaction.objectStore(CAMPAIGN_STORE).get(id));
+  });
+  return campaign ?? null;
+}
+
+export async function patchCampaign(id, patchOrUpdater) {
+  return transact(CAMPAIGN_STORE, 'readwrite', (transaction, observe) => {
+    const campaigns = transaction.objectStore(CAMPAIGN_STORE);
+    observe(campaigns.get(id), (campaign) => {
+      if (!campaign) throw new Error('That campaign could not be found.');
+
+      const patch = typeof patchOrUpdater === 'function' ? patchOrUpdater(campaign.table) : patchOrUpdater;
+      if (patch == null) return campaign;
+      if (!isRecord(patch) || typeof patch.then === 'function') {
+        throw new Error('A campaign update must be a synchronous table patch.');
+      }
+
+      const updated = {
+        ...campaign,
+        table: { ...campaign.table, ...patch },
+        updatedAt: Math.max(Date.now(), campaign.updatedAt + 1),
+      };
+      campaigns.put(updated);
+      return updated;
+    });
+  });
+}
+
+function readDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('The map image could not be read.', { cause: reader.error }));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function parseImageUrl(value, label) {
+  if (typeof value !== 'string') throw new Error(`${label} must be an embedded image.`);
+
+  const comma = value.indexOf(',');
+  if (comma < 0) throw new Error(`${label} must be an embedded image.`);
+  const mimeType = /^data:(image\/[a-z0-9.+-]+);base64$/i.exec(value.slice(0, comma))?.[1].toLowerCase();
+  const base64 = value.slice(comma + 1);
+  if (!IMAGE_TYPES.has(mimeType) || !base64 || base64.length % 4 || !/^[a-z0-9+/]+={0,2}$/i.test(base64)) {
+    throw new Error(`${label} must be a supported embedded image.`);
+  }
+  return { mimeType, base64 };
+}
+
+function restoreMap(value) {
+  if (value == null) return null;
+
+  const { mimeType, base64 } = parseImageUrl(value, 'The map');
+  const decoded = atob(base64);
+  const bytes = new Uint8Array(decoded.length);
+  for (let index = 0; index < decoded.length; index += 1) {
+    bytes[index] = decoded.charCodeAt(index);
+  }
+  return new Blob([bytes], { type: mimeType });
+}
+
+function isRecord(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function inRange(value, minimum, maximum) {
+  return Number.isFinite(value) && value >= minimum && value <= maximum;
+}
+
+function parseGrid(grid) {
+  if (!isRecord(grid)) throw new Error('The table has invalid grid settings.');
+
+  const { size, offsetX, offsetY, visible, snap, opacity } = grid;
+  if (!inRange(size, 8, 512) || !Number.isFinite(offsetX) || !Number.isFinite(offsetY)
+    || typeof visible !== 'boolean' || typeof snap !== 'boolean' || !inRange(opacity, 0, 1)) {
+    throw new Error('The table has invalid grid settings.');
+  }
+
+  return { size, offsetX, offsetY, visible, snap, opacity };
+}
+
+function parseTokens(tokens) {
+  if (!Array.isArray(tokens)) throw new Error('The table has an invalid token list.');
+
+  const identifiers = new Set();
+  return tokens.map((token) => {
+    if (!isRecord(token)) throw new Error('The table contains an invalid token.');
+
+    const { id, name, x, y, color, size, image } = token;
+    if (typeof id !== 'string' || !id.trim() || identifiers.has(id)
+      || typeof name !== 'string' || !name.trim() || !Number.isFinite(x) || !Number.isFinite(y)
+      || typeof color !== 'string' || !/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(color)
+      || !inRange(size, 0.25, 8)) {
+      throw new Error('The table contains an invalid token.');
+    }
+
+    identifiers.add(id);
+    const result = { id, name, x, y, color, size };
+    if (image != null && image !== '') {
+      parseImageUrl(image, `The image for ${name}`);
+      result.image = image;
+    }
+    return result;
+  });
+}
+
+function parseDiceHistory(history) {
+  if (!Array.isArray(history)) throw new Error('The table has an invalid dice history.');
+
+  return history.slice(0, 40).map((roll) => {
+    if (!isRecord(roll)) throw new Error('The table contains an invalid dice roll.');
+
+    const { expression, total, detail, mode, timestamp } = roll;
+    if (typeof expression !== 'string' || !expression.trim() || expression.length > 140
+      || !Number.isSafeInteger(total) || typeof detail !== 'string' || !ROLL_MODES.has(mode)
+      || !Number.isSafeInteger(timestamp) || timestamp < 0) {
+      throw new Error('The table contains an invalid dice roll.');
+    }
+
+    return { expression, total, detail, mode, timestamp };
+  });
+}
+
+function parseContents(contents) {
+  const { mapName = null, grid, tokens, diceHistory } = contents;
+  if (mapName !== null && typeof mapName !== 'string') throw new Error('The table has an invalid map name.');
+
+  const result = { mapName };
+  if (grid !== undefined) result.grid = parseGrid(grid);
+  if (tokens !== undefined) result.tokens = parseTokens(tokens);
+  if (diceHistory !== undefined) result.diceHistory = parseDiceHistory(diceHistory);
+  return result;
+}
+
+export async function exportTable(snapshot) {
+  const contents = parseContents(snapshot);
+  const mapData = snapshot.mapFile ? await readDataUrl(snapshot.mapFile) : null;
+  if (mapData !== null) parseImageUrl(mapData, 'The map');
+
+  return new Blob([JSON.stringify({
+    format: BACKUP_FORMAT,
+    version: BACKUP_VERSION,
+    mapData,
+    ...contents,
+  })], { type: 'application/json' });
+}
+
+export async function importTable(file) {
+  let backup;
+  try {
+    backup = JSON.parse(await file.text());
+  } catch (error) {
+    throw new Error('This file could not be read as a VTT table.', { cause: error });
+  }
+  if (!isRecord(backup) || backup.format !== BACKUP_FORMAT || backup.version !== BACKUP_VERSION) {
+    throw new Error('This file is not a supported VTT table backup.');
+  }
+
+  const contents = parseContents(backup);
+  return { ...contents, mapFile: restoreMap(backup.mapData) };
+}

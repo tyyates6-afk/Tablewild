@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Tablewild is a free virtual tabletop for running maps, tokens, and dice.">
+  <title>Tablewild · Free Virtual Tabletop</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23241b31'/%3E%3Cpath d='m12 3 8 4.5v9L12 21l-8-4.5v-9zM12 3l-5 12h10L12 3m-8 4.5L7 15l5 6 5-6 3-7.5M4 16.5 7 15m10 0 3 1.5' fill='none' stroke='%23c6adff' stroke-width='1.15' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./home.css">
+  <script type="module" src="./src/app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="icon-library" aria-hidden="true">
+    <symbol id="icon-die" viewBox="0 0 24 24"><path d="M12 2.5 21 8v8l-9 5.5L3 16V8Z M12 2.5 6.5 14.5h11L12 2.5m-9 5.5 3.5 6.5L12 21.5l5.5-7L21 8M3 16l3.5-1.5M21 16l-3.5-1.5"/></symbol>
+    <symbol id="icon-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/></symbol>
+    <symbol id="icon-token" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2Z"/></symbol>
+    <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9 3.5v17m6-17v17M3.5 9h17m-17 6h17"/></symbol>
+    <symbol id="icon-select" viewBox="0 0 24 24"><path d="m5 3 14 9-7 1.5-3 7L5 3Z"/></symbol>
+    <symbol id="icon-hand" viewBox="0 0 24 24"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v5a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7l-3.1-4.6a1.5 1.5 0 0 1 2.4-1.8L8 14"/></symbol>
+    <symbol id="icon-fit" viewBox="0 0 24 24"><path d="M9 4H5a1 1 0 0 0-1 1v4m11-5h4a1 1 0 0 1 1 1v4m0 6v4a1 1 0 0 1-1 1h-4m-6 0H5a1 1 0 0 1-1-1v-4"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="icon-upload" viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+    <symbol id="icon-download" viewBox="0 0 24 24"><path d="M12 4v12m-4-4 4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
+    <symbol id="icon-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/></symbol>
+    <symbol id="icon-keyboard" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M6.5 9.5h1m4 0h1m4 0h1m-11 4h1m3 0h7"/></symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m4 15-1 6 6-1L20 9l-5-5L4 15Zm9-9 5 5"/></symbol>
+    <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></symbol>
+    <symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+  </svg>
+
+  <header class="masthead" inert>
+    <div class="brand">
+      <div class="brand-mark"><svg class="icon"><use href="#icon-die"/></svg></div>
+      <div><h1>Tablewild</h1><span>Free virtual tabletop</span></div>
+    </div>
+    <nav class="mast-actions table-actions" id="table-actions" aria-label="Campaign navigation" hidden>
+      <a class="button backup-action" id="campaign-home-link" href="./" title="Campaign home"><svg class="icon"><use href="#icon-folder"/></svg><span>Campaigns</span></a>
+      <span id="table-mode" class="table-mode"></span>
+      <a class="button backup-action" id="player-window" target="_blank" rel="noopener" data-gm-only title="Open Player mode in a new tab"><svg class="icon"><use href="#icon-eye"/></svg><span>Player view</span></a>
+      <span id="save-status" class="save-status" role="status"><span></span><span id="save-text">Local table</span></span>
+      <button class="button backup-action" id="import-table" type="button" title="Open a .vtt backup" data-gm-only><svg class="icon"><use href="#icon-upload"/></svg><span>Open backup</span></button>
+      <button class="button backup-action" id="export-table" type="button" title="Download a .vtt backup" data-gm-only><svg class="icon"><use href="#icon-download"/></svg><span>Save backup</span></button>
+    </nav>
+  </header>
+
+  <main id="campaign-home" class="campaign-home" aria-labelledby="campaign-home-title" hidden>
+    <div class="campaign-home-content">
+      <section class="campaign-welcome">
+        <div class="campaign-welcome-copy">
+          <h2 id="campaign-home-title">Welcome to Tablewild</h2>
+          <p>Set up your campaign in GM mode, or open the scene in Player mode.</p>
+        </div>
+      </section>
+      <section class="campaign-library" aria-labelledby="campaign-library-title">
+        <div class="campaign-library-header">
+          <h2 id="campaign-library-title">Campaigns</h2>
+          <button id="new-campaign" class="button primary" type="button">
+            <svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>New campaign
+          </button>
+        </div>
+        <p id="campaign-home-error" class="campaign-home-error" role="alert" hidden></p>
+        <p id="campaign-home-status" class="campaign-sr-only" role="status"></p>
+        <p id="campaign-loading" class="campaign-loading" role="status">Loading campaigns…</p>
+        <div id="campaign-empty" class="campaign-empty" hidden>
+          <div class="campaign-empty-icon">
+            <svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg>
+          </div>
+          <h3>No campaigns yet</h3>
+          <p>Create a campaign to set up your first tabletop.</p>
+        </div>
+        <ul id="campaign-list" class="campaign-list" hidden></ul>
+      </section>
+    </div>
+    <template id="campaign-card-template">
+      <li class="campaign-card">
+        <div class="campaign-card-heading">
+          <div class="campaign-card-icon"><svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg></div>
+          <h3 class="campaign-card-name"></h3>
+        </div>
+        <div class="campaign-card-info">
+          <p class="campaign-card-scene"><svg class="icon" aria-hidden="true"><use href="#icon-map"/></svg><span></span></p>
+          <time class="campaign-card-date" hidden></time>
+        </div>
+        <div class="campaign-card-actions">
+          <a class="button campaign-gm" data-campaign-mode="gm">GM mode</a>
+          <a class="button campaign-player" data-campaign-mode="player">Player mode</a>
+        </div>
+      </li>
+    </template>
+    <dialog id="new-campaign-dialog" class="dialog" aria-labelledby="new-campaign-title">
+      <form id="new-campaign-form" class="dialog-content">
+        <div class="section-heading first">
+          <h2 id="new-campaign-title">New campaign</h2>
+          <button class="icon-button" type="button" data-cancel-campaign aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+        </div>
+        <label for="campaign-name">Campaign name<input id="campaign-name" name="name" maxlength="80" placeholder="e.g. Arcanthia" required autofocus aria-describedby="campaign-create-error"></label>
+        <p id="campaign-create-error" class="input-error" role="alert" hidden></p>
+        <div class="dialog-actions">
+          <button class="button" type="button" data-cancel-campaign>Cancel</button>
+          <button id="create-campaign" class="button primary" type="submit">Create campaign</button>
+        </div>
+      </form>
+    </dialog>
+  </main>
+
+  <main class="workspace" inert hidden>
+    <section class="scene" aria-label="Tabletop">
+      <header class="scene-bar">
+        <div class="scene-title">
+          <div class="scene-icon"><svg class="icon"><use href="#icon-map"/></svg></div>
+          <div><h2 id="map-title">Ashenwatch Ruins</h2><p id="map-detail">Starter battlemap</p></div>
+        </div>
+        <div class="scene-actions" data-gm-only>
+          <button id="upload-map" class="button" type="button"><svg class="icon"><use href="#icon-upload"/></svg><span>Import map</span></button>
+          <button id="new-token" class="button primary" type="button"><svg class="icon"><use href="#icon-plus"/></svg><span>Add token</span></button>
+        </div>
+      </header>
+      <div class="board-shell">
+        <div id="viewport" class="viewport" data-mode="select" tabindex="0" aria-label="Battlemap. Drag to pan and use the mouse wheel to zoom.">
+          <div id="world" class="world">
+            <img id="map-image" alt="" draggable="false">
+            <div id="grid-layer" aria-hidden="true"></div>
+            <div id="token-layer"></div>
+            <div id="alignment-layer" aria-hidden="true"></div>
+          </div>
+          <div id="grid-edit-layer" class="grid-edit-layer" role="group" aria-label="Grid adjustment handles" aria-describedby="grid-adjust-cue" data-board-ui hidden></div>
+        </div>
+        <div class="board-tools" aria-label="Map tools">
+          <button class="icon-button tool-button" id="select-tool" type="button" aria-label="Select and move tokens (V)" title="Select and move tokens (V)" aria-pressed="true"><svg class="icon"><use href="#icon-select"/></svg></button>
+          <button class="icon-button tool-button" id="pan-tool" type="button" aria-label="Pan map (H)" title="Pan map (H)" aria-pressed="false"><svg class="icon"><use href="#icon-hand"/></svg></button>
+          <span class="tool-divider" data-gm-only></span>
+          <button class="icon-button tool-button" id="grid-tool" type="button" aria-label="Grid settings (G)" title="Grid settings (G)" aria-pressed="false" data-gm-only><svg class="icon"><use href="#icon-grid"/></svg></button>
+        </div>
+        <div class="blank-map-message" id="blank-map-message" hidden><svg class="icon"><use href="#icon-map"/></svg><strong>No map yet</strong><span data-gm-only>Import a map to set the scene.</span></div>
+        <div id="alignment-banner" class="alignment-banner" hidden>
+          <svg class="icon"><use href="#icon-crosshair"/></svg>
+          <span id="alignment-cue" role="status"></span>
+          <button id="alignment-cancel" class="button compact" type="button">Cancel</button>
+        </div>
+        <div id="grid-adjust-banner" class="alignment-banner grid-adjust-banner" hidden>
+          <span id="grid-adjust-cue">Drag the center to move or a corner to resize.</span>
+          <div class="grid-adjust-actions">
+            <button id="grid-adjust-cancel" class="button compact quiet" type="button">Cancel</button>
+            <button id="grid-adjust-apply" class="button compact primary" type="button">Done</button>
+          </div>
+        </div>
+        <div id="toast" class="toast" role="status" hidden></div>
+      </div>
+      <footer class="scene-footer">
+        <div class="board-readout"><span id="grid-readout">64 px grid</span><span aria-hidden="true">·</span><span id="board-coordinates">—</span></div>
+        <div class="zoom-controls">
+          <button id="zoom-out" type="button" class="icon-button" aria-label="Zoom out" title="Zoom out"><svg class="icon"><use href="#icon-minus"/></svg></button>
+          <output id="zoom-level" aria-label="Zoom">100%</output>
+          <button id="zoom-in" type="button" class="icon-button" aria-label="Zoom in" title="Zoom in"><svg class="icon"><use href="#icon-plus"/></svg></button>
+          <span class="zoom-divider"></span>
+          <button id="zoom-fit" type="button" class="icon-button" aria-label="Fit to view (F)" title="Fit to view (F)"><svg class="icon"><use href="#icon-fit"/></svg></button>
+        </div>
+        <button id="show-shortcuts" type="button" class="button quiet"><svg class="icon"><use href="#icon-keyboard"/></svg><span>Shortcuts</span></button>
+      </footer>
+    </section>
+
+    <aside class="sidebar" aria-label="Tabletop controls">
+      <div class="tablist" role="tablist" aria-label="Tabletop controls">
+        <button class="tab" id="dice-tab" role="tab" aria-controls="dice-panel" aria-selected="true" type="button"><svg class="icon"><use href="#icon-die"/></svg>Dice</button>
+        <button class="tab" id="tokens-tab" role="tab" aria-controls="tokens-panel" aria-selected="false" tabindex="-1" type="button"><svg class="icon"><use href="#icon-token"/></svg>Tokens</button>
+        <button class="tab" id="grid-tab" role="tab" aria-controls="grid-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only><svg class="icon"><use href="#icon-grid"/></svg>Grid</button>
+      </div>
+      <section id="dice-panel" class="panel" role="tabpanel" aria-labelledby="dice-tab">
+        <h2>Dice roller</h2>
+        <div class="quick-dice" aria-label="Quick rolls">
+          <button type="button" class="die-button" data-die="4">D4</button>
+          <button type="button" class="die-button" data-die="6">D6</button>
+          <button type="button" class="die-button" data-die="8">D8</button>
+          <button type="button" class="die-button" data-die="10">D10</button>
+          <button type="button" class="die-button" data-die="12">D12</button>
+          <button type="button" class="die-button" data-die="20">D20</button>
+          <button type="button" class="die-button" data-die="100">D100</button>
+        </div>
+        <form id="dice-form" class="dice-form" novalidate>
+          <label for="dice-expression">Custom roll</label>
+          <div class="input-action">
+            <input id="dice-expression" placeholder="2d6 + 3" aria-describedby="dice-error" autocomplete="off" spellcheck="false" maxlength="120">
+            <button class="button primary" type="submit">Roll</button>
+          </div>
+          <p id="dice-error" class="input-error" role="alert" hidden></p>
+        </form>
+        <div class="field-group dice-modes">
+          <span class="field-label">D20 roll mode</span>
+          <div id="dice-mode" class="segmented" role="group" aria-label="D20 roll mode">
+            <button type="button" data-roll-mode="normal" aria-pressed="true">Normal</button>
+            <button type="button" data-roll-mode="advantage" aria-pressed="false">Advantage</button>
+            <button type="button" data-roll-mode="disadvantage" aria-pressed="false">Disadv.</button>
+          </div>
+        </div>
+        <div id="dice-latest" class="dice-latest" role="status" aria-live="polite">
+          <span class="latest-label">Latest roll</span>
+          <svg class="icon roll-illustration"><use href="#icon-die"/></svg>
+          <strong id="dice-total">—</strong>
+          <span id="dice-detail">Choose a die to roll</span>
+        </div>
+        <div class="section-heading"><h3>Roll history</h3><button type="button" id="dice-clear" class="button quiet compact">Clear</button></div>
+        <ol id="dice-history" class="dice-history"></ol>
+      </section>
+
+      <section id="tokens-panel" class="panel" role="tabpanel" aria-labelledby="tokens-tab" hidden>
+        <div class="section-heading first"><h2>Map tokens</h2><button class="button compact" id="manage-add-token" type="button" data-gm-only><svg class="icon"><use href="#icon-plus"/></svg>Add</button></div>
+        <p id="token-list-hint" class="field-help">Select a token on the map or from this list. Drag it to move.</p>
+        <ul id="token-list" class="token-list"></ul>
+        <div class="token-actions" id="token-actions" hidden>
+          <button id="focus-token" class="button" type="button"><svg class="icon"><use href="#icon-crosshair"/></svg>Locate</button>
+          <button id="edit-token" class="button" type="button" data-gm-only><svg class="icon"><use href="#icon-edit"/></svg>Edit</button>
+        </div>
+      </section>
+
+      <section id="grid-panel" class="panel" role="tabpanel" aria-labelledby="grid-tab" data-gm-only hidden>
+        <h2>Grid alignment</h2>
+        <p class="field-help">Match the square grid to the lines on your map or add one to a gridless image.</p>
+        <div class="grid-edit-tools">
+          <button id="adjust-grid" type="button" class="button primary" aria-pressed="false" aria-controls="grid-edit-layer"><svg class="icon"><use href="#icon-grid"/></svg>Adjust on map</button>
+          <button id="calibrate-grid" type="button" class="button"><svg class="icon"><use href="#icon-crosshair"/></svg>Align to two points</button>
+        </div>
+        <div class="grid-options">
+          <label class="switch-row"><span>Show grid</span><input id="grid-visible" type="checkbox" role="switch"><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch-row"><span>Snap tokens</span><input id="grid-snap" type="checkbox" role="switch"><span class="switch-track" aria-hidden="true"></span></label>
+        </div>
+        <div class="grid-fields">
+          <label>Cell size (px)<input id="grid-size" type="number" min="8" max="512" step="0.1"></label>
+          <div class="paired-fields">
+            <label>X offset (px)<input id="grid-x" type="number" step="0.1"></label>
+            <label>Y offset (px)<input id="grid-y" type="number" step="0.1"></label>
+          </div>
+          <label class="range-label"><span>Grid opacity <output id="grid-opacity-value">32%</output></span><input id="grid-opacity" type="range" min="0" max="100" value="32"></label>
+        </div>
+        <div class="calibration">
+          <button id="reset-grid" type="button" class="button quiet compact">Reset grid</button>
+        </div>
+      </section>
+    </aside>
+  </main>
+
+  <input type="file" id="map-file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden>
+  <input type="file" id="table-file" accept=".vtt,application/json" hidden>
+
+  <dialog id="token-dialog" class="dialog" aria-labelledby="token-dialog-title" data-gm-only>
+    <form id="token-form" class="dialog-content">
+      <div class="section-heading first">
+        <h2 id="token-dialog-title">Add token</h2>
+        <button class="icon-button" type="button" data-close="token-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button>
+      </div>
+      <label>Token name<input id="token-name" maxlength="60" placeholder="e.g. Scout" required></label>
+      <div class="paired-fields">
+        <label>Size<select id="token-size"><option value="0.5">½ square</option><option value="1" selected>1 square</option><option value="2">2 squares</option><option value="3">3 squares</option><option value="4">4 squares</option></select></label>
+        <label>Color<input type="color" id="token-color" value="#77d7be"></label>
+      </div>
+      <label>Portrait <span class="secondary">(optional)</span><input type="file" id="token-image" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label>
+      <label class="check-line" id="remove-portrait" hidden><input id="token-remove-image" type="checkbox">Remove current portrait</label>
+      <fieldset class="token-access">
+        <legend>Player access</legend>
+        <label class="check-line"><input id="token-gm-only" type="checkbox">Visible to GM only</label>
+        <label class="check-line"><input id="token-player-movable" type="checkbox">Players can move this token</label>
+      </fieldset>
+      <p id="token-error" class="input-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="delete-token" class="button danger" type="button" hidden><svg class="icon"><use href="#icon-trash"/></svg>Delete</button>
+        <button class="button" type="button" data-close="token-dialog">Cancel</button>
+        <button id="save-token" class="button primary" type="submit">Add token</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="alignment-dialog" class="dialog" aria-labelledby="alignment-dialog-title" data-gm-only>
+    <form id="alignment-form" class="dialog-content">
+      <div class="section-heading first"><h2 id="alignment-dialog-title">Grid distance</h2><button class="icon-button" type="button" data-close="alignment-dialog" aria-label="Cancel alignment"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <p class="field-help" id="alignment-distance-help"></p>
+      <label>Squares between clicks<input id="alignment-squares" type="number" min="1" max="500" step="1" required></label>
+      <p id="alignment-error" class="input-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button class="button" type="button" data-close="alignment-dialog">Cancel</button><button class="button primary" type="submit">Apply alignment</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="shortcuts-dialog" class="dialog" aria-labelledby="shortcuts-dialog-title">
+    <div class="dialog-content">
+      <div class="section-heading first"><h2 id="shortcuts-dialog-title">Keyboard shortcuts</h2><button class="icon-button" type="button" data-close="shortcuts-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <dl class="shortcut-list"><div><dt>Select and move tokens</dt><dd><kbd>V</kbd></dd></div><div><dt>Pan map</dt><dd><kbd>H</kbd></dd></div><div data-gm-only><dt>Grid settings</dt><dd><kbd>G</kbd></dd></div><div><dt>Fit map to view</dt><dd><kbd>F</kbd></dd></div><div><dt>Zoom map</dt><dd><kbd>+</kbd> <kbd>−</kbd></dd></div><div><dt>Move a selected token<span data-gm-only> or adjust a grid handle</span></dt><dd><kbd>Arrow keys</kbd></dd></div><div data-gm-only><dt>Cancel grid alignment or adjustment</dt><dd><kbd>Esc</kbd></dd></div></dl>
+    </div>
+  </dialog>
+</body>
+</html>

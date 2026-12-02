@@ -1,0 +1,175 @@
+body:has(.campaign-home:not([hidden])) {
+  height: auto;
+  grid-template-rows: auto 1fr;
+  overflow: auto;
+}
+
+.campaign-home {
+  min-width: 0;
+  background: radial-gradient(ellipse at 50% 0, #242031 0, #17151e 44rem, #14131a 100%);
+}
+
+.campaign-home-content {
+  width: min(100% - 48px, 1080px);
+  margin-inline: auto;
+  padding: clamp(28px, 5vw, 65px) 0 64px;
+}
+
+.campaign-welcome {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  align-items: center;
+  min-height: 236px;
+  padding: clamp(24px, 5vw, 60px);
+  overflow: hidden;
+  border: 1px solid #52435f;
+  border-radius: 16px;
+  background: #272034;
+  box-shadow: 0 12px 32px #08060c32, inset 0 1px #e6d3ff12;
+}
+
+.campaign-welcome::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image:
+    linear-gradient(90deg, #282035 0%, #2b2238 30%, #2b2238b8 52%, #251e3270 100%),
+    url("./assets/ashenwatch.webp");
+  background-size: cover, 75% auto;
+  background-position: center, right 44%;
+  background-repeat: no-repeat;
+}
+
+.campaign-welcome-copy { max-width: 33rem; }
+.campaign-welcome h2 {
+  color: #f5effa;
+  font-size: clamp(2rem, 4.6vw, 3.1rem);
+  line-height: 1.1;
+  font-weight: 730;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+
+.campaign-welcome p {
+  max-width: 32rem;
+  margin-top: 10px;
+  color: #d2c8de;
+  font-size: clamp(1rem, 1.7vw, 1.1rem);
+  line-height: 1.5;
+}
+
+.campaign-library { margin-top: clamp(23px, 5vw, 40px); }
+.campaign-library-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 15px;
+}
+.campaign-library-header h2 {
+  min-width: 0;
+  font-size: clamp(1.3rem, 2.6vw, 1.55rem);
+  line-height: 1.18;
+  font-weight: 690;
+  letter-spacing: -.018em;
+}
+.campaign-library-header .button { min-height: 40px; padding-inline: 13px; }
+
+.campaign-loading, .campaign-home-error {
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: .9375rem;
+}
+.campaign-home-error { margin-bottom: 12px; color: var(--danger); border-color: #754554; background: #382633; }
+
+.campaign-empty {
+  display: grid;
+  justify-items: center;
+  padding: 34px 16px 37px;
+  border: 1px dashed #494153;
+  border-radius: 12px;
+  background: #201c28;
+  text-align: center;
+}
+.campaign-empty-icon, .campaign-card-icon {
+  display: grid;
+  place-items: center;
+  height: 42px;
+  width: 42px;
+  flex: none;
+  border: 1px solid #5b496e;
+  border-radius: 9px;
+  background: #352a44;
+  color: var(--accent);
+}
+.campaign-empty-icon { margin-bottom: 12px; }
+.campaign-empty h3 { font-size: 1.025rem; font-weight: 680; }
+.campaign-empty p { margin-top: 4px; color: var(--muted); font-size: .875rem; }
+
+.campaign-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 263px), 1fr));
+  gap: 13px;
+}
+.campaign-card {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid #43394d;
+  border-radius: 11px;
+  background: linear-gradient(145deg, #282132, #211d29);
+  box-shadow: inset 0 1px #e2c8ff0d, 0 4px 12px #09070d24;
+}
+.campaign-card:focus-within { border-color: #82709c; }
+.campaign-card-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.campaign-card-icon { height: 35px; width: 35px; border-radius: 8px; }
+.campaign-card-icon .icon { width: 17px; height: 17px; }
+.campaign-card-name { min-width: 0; overflow-wrap: anywhere; font-size: 1.05rem; line-height: 1.22; font-weight: 700; }
+.campaign-card-info { min-width: 0; margin: 14px 0; }
+.campaign-card-scene { display: flex; align-items: center; gap: 7px; color: #ded5e9; font-size: .875rem; }
+.campaign-card-scene .icon { width: 15px; height: 15px; color: #ad98c5; }
+.campaign-card-scene span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.campaign-card-date { display: block; margin-top: 3px; color: var(--muted); font-size: .8125rem; }
+.campaign-card-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+.campaign-card-actions .button { min-height: 38px; padding-inline: 4px; text-decoration: none; }
+.campaign-card-actions .campaign-gm { border-color: #786395; background: #453456; color: #ebdcff; }
+.campaign-card-actions .campaign-gm:hover { border-color: #ab8fd1; background: #57416c; color: #f8efed; }
+
+.campaign-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .campaign-home-content { width: min(100% - 32px, 1080px); padding-bottom: 32px; }
+  .campaign-welcome { min-height: 197px; padding: 23px; border-radius: 12px; }
+  .campaign-welcome::before {
+    background-image:
+      linear-gradient(90deg, #282035f7, #2b2238d9 53%, #251e3290),
+      url("./assets/ashenwatch.webp");
+    background-size: cover, cover;
+    background-position: center, 62% 43%;
+  }
+}
+
+@media (max-width: 360px) {
+  .campaign-home-content { width: calc(100% - 22px); }
+  .campaign-welcome { padding: 18px; }
+  .campaign-library-header .button { padding-inline: 8px; }
+}
+
+@media (pointer: coarse) {
+  .campaign-card-actions .button, .campaign-library-header .button { min-height: 44px; }
+}
