@@ -1,6 +1,7 @@
 import { createBoard } from './board.js';
 import { setupDice } from './dice.js';
-import { exportTable, importTable, loadTable, saveTable } from './storage.js';
+import { createCampaign, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, patchCampaign, saveTable } from './storage.js';
+import { setupCampaignHome } from './home.js';
 
 const $ = (id) => document.getElementById(id);
 const STARTER_MAP = {
@@ -51,6 +52,10 @@ let hasSavedTable = false;
 let tableFileBusy = false;
 let toastTimeout;
 const workspace = document.querySelector('.workspace');
+const params = new URLSearchParams(location.search);
+const campaignParam = params.get('campaign');
+const viewMode = params.get('mode') === 'player' ? 'player' : 'gm';
+let currentCampaignId = null;
 
 const board = createBoard({
   viewport: $('viewport'),
@@ -103,7 +108,11 @@ async function writeChanges() {
   try {
     while (savedChanges !== changes) {
       const revision = changes;
-      await saveTable(snapshot());
+      if (currentCampaignId) {
+        await patchCampaign(currentCampaignId, snapshot());
+      } else {
+        await saveTable(snapshot());
+      }
       savedChanges = revision;
     }
     hasSavedTable = true;
@@ -742,13 +751,51 @@ document.addEventListener('keydown', (event) => {
 });
 
 render();
-try {
-  const table = await loadTable();
-  if (table && changes === 0) {
-    await restoreTable(table);
+
+async function openCampaignHome() {
+  const home = setupCampaignHome({
+    onCreate: async (name) => {
+      const created = await createCampaign(name, snapshot());
+      return {
+        id: created.id,
+        name: created.name,
+        createdAt: created.createdAt,
+        updatedAt: created.updatedAt,
+        mapName: created.table.mapName ?? null,
+      };
+    },
+  });
+  $('campaign-home').hidden = false;
+  try {
+    await initializeCampaigns({ name: 'My campaign', table: snapshot() });
+    home.render(await listCampaigns());
+  } catch (error) {
+    home.setError(error instanceof Error ? error.message : 'Campaigns could not be loaded.');
+  }
+}
+
+async function openCampaignTable(id) {
+  const campaign = await loadCampaign(id);
+  if (!campaign) return false;
+  currentCampaignId = campaign.id;
+  if (changes === 0) {
+    await restoreTable(campaign.table);
     hasSavedTable = true;
     saveStatus('Saved locally', 'saved');
   }
+  $('table-actions').hidden = false;
+  $('table-mode').textContent = viewMode === 'player' ? 'Player mode' : 'GM mode';
+  $('player-window').href = `?campaign=${encodeURIComponent(campaign.id)}&mode=player`;
+  if (viewMode === 'player') {
+    for (const element of document.querySelectorAll('[data-gm-only]')) element.hidden = true;
+  }
+  workspace.hidden = false;
+  return true;
+}
+
+try {
+  const opened = campaignParam ? await openCampaignTable(campaignParam) : false;
+  if (!opened) await openCampaignHome();
 } catch (error) {
   saveStatus('Load unavailable', 'error', error.message);
 } finally {
