@@ -5,6 +5,6 @@
   "type": "module",
   "scripts": {
     "start": "node server.js",
-    "check": "node --check server.js && node --check src/app.js && node --check src/board.js && node --check src/character-pdf.js && node --check src/characters.js && node --check src/dice.js && node --check src/floating-windows.js && node --check src/handout-data.js && node --check src/handouts.js && node --check src/home.js && node --check src/live.js && node --check src/storage.js && node --check supabase/functions/tablewild-live/character-data.js"
+    "check": "node --check server.js && node --check src/app.js && node --check src/board.js && node --check src/character-pdf.js && node --check src/characters.js && node --check src/dice.js && node --check src/floating-windows.js && node --check src/handout-data.js && node --check src/handouts.js && node --check src/home.js && node --check src/live.js && node --check src/storage.js && node --check supabase/functions/tablewild-live/character-data.js && node --check supabase/functions/tablewild-live/grid-shape.js"
   }
 }

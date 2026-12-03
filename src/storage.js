@@ -1,5 +1,6 @@
 import { parseHandouts } from './handout-data.js';
 import { characterIdPattern, parseCharacters } from '../supabase/functions/tablewild-live/character-data.js';
+import { parseHiddenGridCells } from '../supabase/functions/tablewild-live/grid-shape.js';
 
 const DATABASE_NAME = 'ultimate-vtt';
 const DATABASE_VERSION = 2;
@@ -265,7 +266,7 @@ function parseGrid(grid) {
     throw new Error('The table has invalid grid settings.');
   }
 
-  return { size, offsetX, offsetY, visible, snap, opacity };
+  return { size, offsetX, offsetY, visible, snap, opacity, hiddenCells: parseHiddenGridCells(grid.hiddenCells) };
 }
 
 function parseTokens(tokens) {

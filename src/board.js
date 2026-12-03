@@ -1,3 +1,5 @@
+import { hiddenGridCellLimit } from '../supabase/functions/tablewild-live/grid-shape.js';
+
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 6;
 const DRAG_THRESHOLD = 4;
@@ -32,6 +34,34 @@ function isBoardControl(target) {
 
 function gridCellOrigin(value, offset, size) {
   return offset + Math.floor((value - offset) / size) * size;
+}
+
+function gridOffset(offset, size) {
+  const remainder = offset % size;
+  return remainder < 0 ? remainder + size : remainder;
+}
+
+function walkGridCells(from, to, visit) {
+  let [x, y] = from;
+  const [endX, endY] = to;
+  const dx = Math.abs(endX - x);
+  const dy = -Math.abs(endY - y);
+  const stepX = x < endX ? 1 : -1;
+  const stepY = y < endY ? 1 : -1;
+  let error = dx + dy;
+  for (;;) {
+    visit(x, y);
+    if (x === endX && y === endY) return;
+    const doubled = error * 2;
+    if (doubled >= dy) {
+      error += dy;
+      x += stepX;
+    }
+    if (doubled <= dx) {
+      error += dx;
+      y += stepY;
+    }
+  }
 }
 
 function gridHandleAxis(start, size, viewportSize) {
@@ -302,7 +332,7 @@ function createRuler({ layer, distanceLabel, status }) {
 
 export function createBoard({
   viewport, world, mapLayer, mapImage, gridLayer, tokenLayer, alignmentLayer,
-  gridEditLayer, rulerElements, onGridAdjust, onTokenMove, onSelect, onOpenToken, onAlignPoint, onZoom, onPointer, onPing,
+  gridEditLayer, gridBrushCell, rulerElements, onGridAdjust, onGridPaint, onTokenMove, onSelect, onOpenToken, onAlignPoint, onZoom, onPointer, onPing,
 }) {
   let state;
   let renderedMap;
@@ -318,10 +348,16 @@ export function createBoard({
   let viewY = 0;
   let viewportWidth = 0;
   let viewportHeight = 0;
+  let gridBrush = 'erase';
+  let gridCursor;
+  let renderedGridMask;
+  const emptyGridMask = [];
   const tokenElements = new Map();
   const touchPointers = new Map();
   const majorGridLines = gridLayer.querySelector('#grid-major-lines');
   const minorGridLines = gridLayer.querySelector('#grid-minor-lines');
+  const gridLines = gridLayer.querySelector('#grid-lines');
+  const gridErasedCells = gridLayer.querySelector('#grid-erased-cells');
   const ruler = rulerElements && createRuler(rulerElements);
   const gridEditor = gridEditLayer && onGridAdjust ? createGridEditor({
     layer: gridEditLayer,
@@ -345,6 +381,73 @@ export function createBoard({
 
   function nearMap(point) {
     return point.x >= 0 && point.x <= state.map.width && point.y >= 0 && point.y <= state.map.height;
+  }
+
+  function cellAtMapPoint(point) {
+    const { grid, map } = state;
+    const size = grid.size;
+    const x = clamp(point.x, 0, map.width - 0.000001);
+    const y = clamp(point.y, 0, map.height - 0.000001);
+    return [
+      Math.floor((x - gridOffset(grid.offsetX, size)) / size),
+      Math.floor((y - gridOffset(grid.offsetY, size)) / size),
+    ];
+  }
+
+  function drawGridCursor() {
+    gridBrushCell.hidden = mode !== 'grid-shape' || !gridCursor;
+    if (gridBrushCell.hidden) return;
+    const { grid, map } = state;
+    const x = gridOffset(grid.offsetX, grid.size) + gridCursor[0] * grid.size;
+    const y = gridOffset(grid.offsetY, grid.size) + gridCursor[1] * grid.size;
+    const left = Math.max(0, x);
+    const top = Math.max(0, y);
+    gridBrushCell.style.left = `${viewX + left * scale}px`;
+    gridBrushCell.style.top = `${viewY + top * scale}px`;
+    gridBrushCell.style.width = `${(Math.min(x + grid.size, map.width) - left) * scale}px`;
+    gridBrushCell.style.height = `${(Math.min(y + grid.size, map.height) - top) * scale}px`;
+  }
+
+  function setGridBrush(brush) {
+    gridBrush = brush;
+    viewport.dataset.gridBrush = brush;
+  }
+
+  function newGridStroke(pointerId) {
+    const cells = new Map((state.grid.hiddenCells ?? []).map((cell) => [cell.join(','), cell]));
+    return { type: 'grid-shape', pointerId, cells, brush: gridBrush };
+  }
+
+  function paintGridStroke(stroke, cell) {
+    let changed = false;
+    walkGridCells(stroke.lastCell ?? cell, cell, (x, y) => {
+      const key = `${x},${y}`;
+      if (stroke.brush === 'restore') {
+        if (stroke.cells.delete(key)) changed = true;
+      } else if (!stroke.cells.has(key)) {
+        if (stroke.cells.size >= hiddenGridCellLimit) {
+          stroke.limit = true;
+          return;
+        }
+        stroke.cells.set(key, [x, y]);
+        changed = true;
+      }
+    });
+    stroke.lastCell = cell;
+    if (changed) stroke.preview = [...stroke.cells.values()];
+    return changed;
+  }
+
+  function paintGridPointer(point) {
+    const position = mapPoint(point);
+    const inside = nearMap(position);
+    gridCursor = inside ? cellAtMapPoint(position) : undefined;
+    if (action?.type === 'grid-shape') {
+      const cell = gridCursor ?? (action.lastCell && cellAtMapPoint(position));
+      if (cell && paintGridStroke(action, cell)) drawGrid();
+      if (!inside) action.lastCell = undefined;
+    }
+    drawGridCursor();
   }
 
   function rulerPoint(point, origin = false) {
@@ -402,6 +505,21 @@ export function createBoard({
     else if (measurement) ruler?.announce(drawMeasurement());
   }
 
+  function drawGridMask(grid) {
+    const cells = (action?.type === 'grid-shape' && action.preview) || grid.hiddenCells || emptyGridMask;
+    const { size } = grid;
+    const x = gridOffset(grid.offsetX, size);
+    const y = gridOffset(grid.offsetY, size);
+    if (renderedGridMask?.cells !== cells || renderedGridMask.size !== size || renderedGridMask.x !== x || renderedGridMask.y !== y) {
+      const path = cells.map(([col, row]) => `M ${x + col * size} ${y + row * size} h ${size} v ${size} h ${-size} Z`).join(' ');
+      gridErasedCells.setAttribute('d', path);
+      if (cells.length) gridLines.setAttribute('mask', 'url(#grid-shape-mask)');
+      else gridLines.removeAttribute('mask');
+      renderedGridMask = { cells, size, x, y };
+    }
+    if (cells.length) gridErasedCells.setAttribute('transform', `translate(${viewX} ${viewY}) scale(${scale})`);
+  }
+
   function drawGrid() {
     const { grid, map } = state;
     gridLayer.toggleAttribute('hidden', !grid.visible);
@@ -434,6 +552,7 @@ export function createBoard({
     minorGridLines.setAttribute('d', paths[1]);
     minorGridLines.style.opacity = clamp(step / MIN_GRID_SPACING - 1, 0, 1);
     gridLayer.style.opacity = grid.opacity;
+    drawGridMask(grid);
   }
 
   function drawView() {
@@ -442,6 +561,7 @@ export function createBoard({
     world.style.transform = transform;
     world.style.setProperty('--board-scale', scale);
     drawGrid();
+    drawGridCursor();
     gridEditor?.render();
     drawMeasurement();
   }
@@ -610,9 +730,15 @@ export function createBoard({
   }
 
   function render(nextState) {
+    const previousGrid = state?.grid;
     state = nextState;
     const { map, tokens, alignmentPoints } = state;
     const mapChanged = renderedMap?.url !== map.url || renderedMap?.width !== map.width || renderedMap?.height !== map.height;
+    if (mapChanged || renderedSceneId !== state.sceneId || previousGrid?.size !== state.grid.size
+      || previousGrid?.offsetX !== state.grid.offsetX || previousGrid?.offsetY !== state.grid.offsetY) {
+      gridCursor = undefined;
+      if (action?.type === 'grid-shape') clearAction();
+    }
     if (mapChanged || renderedMap?.version !== map.version || renderedSceneId !== state.sceneId) clearMeasurement();
     renderedMap = map;
     renderedSceneId = state.sceneId;
@@ -652,6 +778,7 @@ export function createBoard({
       fit();
     } else {
       drawGrid();
+      drawGridCursor();
       gridEditor?.render();
       drawMeasurement();
     }
@@ -659,6 +786,7 @@ export function createBoard({
 
   function clearAction() {
     const wasMeasuring = action?.type === 'ruler';
+    const wasPainting = action?.type === 'grid-shape';
     if (action?.type === 'token') {
       const token = state.tokens.find((item) => item.id === action.id);
       const node = tokenElements.get(action.id);
@@ -667,19 +795,22 @@ export function createBoard({
     }
     action = undefined;
     viewport.classList.remove('is-panning');
+    if (wasPainting) drawGrid();
     if (wasMeasuring) return drawMeasurement();
   }
 
   function setMode(nextMode) {
     const alignMode = ['align', 'grid', 'alignment'].includes(nextMode);
-    const resolvedMode = alignMode ? 'align' : ['pan', 'grid-edit', 'ping', 'ruler'].includes(nextMode) ? nextMode : 'select';
+    const resolvedMode = alignMode ? 'align' : ['pan', 'grid-edit', 'grid-shape', 'ping', 'ruler'].includes(nextMode) ? nextMode : 'select';
     if (mode !== resolvedMode) {
       if (mode === 'ruler') clearMeasurement();
       if (action) clearAction();
       gridEditor?.reset();
+      gridCursor = undefined;
     }
     mode = resolvedMode;
     viewport.dataset.mode = mode;
+    drawGridCursor();
     for (const node of tokenElements.values()) node.element.tabIndex = mode === 'select' ? 0 : -1;
     gridEditor?.render();
   }
@@ -701,6 +832,8 @@ export function createBoard({
       touchPointers.set(pointerId, point);
       if (touchPointers.size >= 2) {
         clearAction();
+        gridCursor = undefined;
+        drawGridCursor();
         const { center, distance } = pinchFrame();
         action = { type: 'pinch', scale, distance, anchor: mapPoint(center) };
         viewport.setPointerCapture(pointerId);
@@ -714,7 +847,10 @@ export function createBoard({
     const canSelect = mode === 'select' && event.button === 0;
     const canMeasure = mode === 'ruler' && event.button === 0 && nearMap(mapPoint(point));
     const placeWaypoint = canMeasure && rulerOptions.shape === 'route';
-    if (canMeasure && !placeWaypoint) {
+    if (mode === 'grid-shape' && event.button === 0 && nearMap(mapPoint(point))) {
+      action = newGridStroke(pointerId);
+      paintGridPointer(point);
+    } else if (canMeasure && !placeWaypoint) {
       const origin = rulerPoint(point, true);
       action = { type: 'ruler', pointerId, start: point, measurement: [origin, origin] };
     } else if ((mode === 'align' || mode === 'ping') && event.button === 0) {
@@ -747,7 +883,11 @@ export function createBoard({
       return;
     }
 
-    if (action?.pointerId === event.pointerId) {
+    if (mode === 'grid-shape' && (!action || action.type === 'grid-shape' && action.pointerId === event.pointerId)) {
+      paintGridPointer(point);
+    }
+
+    if (action?.pointerId === event.pointerId && action.type !== 'grid-shape') {
       const dx = point.x - action.start.x;
       const dy = point.y - action.start.y;
       action.moved ||= Math.hypot(dx, dy) >= DRAG_THRESHOLD;
@@ -796,6 +936,7 @@ export function createBoard({
     if (action?.pointerId !== event.pointerId) return;
 
     const completed = action;
+    if (completed.type === 'grid-shape' && !cancelled) paintGridPointer(localPoint(event));
     if (completed.type === 'ruler' && !cancelled) {
       const point = localPoint(event);
       if (completed.moved || Math.hypot(point.x - completed.start.x, point.y - completed.start.y) >= DRAG_THRESHOLD) {
@@ -807,7 +948,13 @@ export function createBoard({
     const label = clearAction();
     if (cancelled) return;
 
-    if (completed.type === 'ruler') {
+    if (completed.type === 'grid-shape') {
+      if (completed.preview || completed.limit) onGridPaint?.(completed.preview, completed.limit);
+      if (event.pointerType === 'touch') {
+        gridCursor = undefined;
+        drawGridCursor();
+      }
+    } else if (completed.type === 'ruler') {
       if (measurement) ruler?.announce(label);
     } else if (completed.type === 'token' && completed.preview) {
       if (findMovableToken(completed.id)) onTokenMove?.(completed.id, completed.preview.x, completed.preview.y);
@@ -833,7 +980,28 @@ export function createBoard({
   viewport.addEventListener('lostpointercapture', (event) => {
     if (touchPointers.has(event.pointerId) || action?.pointerId === event.pointerId) finishPointer(event, true);
   });
-  viewport.addEventListener('pointerleave', () => onPointer?.(null, null));
+  viewport.addEventListener('pointerleave', () => {
+    gridCursor = undefined;
+    drawGridCursor();
+    onPointer?.(null, null);
+  });
+  viewport.addEventListener('keydown', (event) => {
+    if (mode !== 'grid-shape' || event.target !== viewport || action || event.ctrlKey || event.altKey || event.metaKey) return;
+    const step = Object.hasOwn(ARROW_DIRECTIONS, event.key) ? ARROW_DIRECTIONS[event.key] : undefined;
+    if (!step && event.key !== ' ' && event.key !== 'Enter') return;
+    event.preventDefault();
+    gridCursor ??= cellAtMapPoint(mapPoint({ x: viewportWidth / 2, y: viewportHeight / 2 }));
+    if (step) {
+      const first = cellAtMapPoint({ x: 0, y: 0 });
+      const last = cellAtMapPoint({ x: state.map.width, y: state.map.height });
+      gridCursor = gridCursor.map((value, index) => clamp(value + step[index], first[index], last[index]));
+    } else {
+      const stroke = newGridStroke();
+      paintGridStroke(stroke, gridCursor);
+      if (stroke.preview || stroke.limit) onGridPaint?.(stroke.preview, stroke.limit);
+    }
+    drawGridCursor();
+  });
   viewport.addEventListener('wheel', (event) => {
     const onGridEditor = mode === 'grid-edit' && gridEditLayer?.contains(event.target);
     if (!state || action || gridEditor?.isDragging() || (isBoardControl(event.target) && !onGridEditor)) return;
@@ -862,5 +1030,5 @@ export function createBoard({
   observer.observe(viewport);
   setMode('select');
 
-  return { render, fit, zoomBy, setMode, centerOn, setRulerOptions, clearMeasurement, undoRoutePoint, positionWithinMap: boundedTokenPoint };
+  return { render, fit, zoomBy, setMode, centerOn, setGridBrush, setRulerOptions, clearMeasurement, undoRoutePoint, positionWithinMap: boundedTokenPoint };
 }

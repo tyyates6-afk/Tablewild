@@ -11,6 +11,7 @@ const files = {
   '/src/app.js': ['src/app.js', 'text/javascript; charset=utf-8'],
   '/src/characters.js': ['src/characters.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/character-data.js': ['supabase/functions/tablewild-live/character-data.js', 'text/javascript; charset=utf-8'],
+  '/supabase/functions/tablewild-live/grid-shape.js': ['supabase/functions/tablewild-live/grid-shape.js', 'text/javascript; charset=utf-8'],
   '/src/character-pdf.js': ['src/character-pdf.js', 'text/javascript; charset=utf-8'],
   '/src/floating-windows.js': ['src/floating-windows.js', 'text/javascript; charset=utf-8'],
   '/src/live.js': ['src/live.js', 'text/javascript; charset=utf-8'],

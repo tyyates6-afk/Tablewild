@@ -36,7 +36,7 @@ const MAP_LIMIT = 32 * 1024 * 1024;
 const PORTRAIT_LIMIT = 8 * 1024 * 1024;
 const DEFAULT_COLORS = ['#77d7be', '#bfa5ff', '#f7ad83', '#88b7f3', '#ed91ac'];
 
-const defaultGrid = () => ({ size: 64, offsetX: 0, offsetY: 0, visible: true, snap: true, opacity: 0.32 });
+const defaultGrid = () => ({ size: 64, offsetX: 0, offsetY: 0, visible: true, snap: true, opacity: 0.32, hiddenCells: [] });
 const route = new URLSearchParams(window.location.search);
 const requestedCampaignId = route.get('campaign');
 const role = route.get('mode');
@@ -66,6 +66,7 @@ let activeTab = 'dice';
 let mode = 'select';
 let rulerWidth = 5;
 let gridDraft = null;
+let gridShapeDraft = null;
 let editingTokenId = null;
 let tokenDialogSession = 0;
 let activeCampaign = null;
@@ -103,6 +104,7 @@ const board = createBoard({
   tokenLayer: $('token-layer'),
   alignmentLayer: $('alignment-layer'),
   gridEditLayer: $('grid-edit-layer'),
+  gridBrushCell: $('grid-brush-cell'),
   rulerElements: {
     layer: $('ruler-layer'),
     distanceLabel: $('ruler-distance'),
@@ -113,6 +115,7 @@ const board = createBoard({
   onTokenMove: moveToken,
   onAlignPoint: takeAlignmentPoint,
   onGridAdjust: previewGridAdjustment,
+  onGridPaint: previewGridShape,
   onZoom: (scale) => { $('zoom-level').textContent = `${Math.round(scale * 100)}%`; },
   onPointer: showCoordinates,
   onPing: pingMap,
@@ -315,12 +318,15 @@ async function receiveOnline(packet, stillCurrent) {
     return { hp, maxHp, initiative, turnRound, ...token };
   }) : remote.tokens;
   const table = isGM
-    ? { ...snapshot(), tokens, grid: remote.grid, characters: remote.characters ?? state.characters }
+    ? {
+      ...snapshot(), tokens, characters: remote.characters ?? state.characters,
+      grid: { ...remote.grid, hiddenCells: remote.grid.hiddenCells ?? state.grid.hiddenCells ?? [] },
+    }
     : { ...remote, mapFile: remote.mapKind === 'upload' ? mapFile : null, [rollHistoryKey]: state[rollHistoryKey] };
   if (!await restoreTable(table, stillCurrent)) return false;
   showMapPing(remote.ping);
   if (isGM) {
-    writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, { tokens, grid: remote.grid, characters: table.characters }))
+    writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, { tokens, grid: table.grid, characters: table.characters }))
       .catch(() => saveStatus('Save unavailable', 'error'));
     await writeQueue;
   }
@@ -506,6 +512,9 @@ function render() {
 }
 
 function currentGrid() {
+  if (gridShapeDraft) {
+    return { ...state.grid, visible: true, opacity: Math.max(0.22, state.grid.opacity), hiddenCells: gridShapeDraft.cells };
+  }
   return gridDraft ?? state.grid;
 }
 
@@ -573,7 +582,11 @@ function updateRulerOptions() {
 }
 
 function updateBoardLabel() {
-  const cue = mode === 'ruler' ? $('ruler-cue').textContent : 'Drag to pan.';
+  const cues = {
+    ruler: $('ruler-cue').textContent,
+    'grid-shape': 'Click or drag across squares. Use the arrow keys to move the brush and Space to paint.',
+  };
+  const cue = cues[mode] ?? 'Drag to pan.';
   $('viewport').setAttribute('aria-label', `Battlemap. ${cue} Use the mouse wheel to zoom.`);
 }
 
@@ -588,6 +601,9 @@ function renderGridSettings() {
   $('grid-opacity').value = opacity;
   $('grid-opacity-value').textContent = `${opacity}%`;
   $('grid-readout').textContent = grid.visible ? `${rounded(grid.size)} px grid` : 'Grid hidden';
+  const erased = grid.hiddenCells?.length ?? 0;
+  const shapeCount = `${erased} ${erased === 1 ? 'square' : 'squares'} erased`;
+  if ($('grid-shape-count').textContent !== shapeCount) $('grid-shape-count').textContent = shapeCount;
 }
 
 function updateGrid(patch) {
@@ -596,6 +612,7 @@ function updateGrid(patch) {
     previewGridAdjustment(patch);
     return;
   }
+  if (gridShapeDraft) finishGridShape();
   state.grid = { ...state.grid, ...patch };
   renderGridSettings();
   renderBoard();
@@ -605,6 +622,55 @@ function updateGrid(patch) {
 function stopGridTool() {
   if (mode === 'align') stopAlignment();
   if (mode === 'grid-edit') finishGridAdjustment();
+  if (mode === 'grid-shape') finishGridShape();
+}
+
+function startGridShape() {
+  if (!isGM || !activeCampaign || gridShapeDraft) return;
+  stopGridTool();
+  setTab('grid');
+  const cells = state.grid.hiddenCells ?? [];
+  gridShapeDraft = { initial: cells, cells };
+  setMode('grid-shape');
+  setGridShapeBrush('erase');
+  $('grid-shape-banner').hidden = false;
+  $('shape-grid').setAttribute('aria-pressed', 'true');
+  renderGridSettings();
+  renderBoard();
+  revealMap();
+}
+
+function setGridShapeBrush(brush) {
+  board.setGridBrush(brush);
+  $('grid-brush-erase').setAttribute('aria-pressed', String(brush === 'erase'));
+  $('grid-brush-restore').setAttribute('aria-pressed', String(brush === 'restore'));
+}
+
+function previewGridShape(cells, limit) {
+  if (!gridShapeDraft) return;
+  if (cells) {
+    gridShapeDraft.cells = cells;
+    renderGridSettings();
+    renderBoard();
+  }
+  if (limit) toast('This scene has reached its erased-square limit.');
+}
+
+function finishGridShape(apply = false, focus = false) {
+  if (!gridShapeDraft) return;
+  const { cells, initial } = gridShapeDraft;
+  gridShapeDraft = null;
+  setMode('select');
+  $('grid-shape-banner').hidden = true;
+  $('shape-grid').setAttribute('aria-pressed', 'false');
+  if (apply && cells !== initial) {
+    updateGrid({ hiddenCells: cells });
+    toast('Grid shape saved');
+  } else {
+    renderGridSettings();
+    renderBoard();
+  }
+  if (focus) $('viewport').focus({ preventScroll: true });
 }
 
 function startGridAdjustment() {
@@ -1575,6 +1641,11 @@ $('token-gm-only').addEventListener('change', () => {
 });
 
 $('adjust-grid').addEventListener('click', startGridAdjustment);
+$('shape-grid').addEventListener('click', startGridShape);
+$('grid-brush-erase').addEventListener('click', () => setGridShapeBrush('erase'));
+$('grid-brush-restore').addEventListener('click', () => setGridShapeBrush('restore'));
+$('grid-shape-apply').addEventListener('click', () => finishGridShape(true, true));
+$('grid-shape-cancel').addEventListener('click', () => finishGridShape(false, true));
 $('grid-adjust-apply').addEventListener('click', () => finishGridAdjustment(true, true));
 $('grid-adjust-cancel').addEventListener('click', () => finishGridAdjustment(false, true));
 $('calibrate-grid').addEventListener('click', startAlignment);
@@ -1619,9 +1690,10 @@ document.addEventListener('keydown', (event) => {
     $('ruler-tool').focus({ preventScroll: true });
     return;
   }
-  if ((mode === 'align' || mode === 'grid-edit') && key === 'escape') {
+  if ((mode === 'align' || mode === 'grid-edit' || mode === 'grid-shape') && key === 'escape') {
     event.preventDefault();
     if (gridDraft) finishGridAdjustment(false, true);
+    else if (gridShapeDraft) finishGridShape(false, true);
     else stopAlignment();
     return;
   }

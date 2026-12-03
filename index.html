@@ -129,8 +129,16 @@
             <img id="map-image" alt="" draggable="false">
           </div>
           <svg id="grid-layer" aria-hidden="true">
-            <path id="grid-major-lines"/>
-            <path id="grid-minor-lines"/>
+            <defs>
+              <mask id="grid-shape-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%" mask-type="luminance">
+                <rect width="100%" height="100%" fill="white" stroke="none"/>
+                <path id="grid-erased-cells" fill="black" stroke="black" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+              </mask>
+            </defs>
+            <g id="grid-lines">
+              <path id="grid-major-lines"/>
+              <path id="grid-minor-lines"/>
+            </g>
           </svg>
           <div id="world" class="world">
             <div id="token-layer"></div>
@@ -150,6 +158,7 @@
             </g>
           </svg>
           <output id="ruler-distance" aria-hidden="true" hidden></output>
+          <div id="grid-brush-cell" aria-hidden="true" hidden></div>
           <div id="grid-edit-layer" class="grid-edit-layer" role="group" aria-label="Grid adjustment handles" aria-describedby="grid-adjust-cue" data-board-ui hidden></div>
         </div>
         <div class="board-tools" aria-label="Map tools">
@@ -195,6 +204,16 @@
           <div class="grid-adjust-actions">
             <button id="grid-adjust-cancel" class="button compact quiet" type="button">Cancel</button>
             <button id="grid-adjust-apply" class="button compact primary" type="button">Done</button>
+          </div>
+        </div>
+        <div id="grid-shape-banner" class="alignment-banner grid-shape-banner" role="group" aria-label="Grid shaping tools" data-gm-only hidden>
+          <div class="grid-shape-brushes" role="group" aria-label="Brush">
+            <button id="grid-brush-erase" class="button compact" type="button" aria-pressed="true">Erase</button>
+            <button id="grid-brush-restore" class="button compact" type="button" aria-pressed="false">Restore</button>
+          </div>
+          <div class="grid-adjust-actions">
+            <button id="grid-shape-cancel" class="button compact quiet" type="button">Cancel</button>
+            <button id="grid-shape-apply" class="button compact primary" type="button">Done</button>
           </div>
         </div>
         <div id="toast" class="toast" role="status" hidden></div>
@@ -318,6 +337,10 @@
         <div class="grid-edit-tools">
           <button id="adjust-grid" type="button" class="button primary" aria-pressed="false" aria-controls="grid-edit-layer"><svg class="icon"><use href="#icon-grid"/></svg>Adjust on map</button>
           <button id="calibrate-grid" type="button" class="button"><svg class="icon"><use href="#icon-crosshair"/></svg>Align to two points</button>
+        </div>
+        <div class="grid-shape-tools">
+          <button id="shape-grid" class="button compact" type="button" aria-pressed="false" aria-controls="grid-shape-banner">Shape on map</button>
+          <span id="grid-shape-count" class="field-help" role="status">0 squares erased</span>
         </div>
         <div class="grid-options">
           <label class="switch-row"><span>Show grid</span><input id="grid-visible" type="checkbox" role="switch"><span class="switch-track" aria-hidden="true"></span></label>

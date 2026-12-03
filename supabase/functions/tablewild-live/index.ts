@@ -1,4 +1,5 @@
 import { characterByteLimit, parseCharacters } from './character-data.js';
+import { hiddenGridCellLimit, parseHiddenGridCells } from './grid-shape.js';
 
 const project = Deno.env.get('SUPABASE_URL');
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -13,7 +14,7 @@ const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const keyFormat = /^[\da-f]{64}$/i;
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif']);
 const handoutLimit = 1024 * 1024;
-const jsonLimit = 4 * 1024 * 1024 + handoutLimit + characterByteLimit + 128;
+const jsonLimit = 4 * 1024 * 1024 + handoutLimit + characterByteLimit + hiddenGridCellLimit * 36 + 256;
 const mapLimit = 32 * 1024 * 1024;
 
 class RequestError extends Error {
@@ -120,6 +121,14 @@ function sanitizeCharacters(entries = []) {
   }
 }
 
+function sanitizeGridShape(cells) {
+  try {
+    return parseHiddenGridCells(cells);
+  } catch (error) {
+    throw new RequestError(400, error.message);
+  }
+}
+
 function sanitizeState(input) {
   const { grid, tokens, mapKind, mapVersion, mapName, width, height } = input ?? {};
   if (!grid || !finite(grid.size, 8, 512) || !Number.isFinite(grid.offsetX)
@@ -161,7 +170,8 @@ function sanitizeState(input) {
     sceneId: typeof input.sceneId === 'string' && uuid.test(input.sceneId) ? input.sceneId : null,
     mapKind, mapName: mapName.slice(0, 160), mapVersion: mapKind === 'upload' ? mapVersion : null, width, height,
     grid: { size: grid.size, offsetX: grid.offsetX % grid.size, offsetY: grid.offsetY % grid.size,
-      opacity: grid.opacity, visible: grid.visible, snap: grid.snap },
+      opacity: grid.opacity, visible: grid.visible, snap: grid.snap,
+      ...(grid.hiddenCells !== undefined && { hiddenCells: sanitizeGridShape(grid.hiddenCells) }) },
     tokens: safeTokens,
     handouts: sanitizeHandouts(input.handouts),
     ...(input.characters !== undefined && { characters: sanitizeCharacters(input.characters) }),
@@ -341,8 +351,14 @@ async function handle(request) {
     if (!Number.isInteger(revision) || revision !== room.revision) throw new RequestError(409, 'The room changed. Retrying the update may help.');
     const saved = await stateRow(id);
     if (saved.revision !== revision) throw new RequestError(409, 'The room changed. Retrying the update may help.');
+    const sameMap = (state?.sceneId ?? null) === (saved.state.sceneId ?? null) && state?.mapKind === saved.state.mapKind
+      && (state.mapVersion ?? null) === (saved.state.mapVersion ?? null);
+    const grid = sameMap && state.grid?.hiddenCells === undefined
+      ? { ...state.grid, hiddenCells: saved.state.grid.hiddenCells }
+      : state?.grid;
     const next = sanitizeState({
       ...state,
+      grid,
       handouts: state?.handouts === undefined ? saved.state.handouts : state.handouts,
       characters: state?.characters === undefined ? saved.state.characters : state.characters,
     });
