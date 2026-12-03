@@ -299,6 +299,8 @@ export function createBoard({
   let viewportHeight = 0;
   const tokenElements = new Map();
   const touchPointers = new Map();
+  const majorGridLines = gridLayer.querySelector('#grid-major-lines');
+  const minorGridLines = gridLayer.querySelector('#grid-minor-lines');
   const ruler = rulerElements && createRuler(rulerElements);
   const gridEditor = gridEditLayer && onGridAdjust ? createGridEditor({
     layer: gridEditLayer,
@@ -364,19 +366,36 @@ export function createBoard({
   }
 
   function drawGrid() {
-    const { grid } = state;
-    gridLayer.hidden = !grid.visible;
+    const { grid, map } = state;
+    gridLayer.toggleAttribute('hidden', !grid.visible);
     if (!grid.visible) return;
 
     const cell = grid.size * scale;
-    // Use a subset of the original grid lines when individual cells are too small to distinguish.
     const skip = 2 ** Math.max(0, Math.ceil(Math.log2(MIN_GRID_SPACING / cell)));
-    gridLayer.style.transform = `translate(${viewX}px, ${viewY}px)`;
-    gridLayer.style.width = `${state.map.width * scale}px`;
-    gridLayer.style.height = `${state.map.height * scale}px`;
-    gridLayer.style.setProperty('--grid-step', `${cell * skip}px`);
-    gridLayer.style.setProperty('--grid-x', `${grid.offsetX * scale}px`);
-    gridLayer.style.setProperty('--grid-y', `${grid.offsetY * scale}px`);
+    const step = cell * skip;
+    const left = Math.max(0, viewX);
+    const top = Math.max(0, viewY);
+    const right = Math.min(viewportWidth, viewX + map.width * scale);
+    const bottom = Math.min(viewportHeight, viewY + map.height * scale);
+    const paths = ['', ''];
+
+    function addLines(min, max, origin, segment) {
+      const first = Math.ceil((min - origin) / step);
+      const last = Math.floor((max - origin) / step);
+      for (let index = first; index <= last; index++) {
+        paths[Math.abs(index % 2)] += segment(origin + index * step);
+      }
+    }
+
+    if (left < right && top < bottom) {
+      addLines(left, right, viewX + grid.offsetX * scale, (x) => `M ${x} ${top} V ${bottom} `);
+      addLines(top, bottom, viewY + grid.offsetY * scale, (y) => `M ${left} ${y} H ${right} `);
+    }
+
+    // Fade alternate lines before dropping them, while both sets stay on the same map grid.
+    majorGridLines.setAttribute('d', paths[0]);
+    minorGridLines.setAttribute('d', paths[1]);
+    minorGridLines.style.opacity = clamp(step / MIN_GRID_SPACING - 1, 0, 1);
     gridLayer.style.opacity = grid.opacity;
   }
 

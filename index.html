@@ -128,7 +128,10 @@
           <div id="map-layer" class="map-layer" aria-hidden="true">
             <img id="map-image" alt="" draggable="false">
           </div>
-          <div id="grid-layer" aria-hidden="true"></div>
+          <svg id="grid-layer" aria-hidden="true">
+            <path id="grid-major-lines"/>
+            <path id="grid-minor-lines"/>
+          </svg>
           <div id="world" class="world">
             <div id="token-layer"></div>
             <div id="alignment-layer" aria-hidden="true"></div>
