@@ -329,15 +329,16 @@ export function createBoard({
     if (!rulerOptions.snap) return position;
 
     const { grid, map } = state;
+    const step = grid.size / 2;
     if (origin) {
       return {
-        x: snapToAxis(position.x, grid.offsetX, grid.size, 0, map.width),
-        y: snapToAxis(position.y, grid.offsetY, grid.size, 0, map.height),
+        x: snapToAxis(position.x, grid.offsetX, step, 0, map.width),
+        y: snapToAxis(position.y, grid.offsetY, step, 0, map.height),
       };
     }
     return {
-      x: snapToAxis(position.x, grid.offsetX, grid.size),
-      y: snapToAxis(position.y, grid.offsetY, grid.size),
+      x: snapToAxis(position.x, grid.offsetX, step),
+      y: snapToAxis(position.y, grid.offsetY, step),
     };
   }
 

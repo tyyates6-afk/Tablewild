@@ -45,6 +45,7 @@ const state = {
   tokens: [],
   sceneId: null,
   scenes: [],
+  scenePosition: 0,
   players: [],
   diceHistory: [],
   playerDiceHistory: [],
@@ -128,6 +129,7 @@ function snapshot() {
     ...mapSnapshot(),
     sceneId: state.sceneId,
     scenes: state.scenes,
+    scenePosition: state.scenePosition,
     grid: state.grid,
     tokens: state.tokens,
     players: state.players,
@@ -1001,6 +1003,7 @@ async function restoreTable(table, isCurrent = () => true) {
   const previousHistory = JSON.stringify(state[rollHistoryKey]);
   state.sceneId = sceneId;
   state.scenes = table.scenes ?? [];
+  state.scenePosition = scenePosition(table);
   if (sceneChanged) state.selectedTokenId = null;
   state.grid = table.grid ?? defaultGrid();
   state.tokens = table.tokens ?? [];
@@ -1014,18 +1017,109 @@ async function restoreTable(table, isCurrent = () => true) {
   return true;
 }
 
+function scenePosition(table) {
+  return Number.isInteger(table.scenePosition)
+    ? Math.max(0, Math.min(table.scenes?.length ?? 0, table.scenePosition))
+    : 0;
+}
+
+function orderedScenes(table, current) {
+  const scenes = [...(table.scenes ?? [])];
+  scenes.splice(scenePosition(table), 0, current);
+  return scenes;
+}
+
+function listedScenes() {
+  return orderedScenes(state, { sceneId: state.sceneId, mapName: state.map.name });
+}
+
+function selectedSceneId() {
+  return $('scene-choice').value || null;
+}
+
+function updateSceneControls() {
+  const scenes = listedScenes();
+  const index = scenes.findIndex((scene) => scene.sceneId === selectedSceneId());
+  $('scene-up').disabled = index <= 0;
+  $('scene-down').disabled = index < 0 || index >= scenes.length - 1;
+  $('scene-sort').disabled = scenes.length <= 1;
+  $('scene-edit').disabled = index < 0;
+  $('scene-delete').disabled = index < 0 || scenes.length <= 1;
+  $('scene-edit-form').hidden = true;
+  $('scene-edit').setAttribute('aria-expanded', 'false');
+}
+
 function renderScenes(selectId = state.sceneId) {
   const select = $('scene-choice');
-  const current = { sceneId: state.sceneId, mapName: state.map.name };
-  select.replaceChildren(...[current, ...state.scenes].map((scene) =>
-    new Option(scene.mapName + (scene === current ? ' (current)' : ''), scene.sceneId ?? '')));
-  select.value = selectId ?? '';
+  select.replaceChildren(...listedScenes().map((scene) =>
+    new Option(scene.mapName + (scene.sceneId === state.sceneId ? ' (current)' : ''), scene.sceneId ?? '')));
+  if (Array.from(select.options).some((option) => option.value === (selectId ?? ''))) select.value = selectId ?? '';
+  updateSceneControls();
+}
+
+function canManageScenes() {
+  return isGM && activeCampaign && !workspace.inert && !tableFileBusy;
+}
+
+function saveSceneOrder(scenes, selectedId, message) {
+  state.scenePosition = scenes.findIndex((scene) => scene.sceneId === state.sceneId);
+  state.scenes = scenes.filter((scene) => scene.sceneId !== state.sceneId);
+  markChanged({ scenes: state.scenes, scenePosition: state.scenePosition });
+  renderScenes(selectedId);
+  $('scene-message').textContent = message;
+}
+
+function moveScene(direction) {
+  if (!canManageScenes()) return;
+  const id = selectedSceneId();
+  const scenes = listedScenes();
+  const index = scenes.findIndex((scene) => scene.sceneId === id);
+  const destination = index + direction;
+  if (index < 0 || destination < 0 || destination >= scenes.length) return;
+  [scenes[index], scenes[destination]] = [scenes[destination], scenes[index]];
+  saveSceneOrder(scenes, id, 'Scene moved.');
+}
+
+function editSceneName(event) {
+  event.preventDefault();
+  const name = $('scene-edit-name').value.trim();
+  if (!canManageScenes() || !name) return;
+  const id = selectedSceneId();
+  if (id === state.sceneId) {
+    state.map = { ...state.map, name };
+    markChanged({ mapName: name });
+    render();
+  } else {
+    state.scenes = state.scenes.map((scene) => scene.sceneId === id ? { ...scene, mapName: name } : scene);
+    markChanged({ scenes: state.scenes });
+  }
+  renderScenes(id);
+  $('scene-edit').focus();
+  $('scene-message').textContent = 'Scene renamed.';
+}
+
+async function deleteScene() {
+  if (!canManageScenes()) return;
+  const scenes = listedScenes();
+  const index = scenes.findIndex((scene) => scene.sceneId === selectedSceneId());
+  const scene = scenes[index];
+  if (!scene || scenes.length < 2 || !window.confirm(`Delete “${scene.mapName}” and its map and tokens?`)) return;
+  const next = scenes[index + 1] ?? scenes[index - 1];
+  if (scene.sceneId === state.sceneId) {
+    await openScene(next.sceneId, true);
+    return;
+  }
+  if (index < state.scenePosition) state.scenePosition--;
+  state.scenes = state.scenes.filter((item) => item.sceneId !== scene.sceneId);
+  markChanged({ scenes: state.scenes, scenePosition: state.scenePosition });
+  renderScenes(next.sceneId);
+  $('scene-message').textContent = 'Scene deleted.';
 }
 
 async function addScene(event) {
   event.preventDefault();
   const name = $('scene-name').value.trim();
-  if (!name || !isGM || !activeCampaign) return;
+  if (!name || !canManageScenes()) return;
   const scene = { ...emptyTable(BLANK_MAP), mapName: name, sceneId: crypto.randomUUID() };
   state.scenes = [...state.scenes, scene];
   markChanged({ scenes: state.scenes });
@@ -1034,35 +1128,40 @@ async function addScene(event) {
   $('scene-message').textContent = 'Scene added. Open it to set up its map.';
 }
 
-async function switchScene(event) {
-  event.preventDefault();
-  if (!isGM || !activeCampaign || workspace.inert || tableFileBusy) return;
-  const selection = $('scene-choice').value || null;
+async function openScene(selection, deleteCurrent = false) {
+  if (!canManageScenes()) return;
   if (selection === state.sceneId) {
     $('scenes-dialog').close();
     return;
   }
+  const currentId = state.sceneId;
   workspace.inert = true;
+  const dialog = $('scenes-dialog');
+  dialog.inert = true;
   try {
     await writeQueue;
     const campaign = await loadCampaign(activeCampaign.id);
     const table = campaign.table;
+    if (deleteCurrent && (table.sceneId ?? null) !== currentId) throw new Error('The current scene changed. Reopen Scenes and try again.');
     const target = (table.scenes ?? []).find((scene) => scene.sceneId === selection);
     if (!target) throw new Error('That scene could not be opened.');
     const { mapFile, mapVersion, mapName, mapKind, grid, tokens } = table;
     const current = { mapFile, mapVersion, mapName, mapKind, grid, tokens, sceneId: table.sceneId ?? null };
-    const scenes = table.scenes.filter((scene) => scene.sceneId !== selection).concat(current);
+    const ordered = deleteCurrent ? table.scenes : orderedScenes(table, current);
+    const position = ordered.findIndex((scene) => scene.sceneId === selection);
+    const scenes = ordered.filter((scene) => scene.sceneId !== selection);
     const mapVersionForScene = target.mapVersion ?? (target.mapFile ? crypto.randomUUID() : null);
     const next = { ...table, ...target, mapVersion: mapVersionForScene, players: table.players, diceHistory: table.diceHistory,
-      playerDiceHistory: table.playerDiceHistory, scenes };
+      playerDiceHistory: table.playerDiceHistory, scenes, scenePosition: position };
     await restoreTable(next);
     markChanged(snapshot());
-    $('scenes-dialog').close();
-    toast('Opened ' + state.map.name);
+    dialog.close();
+    toast(deleteCurrent ? 'Scene deleted. Opened ' + state.map.name : 'Opened ' + state.map.name);
   } catch (error) {
     $('scene-message').textContent = error.message;
   } finally {
     workspace.inert = false;
+    dialog.inert = false;
   }
 }
 
@@ -1072,7 +1171,29 @@ $('scenes-open').addEventListener('click', () => {
   $('scenes-dialog').showModal();
 });
 $('scene-add-form').addEventListener('submit', addScene);
-$('scene-switch-form').addEventListener('submit', switchScene);
+$('scene-switch-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  void openScene(selectedSceneId());
+});
+$('scene-choice').addEventListener('change', updateSceneControls);
+$('scene-up').addEventListener('click', () => moveScene(-1));
+$('scene-down').addEventListener('click', () => moveScene(1));
+$('scene-sort').addEventListener('click', () => {
+  if (!canManageScenes()) return;
+  const scenes = listedScenes().sort((a, b) =>
+    a.mapName.localeCompare(b.mapName, undefined, { numeric: true, sensitivity: 'base' }));
+  saveSceneOrder(scenes, selectedSceneId(), 'Scenes sorted by name.');
+});
+$('scene-edit').addEventListener('click', () => {
+  const scene = listedScenes().find((item) => item.sceneId === selectedSceneId());
+  if (!scene || !canManageScenes()) return;
+  $('scene-edit-name').value = scene.mapName;
+  $('scene-edit-form').hidden = false;
+  $('scene-edit').setAttribute('aria-expanded', 'true');
+  $('scene-edit-name').focus();
+});
+$('scene-edit-form').addEventListener('submit', editSceneName);
+$('scene-delete').addEventListener('click', deleteScene);
 
 async function handleTableFiles(input, callback) {
   const file = input.files[0];

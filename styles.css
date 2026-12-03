@@ -717,3 +717,4 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-brig
   .table-actions .backup-action { width: 27px; min-width: 27px; }
   .table-mode { padding-inline: 5px; font-size: .75rem; }
 }
+.scene-management { display: flex; flex-wrap: wrap; gap: 6px; }

@@ -366,6 +366,7 @@ export async function exportTable(snapshot) {
     mapData,
     ...contents,
     sceneId: parseSceneId(snapshot.sceneId),
+    scenePosition: snapshot.scenePosition,
     scenes: await Promise.all((snapshot.scenes ?? []).map(encodeScene)),
   })], { type: 'application/json' });
 }
@@ -393,5 +394,8 @@ export async function importTable(file) {
     const mapFile = restoreMap(scene.mapData);
     return { ...parseContents(scene), sceneId: id, mapFile, mapVersion: mapFile ? crypto.randomUUID() : null };
   });
-  return { ...contents, sceneId, scenes, mapFile: restoreMap(backup.mapData) };
+  const scenePosition = Number.isInteger(backup.scenePosition)
+    ? Math.max(0, Math.min(scenes.length, backup.scenePosition))
+    : 0;
+  return { ...contents, sceneId, scenePosition, scenes, mapFile: restoreMap(backup.mapData) };
 }

@@ -289,6 +289,17 @@
         <label for="scene-choice">Scene</label>
         <div class="input-action"><select id="scene-choice"></select><button class="button primary" type="submit">Open scene</button></div>
       </form>
+      <div class="scene-management" role="group" aria-label="Manage selected scene">
+        <button id="scene-up" class="button compact" type="button">Move up</button>
+        <button id="scene-down" class="button compact" type="button">Move down</button>
+        <button id="scene-sort" class="button compact" type="button">Sort A–Z</button>
+        <button id="scene-edit" class="button compact" type="button" aria-controls="scene-edit-form" aria-expanded="false">Edit</button>
+        <button id="scene-delete" class="button compact" type="button">Delete</button>
+      </div>
+      <form id="scene-edit-form" hidden>
+        <label for="scene-edit-name">Scene name</label>
+        <div class="input-action"><input id="scene-edit-name" maxlength="80" required><button class="button" type="submit">Save name</button></div>
+      </form>
       <form id="scene-add-form">
         <label for="scene-name">New scene name</label>
         <div class="input-action"><input id="scene-name" maxlength="80" required><button class="button" type="submit">Add scene</button></div>
