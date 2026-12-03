@@ -96,6 +96,7 @@ const board = createBoard({
   onGridAdjust: previewGridAdjustment,
   onZoom: (scale) => { $('zoom-level').textContent = `${Math.round(scale * 100)}%`; },
   onPointer: showCoordinates,
+  onPing: pingMap,
 });
 const dice = setupDice({
   panel: $('dice-panel'),
@@ -235,6 +236,34 @@ function updateOnlineControls() {
   updateInvite();
 }
 
+let lastPingId;
+let pingMarker;
+
+function showMapPing(ping) {
+  if (!ping || ping.mapVersion !== state.map.version || ping.id === lastPingId || Date.now() - ping.at > 6000) return;
+  lastPingId = ping.id;
+  pingMarker?.remove();
+  const marker = document.createElement('span');
+  marker.className = 'map-ping';
+  marker.setAttribute('aria-hidden', 'true');
+  marker.style.left = ping.x + 'px';
+  marker.style.top = ping.y + 'px';
+  $('world').append(marker);
+  pingMarker = marker;
+  setTimeout(() => marker.remove(), 4000);
+}
+
+async function pingMap(x, y) {
+  const ping = { id: crypto.randomUUID(), x, y, mapVersion: state.map.version, at: Date.now() };
+  showMapPing(ping);
+  if (!onlineRoom) return;
+  try {
+    await liveApi.ping(onlineRoom, ping);
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
 function scheduleOnlinePull() {
   clearTimeout(onlineTimer);
   if (onlineRoom) onlineTimer = setTimeout(pullOnline, 1500);
@@ -249,6 +278,7 @@ async function receiveOnline(packet, stillCurrent) {
     ? { ...snapshot(), tokens: remote.tokens, grid: remote.grid }
     : { ...remote, mapFile: remote.mapKind === 'upload' ? mapFile : null, [rollHistoryKey]: state[rollHistoryKey] };
   if (!await restoreTable(table, stillCurrent)) return false;
+  showMapPing(remote.ping);
   if (isGM) {
     writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, { tokens: remote.tokens, grid: remote.grid }))
       .catch(() => saveStatus('Save unavailable', 'error'));
@@ -470,6 +500,7 @@ function setMode(nextMode) {
   board.setMode(mode);
   $('select-tool').setAttribute('aria-pressed', String(mode === 'select'));
   $('pan-tool').setAttribute('aria-pressed', String(mode === 'pan'));
+  $('ping-tool').setAttribute('aria-pressed', String(mode === 'ping'));
 }
 
 function selectTool(nextMode) {
@@ -1016,6 +1047,7 @@ for (const [index, tab] of tabs.entries()) {
 }
 
 $('select-tool').addEventListener('click', () => selectTool('select'));
+$('ping-tool').addEventListener('click', () => selectTool(mode === 'ping' ? 'select' : 'ping'));
 $('pan-tool').addEventListener('click', () => selectTool('pan'));
 $('grid-tool').addEventListener('click', () => {
   setTab('grid');
@@ -1125,6 +1157,7 @@ document.addEventListener('keydown', (event) => {
   const actions = {
     v: () => selectTool('select'),
     h: () => selectTool('pan'),
+    p: () => selectTool(mode === 'ping' ? 'select' : 'ping'),
     ...(isGM ? { g: () => setTab('grid', true) } : {}),
     f: board.fit,
     '+': () => board.zoomBy(1.2),

@@ -199,7 +199,15 @@ body[data-view="player"] .tablist { grid-template-columns: repeat(2, minmax(0, 1
   cursor: grab;
 }
 .viewport:focus-visible { outline-offset: -3px; }
-.viewport[data-mode="align"] { cursor: crosshair; }
+.viewport[data-mode="align"], .viewport[data-mode="ping"], .viewport[data-mode="ping"] .board-token { cursor: crosshair; }
+.map-ping {
+  position: absolute; z-index: 8; pointer-events: none;
+  width: 44px; height: 44px; border: 3px solid #86f8fd; border-radius: 50%;
+  translate: -50% -50%; box-shadow: 0 0 0 2px #092333, 0 0 16px #86f8fd;
+  animation: map-ping 1.3s ease-out 3;
+}
+@keyframes map-ping { from { scale: .45; opacity: 1; } to { scale: 1.5; opacity: .15; } }
+@media (prefers-reduced-motion: reduce) { .map-ping { animation: none; } }
 .viewport.is-panning, .viewport.is-panning * { cursor: grabbing; }
 .world { position: absolute; top: 0; left: 0; transform-origin: 0 0; background: #232731; box-shadow: 0 0 0 1px #f7f0ff29, 0 15px 50px #030406a6; }
 #map-image, #grid-layer, #token-layer, #alignment-layer { position: absolute; inset: 0; pointer-events: none; }

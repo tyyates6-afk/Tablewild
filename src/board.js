@@ -195,7 +195,7 @@ function createGridEditor({ layer, onAdjust, getFrame, getPoint, canStart }) {
 
 export function createBoard({
   viewport, world, mapImage, gridLayer, tokenLayer, alignmentLayer,
-  gridEditLayer, onGridAdjust, onTokenMove, onSelect, onAlignPoint, onZoom, onPointer,
+  gridEditLayer, onGridAdjust, onTokenMove, onSelect, onAlignPoint, onZoom, onPointer, onPing,
 }) {
   let state;
   let renderedMap;
@@ -454,7 +454,7 @@ export function createBoard({
 
   function setMode(nextMode) {
     const alignMode = ['align', 'grid', 'alignment'].includes(nextMode);
-    const resolvedMode = alignMode ? 'align' : ['pan', 'grid-edit'].includes(nextMode) ? nextMode : 'select';
+    const resolvedMode = alignMode ? 'align' : ['pan', 'grid-edit', 'ping'].includes(nextMode) ? nextMode : 'select';
     if (mode !== resolvedMode) {
       if (action) clearAction();
       gridEditor?.reset();
@@ -493,8 +493,8 @@ export function createBoard({
     const tokenElement = event.target instanceof Element ? event.target.closest('.board-token') : null;
     const token = state.tokens.find((item) => item.id === tokenElement?.dataset.tokenId);
     const canSelect = mode === 'select' && event.button === 0;
-    if (mode === 'align' && event.button === 0) {
-      action = { type: 'align', pointerId, start: point, origin: { x: viewX, y: viewY } };
+    if ((mode === 'align' || mode === 'ping') && event.button === 0) {
+      action = { type: mode, pointerId, start: point, origin: { x: viewX, y: viewY } };
     } else if (canSelect && token && token.movable !== false) {
       action = { type: 'token', pointerId, id: token.id, start: point, origin: { x: token.x, y: token.y } };
       tokenElement.focus({ preventScroll: true });
@@ -527,7 +527,7 @@ export function createBoard({
       const dy = point.y - action.start.y;
       action.moved ||= Math.hypot(dx, dy) >= DRAG_THRESHOLD;
 
-      if ((action.type === 'pan' || action.type === 'align') && action.moved) {
+      if ((action.type === 'pan' || action.type === 'align' || action.type === 'ping') && action.moved) {
         fitView = false;
         viewX = action.origin.x + dx;
         viewY = action.origin.y + dy;
@@ -571,9 +571,12 @@ export function createBoard({
 
     if (completed.type === 'token' && completed.preview) {
       if (findMovableToken(completed.id)) onTokenMove?.(completed.id, completed.preview.x, completed.preview.y);
-    } else if (completed.type === 'align' && !completed.moved) {
+    } else if ((completed.type === 'align' || completed.type === 'ping') && !completed.moved) {
       const point = mapPoint(localPoint(event));
-      if (nearMap(point)) onAlignPoint?.(point.x, point.y);
+      if (nearMap(point)) {
+        const callback = completed.type === 'ping' ? onPing : onAlignPoint;
+        callback?.(point.x, point.y);
+      }
     } else if (completed.type === 'pan' && !completed.moved) {
       const id = completed.selectOnClick;
       if (id === null || state.tokens.some((token) => token.id === id)) onSelect?.(id);

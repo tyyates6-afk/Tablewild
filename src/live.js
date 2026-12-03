@@ -58,6 +58,7 @@ export const liveApi = {
   uploadMap: (room, version, image) => request(room, 'map', { method: 'PUT', image, query: { version } }),
   map: (room) => request(room, 'map'),
   write: (room, revision, state) => request(room, 'write', { method: 'POST', data: { revision, state } }),
+  ping: (room, data) => request(room, 'ping', { method: 'POST', data }),
   move: (room, tokenId, x, y, mapVersion) => request(room, 'move', { method: 'POST', data: { tokenId, x, y, mapVersion } }),
   end: (room) => request(room, 'end', { method: 'DELETE' }),
 };

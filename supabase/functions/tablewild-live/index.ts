@@ -217,6 +217,20 @@ async function handle(request) {
     const saved = await stateRow(id);
     return json({ name: room.name, playerName: room.player?.name ?? null, revision: saved.revision, state: projected(saved.state, room) });
   }
+  if (action === 'ping' && request.method === 'POST') {
+    const ping = await readJson(request) ?? {};
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const { state, revision } = await stateRow(id);
+      if (!uuid.test(ping.id ?? '') || ping.mapVersion !== state.mapVersion
+        || !finite(ping.x, 0, state.width) || !finite(ping.y, 0, state.height)) {
+        throw new RequestError(400, 'Choose a spot on the current map.');
+      }
+      const latest = { id: ping.id, x: ping.x, y: ping.y, mapVersion: state.mapVersion, at: Date.now() };
+      const updated = await update(id, revision, { ...state, ping: latest });
+      if (updated) return json({ revision: updated });
+    }
+    throw new RequestError(409, 'The table is busy. Try pinging again.');
+  }
   if (action === 'move' && request.method === 'POST' && room.role === 'player') {
     const { tokenId, x, y, mapVersion } = await readJson(request) ?? {};
     let actor = room;
@@ -263,7 +277,11 @@ async function handle(request) {
   if (action === 'write' && request.method === 'POST') {
     const { revision, state } = await readJson(request) ?? {};
     if (!Number.isInteger(revision) || revision !== room.revision) throw new RequestError(409, 'The room changed. Retrying the update may help.');
-    const accepted = await update(id, revision, sanitizeState(state));
+    const saved = await stateRow(id);
+    if (saved.revision !== revision) throw new RequestError(409, 'The room changed. Retrying the update may help.');
+    const next = sanitizeState(state);
+    if (saved.state.ping?.mapVersion === next.mapVersion && saved.state.mapKind === next.mapKind) next.ping = saved.state.ping;
+    const accepted = await update(id, revision, next);
     if (!accepted) throw new RequestError(409, 'The room changed. Retrying the update may help.');
     return json({ revision: accepted });
   }
