@@ -490,6 +490,7 @@ export function createBoard({
     const element = document.createElement('button');
     const art = document.createElement('span');
     const label = document.createElement('span');
+    const health = document.createElement('span');
     element.type = 'button';
     element.className = 'board-token';
     element.dataset.tokenId = id;
@@ -497,7 +498,10 @@ export function createBoard({
     label.className = 'board-token-label';
     art.setAttribute('aria-hidden', 'true');
     label.setAttribute('aria-hidden', 'true');
-    element.append(art, label);
+    health.className = 'board-token-hp';
+    health.setAttribute('aria-hidden', 'true');
+    health.append(document.createElement('span'));
+    element.append(art, label, health);
     element.addEventListener('click', (event) => {
       if (event.detail === 0 && mode === 'select') onSelect?.(id);
     });
@@ -515,7 +519,7 @@ export function createBoard({
       const next = boundedTokenPoint(token, token.x + direction[0] * step, token.y + direction[1] * step);
       onTokenMove?.(id, next.x, next.y);
     });
-    return { element, art, label, image: null };
+    return { element, art, label, health, image: null };
   }
 
   function renderToken(token) {
@@ -526,7 +530,7 @@ export function createBoard({
       tokenLayer.append(node.element);
     }
 
-    const { element, art, label } = node;
+    const { element, art, label, health } = node;
     const isSelected = token.id === state.selectedTokenId;
     const isLocked = token.movable === false;
     const isDragging = action?.type === 'token' && action.id === token.id && action.moved;
@@ -535,11 +539,14 @@ export function createBoard({
     element.classList.toggle('is-dragging', Boolean(isDragging));
     element.style.setProperty('--token-size', `${token.size * state.grid.size}px`);
     element.style.setProperty('--token-color', token.color || '#529d8a');
-    element.setAttribute('aria-label', token.name);
+    const hpText = token.maxHp ? ` (${token.hp}/${token.maxHp} HP)` : '';
+    health.hidden = !token.maxHp;
+    if (token.maxHp) health.style.setProperty('--hp-percent', `${100 * token.hp / token.maxHp}%`);
+    element.setAttribute('aria-label', token.name + hpText);
     element.setAttribute('aria-pressed', String(isSelected));
     if (isLocked) element.setAttribute('aria-description', 'Movement locked');
     else element.removeAttribute('aria-description');
-    element.title = isLocked ? `${token.name} (movement locked)` : token.name;
+    element.title = token.name + hpText + (isLocked ? ' (movement locked)' : '');
     element.tabIndex = mode === 'select' ? 0 : -1;
     if (label.textContent !== token.name) label.textContent = token.name;
 

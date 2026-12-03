@@ -1,5 +1,5 @@
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-live';
-const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId'];
+const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'hp', 'maxHp', 'initiative', 'turnRound'];
 
 export function makeRoom() {
   const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) => value.toString(16).padStart(2, '0')).join('');

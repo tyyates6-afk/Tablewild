@@ -285,6 +285,14 @@ function parseTokens(tokens) {
 
     identifiers.add(id);
     const result = { id, name, x, y, color, size };
+    if (Number.isInteger(token.maxHp) && inRange(token.maxHp, 1, 99999)) {
+      result.maxHp = token.maxHp;
+      result.hp = Number.isInteger(token.hp) && inRange(token.hp, 0, token.maxHp) ? token.hp : token.maxHp;
+    }
+    if (Number.isInteger(token.initiative) && inRange(token.initiative, -999, 999)) {
+      result.initiative = token.initiative;
+      if (Number.isInteger(token.turnRound) && inRange(token.turnRound, 1, Number.MAX_SAFE_INTEGER)) result.turnRound = token.turnRound;
+    }
     if (gmOnly !== undefined) result.gmOnly = gmOnly;
     if (controllerId !== undefined) result.controllerId = gmOnly ? null : controllerId?.toLowerCase() ?? null;
     if (playerMovable !== undefined) result.playerMovable = playerMovable;

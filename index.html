@@ -207,6 +207,7 @@
       <div class="tablist" role="tablist" aria-label="Tabletop controls">
         <button class="tab" id="dice-tab" role="tab" aria-controls="dice-panel" aria-selected="true" type="button"><svg class="icon"><use href="#icon-die"/></svg>Dice</button>
         <button class="tab" id="tokens-tab" role="tab" aria-controls="tokens-panel" aria-selected="false" tabindex="-1" type="button"><svg class="icon"><use href="#icon-token"/></svg>Tokens</button>
+        <button class="tab" id="initiative-tab" role="tab" aria-controls="initiative-panel" aria-selected="false" tabindex="-1" type="button">Initiative</button>
         <button class="tab" id="grid-tab" role="tab" aria-controls="grid-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only><svg class="icon"><use href="#icon-grid"/></svg>Grid</button>
       </div>
       <section id="dice-panel" class="panel" role="tabpanel" aria-labelledby="dice-tab">
@@ -253,6 +254,25 @@
         <div class="token-actions" id="token-actions" hidden>
           <button id="focus-token" class="button" type="button"><svg class="icon"><use href="#icon-crosshair"/></svg>Locate</button>
           <button id="edit-token" class="button" type="button" data-gm-only><svg class="icon"><use href="#icon-edit"/></svg>Edit</button>
+        </div>
+        <form id="token-health-form" class="token-health-form" data-gm-only hidden>
+          <label>HP change<input id="token-health-amount" type="number" min="1" max="99999" value="1" required></label>
+          <button class="button compact" type="submit" value="damage">Damage</button>
+          <button class="button compact" type="submit" value="heal">Heal</button>
+        </form>
+      </section>
+
+      <section id="initiative-panel" class="panel" role="tabpanel" aria-labelledby="initiative-tab" hidden>
+        <div class="section-heading first"><h2>Initiative</h2><span id="initiative-round" role="status"></span></div>
+        <form id="initiative-form" data-gm-only>
+          <label>Token<select id="initiative-token" required></select></label>
+          <div class="input-action"><label>Initiative score<input id="initiative-score" type="number" min="-999" max="999" required></label><button class="button" type="submit">Set score</button></div>
+        </form>
+        <p id="initiative-empty" class="field-help">No tokens in initiative.</p>
+        <ol id="initiative-list" class="initiative-list"></ol>
+        <div class="token-actions" data-gm-only>
+          <button id="initiative-next" class="button primary" type="button">Start</button>
+          <button id="initiative-end" class="button" type="button">End turns</button>
         </div>
       </section>
 
@@ -341,6 +361,10 @@
         <button class="icon-button" type="button" data-close="token-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button>
       </div>
       <label>Token name<input id="token-name" maxlength="60" placeholder="e.g. Scout" required></label>
+      <div class="paired-fields">
+        <label>Current HP<input id="token-hp" type="number" min="0" max="99999" placeholder="Full"></label>
+        <label>Max HP<input id="token-max-hp" type="number" min="1" max="99999" placeholder="Untracked"></label>
+      </div>
       <div class="paired-fields">
         <label>Size<select id="token-size"><option value="0.5">½ square</option><option value="1" selected>1 square</option><option value="2">2 squares</option><option value="3">3 squares</option><option value="4">4 squares</option></select></label>
         <label>Color<input type="color" id="token-color" value="#77d7be"></label>

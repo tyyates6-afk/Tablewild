@@ -112,7 +112,7 @@ body[data-view="player"] .table-mode { max-width: min(20vw, 150px); overflow: hi
   white-space: nowrap;
 }
 body[data-view="player"] [data-gm-only] { display: none !important; }
-body[data-view="player"] .tablist { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body[data-view="player"] .tablist { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .save-status { display: flex; align-items: center; gap: 7px; margin-right: 7px; color: var(--muted); font-size: .8125rem; white-space: nowrap; }
 .save-status > span:first-child { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #97cfab; box-shadow: 0 0 8px #97cfab50; }
 .save-status[data-status="saving"] > span:first-child { background: #d9bf89; box-shadow: 0 0 8px #d9bf8950; }
@@ -457,7 +457,7 @@ body[data-view="player"] .tablist { grid-template-columns: repeat(2, minmax(0, 1
 }
 .tablist {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   align-items: stretch;
   min-height: 63px;
   padding: 0 10px;
@@ -716,3 +716,12 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-brig
   .table-mode { padding-inline: 5px; font-size: .75rem; }
 }
 .scene-management { display: flex; flex-wrap: wrap; gap: 6px; }
+.initiative-list { display: grid; gap: 6px; padding: 0; list-style: none; }
+.initiative-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; }
+.initiative-list li[aria-current="step"] { background: #433553; }
+.initiative-list strong { flex: 1; overflow-wrap: anywhere; }
+.initiative-list span { font-variant-numeric: tabular-nums; }
+#initiative-form .input-action { align-items: end; }
+.board-token-hp { position: absolute; bottom: 15%; width: 65%; height: calc(5px / var(--board-scale, 1)); overflow: hidden; border-radius: 3px; background: #421f2b; }
+.board-token-hp > span { display: block; height: 100%; width: var(--hp-percent); background: #73d4a6; }
+.token-health-form { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: end; gap: 6px; margin-top: 10px; }

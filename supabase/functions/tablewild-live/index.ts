@@ -109,6 +109,12 @@ function sanitizeState(input) {
     ids.add(token.id);
     const safe = {
       id: token.id, name: token.name.slice(0, 60), x: token.x, y: token.y, size: token.size, color: token.color,
+      ...(Number.isInteger(token.maxHp) && finite(token.maxHp, 1, 99999)
+        ? { maxHp: token.maxHp, hp: Number.isInteger(token.hp) && finite(token.hp, 0, token.maxHp) ? token.hp : token.maxHp }
+        : { maxHp: null, hp: null }),
+      ...(Number.isInteger(token.initiative) && finite(token.initiative, -999, 999)
+        ? { initiative: token.initiative, turnRound: Number.isSafeInteger(token.turnRound) && token.turnRound > 0 ? token.turnRound : null }
+        : { initiative: null, turnRound: null }),
       gmOnly: token.gmOnly === true,
       controllerId: token.gmOnly !== true && typeof token.controllerId === 'string' && uuid.test(token.controllerId)
         ? token.controllerId.toLowerCase() : null,

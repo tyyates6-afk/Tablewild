@@ -52,7 +52,7 @@ const state = {
   selectedTokenId: null,
   alignmentPoints: [],
 };
-const tabNames = isGM ? ['dice', 'tokens', 'grid'] : ['dice', 'tokens'];
+const tabNames = isGM ? ['dice', 'tokens', 'initiative', 'grid'] : ['dice', 'tokens', 'initiative'];
 const tabs = tabNames.map((name) => $(`${name}-tab`));
 const tokenButtons = new Map();
 let activeTab = 'dice';
@@ -287,13 +287,21 @@ async function receiveOnline(packet, stillCurrent) {
   const changedMap = onlineGuest && (state.map.kind !== remote.mapKind || state.map.version !== remote.mapVersion);
   const mapFile = changedMap && remote.mapKind === 'upload' ? await liveApi.map(onlineRoom) : state.mapFile;
   if (!stillCurrent()) return false;
+  const localTokens = isGM ? new Map(state.tokens.map((token) => [token.id, token])) : null;
+  // Older live-room deployments omit combat fields. Keep the GM's saved values in that case.
+  const tokens = localTokens ? remote.tokens.map((token) => {
+    const local = localTokens.get(token.id);
+    if (!local || Object.hasOwn(token, 'maxHp')) return token;
+    const { hp, maxHp, initiative, turnRound } = local;
+    return { hp, maxHp, initiative, turnRound, ...token };
+  }) : remote.tokens;
   const table = isGM
-    ? { ...snapshot(), tokens: remote.tokens, grid: remote.grid }
+    ? { ...snapshot(), tokens, grid: remote.grid }
     : { ...remote, mapFile: remote.mapKind === 'upload' ? mapFile : null, [rollHistoryKey]: state[rollHistoryKey] };
   if (!await restoreTable(table, stillCurrent)) return false;
   showMapPing(remote.ping);
   if (isGM) {
-    writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, { tokens: remote.tokens, grid: remote.grid }))
+    writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, { tokens, grid: remote.grid }))
       .catch(() => saveStatus('Save unavailable', 'error'));
     await writeQueue;
   }
@@ -472,6 +480,7 @@ function render() {
   $('blank-map-message').hidden = state.map.kind !== 'blank' || visibleTokens().length > 0;
   renderGridSettings();
   renderTokens();
+  renderInitiative();
   renderBoard();
 }
 
@@ -763,7 +772,8 @@ function renderTokens() {
     const access = isGM
       ? token.gmOnly ? 'GM only' : controller?.name ?? 'GM'
       : canMoveToken(token) ? 'Your token' : 'View only';
-    row.detail.textContent = `${size} · ${access}`;
+    const health = token.maxHp ? ` · ${token.hp}/${token.maxHp} HP` : '';
+    row.detail.textContent = `${size} · ${access}${health}`;
     if (token.image) {
       if (!row.portrait) {
         row.portrait = document.createElement('img');
@@ -779,6 +789,7 @@ function renderTokens() {
     }
   }
   $('token-actions').hidden = !state.selectedTokenId;
+  $('token-health-form').hidden = !isGM || !selectedToken()?.maxHp;
 }
 
 function selectToken(id) {
@@ -791,6 +802,69 @@ function selectToken(id) {
 
 function selectedToken() {
   return visibleTokens().find((token) => token.id === state.selectedTokenId);
+}
+
+function initiativeOrder(tokens) {
+  return tokens.filter((token) => Number.isInteger(token.initiative))
+    .sort((a, b) => b.initiative - a.initiative);
+}
+
+function renderInitiative() {
+  const tokens = visibleTokens();
+  const order = initiativeOrder(tokens);
+  const current = order.find((token) => token.turnRound);
+  const select = $('initiative-token');
+  if (isGM) {
+    const selected = select.value;
+    select.replaceChildren(new Option('Choose a token', ''), ...tokens.map((token) => new Option(token.name, token.id)));
+    if (tokens.some((token) => token.id === selected)) select.value = selected;
+    else if (selectedToken()) select.value = selectedToken().id;
+  }
+  $('initiative-round').textContent = current ? `Round ${current.turnRound}` : '';
+  $('initiative-empty').hidden = order.length > 0;
+  $('initiative-next').textContent = current ? 'Next turn' : 'Start';
+  $('initiative-next').disabled = !order.length;
+  $('initiative-end').disabled = !current;
+  $('initiative-list').replaceChildren(...order.map((token) => {
+    const row = document.createElement('li');
+    const name = document.createElement('strong');
+    const score = document.createElement('span');
+    name.textContent = token.name;
+    score.textContent = token.initiative;
+    row.append(name, score);
+    if (current?.id === token.id) row.setAttribute('aria-current', 'step');
+    if (isGM) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'button compact quiet';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', `Remove ${token.name} from initiative`);
+      remove.addEventListener('click', () => changeTokenFields(new Map([[token.id, { initiative: null, turnRound: null }]])));
+      row.append(remove);
+    }
+    return row;
+  }));
+}
+
+function changeTokenFields(changes) {
+  if (!isGM || !activeCampaign || workspace.inert) return;
+  const sceneId = state.sceneId;
+  const update = (tokens) => tokens.map((token) =>
+    changes.has(token.id) ? { ...token, ...changes.get(token.id) } : token);
+  state.tokens = update(state.tokens);
+  render();
+  markChanged((table) => (table.sceneId ?? null) === sceneId ? { tokens: update(table.tokens ?? []) } : {});
+}
+
+function advanceInitiative(end = false) {
+  const order = initiativeOrder(state.tokens);
+  if (!order.length) return;
+  const index = order.findIndex((token) => token.turnRound);
+  const nextIndex = (index + 1) % order.length;
+  const round = index < 0 ? 1 : order[index].turnRound + Number(nextIndex === 0);
+  const changes = new Map(order.filter((token) => token.turnRound).map((token) => [token.id, { turnRound: null }]));
+  if (!end) changes.set(order[nextIndex].id, { turnRound: round });
+  changeTokenFields(changes);
 }
 
 function moveToken(id, x, y) {
@@ -835,6 +909,8 @@ function openTokenDialog(token) {
   $('delete-token').hidden = !token;
   $('remove-portrait').hidden = !token?.image;
   $('token-name').value = token?.name ?? '';
+  $('token-hp').value = token?.hp ?? '';
+  $('token-max-hp').value = token?.maxHp ?? '';
   select.value = String(token?.size ?? 1);
   $('token-color').value = token ? colorForInput(token.color) : DEFAULT_COLORS[state.tokens.length % DEFAULT_COLORS.length];
   $('token-gm-only').checked = Boolean(token?.gmOnly);
@@ -885,6 +961,12 @@ async function submitToken(event) {
   event.preventDefault();
   if (!isGM || !activeCampaign) return;
   const name = $('token-name').value.trim();
+  const maxHp = $('token-max-hp').valueAsNumber || null;
+  const hp = $('token-hp').value === '' ? maxHp : $('token-hp').valueAsNumber;
+  if (hp !== null && (maxHp === null || hp > maxHp)) {
+    setError('token-error', 'Enter a maximum HP at least as high as current HP.');
+    return;
+  }
   if (!name) {
     setError('token-error', 'Enter a token name.');
     return;
@@ -905,10 +987,13 @@ async function submitToken(event) {
     if (!$('token-dialog').open || tokenDialogSession !== session) return;
 
     const token = {
+      ...original,
       id: original?.id ?? crypto.randomUUID(),
       x: original?.x ?? state.map.width / 2,
       y: original?.y ?? state.map.height / 2,
       name,
+      hp,
+      maxHp,
       color: $('token-color').value,
       size: Number($('token-size').value),
       gmOnly: $('token-gm-only').checked,
@@ -928,7 +1013,8 @@ async function submitToken(event) {
       if (!original) return { tokens: [...current, token] };
       return { tokens: current.map((item) => {
         if (item.id !== token.id) return item;
-        return token.size === original.size ? { ...token, x: item.x, y: item.y } : token;
+        const initiative = { initiative: item.initiative, turnRound: item.turnRound };
+        return token.size === original.size ? { ...token, ...initiative, x: item.x, y: item.y } : { ...token, ...initiative };
       }) };
     });
   } catch (error) {
@@ -1333,6 +1419,28 @@ $('focus-token').addEventListener('click', () => {
   if (token) board.centerOn(token.x, token.y);
 });
 $('token-form').addEventListener('submit', submitToken);
+$('token-health-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const token = selectedToken();
+  const amount = $('token-health-amount').valueAsNumber;
+  if (!token?.maxHp || !Number.isInteger(amount) || amount <= 0 || !event.submitter) return;
+  const signedAmount = event.submitter.value === 'heal' ? amount : -amount;
+  const hp = Math.min(token.maxHp, Math.max(0, token.hp + signedAmount));
+  changeTokenFields(new Map([[token.id, { hp }]]));
+});
+$('initiative-token').addEventListener('change', () => {
+  $('initiative-score').value = state.tokens.find((token) => token.id === $('initiative-token').value)?.initiative ?? '';
+});
+$('initiative-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  const id = $('initiative-token').value;
+  const initiative = $('initiative-score').valueAsNumber;
+  if (state.tokens.some((token) => token.id === id) && Number.isInteger(initiative)) {
+    changeTokenFields(new Map([[id, { initiative }]]));
+  }
+});
+$('initiative-next').addEventListener('click', () => advanceInitiative());
+$('initiative-end').addEventListener('click', () => advanceInitiative(true));
 $('delete-token').addEventListener('click', deleteToken);
 $('token-gm-only').addEventListener('change', () => {
   $('token-controller').disabled = $('token-gm-only').checked;
