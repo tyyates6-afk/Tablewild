@@ -56,6 +56,7 @@ const tabs = tabNames.map((name) => $(`${name}-tab`));
 const tokenButtons = new Map();
 let activeTab = 'dice';
 let mode = 'select';
+let rulerWidth = 5;
 let gridDraft = null;
 let editingTokenId = null;
 let tokenDialogSession = 0;
@@ -87,11 +88,17 @@ const home = setupCampaignHome({
 const board = createBoard({
   viewport: $('viewport'),
   world: $('world'),
+  mapLayer: $('map-layer'),
   mapImage: $('map-image'),
   gridLayer: $('grid-layer'),
   tokenLayer: $('token-layer'),
   alignmentLayer: $('alignment-layer'),
   gridEditLayer: $('grid-edit-layer'),
+  rulerElements: {
+    layer: $('ruler-layer'),
+    distanceLabel: $('ruler-distance'),
+    status: $('ruler-status'),
+  },
   onSelect: selectToken,
   onTokenMove: moveToken,
   onAlignPoint: takeAlignmentPoint,
@@ -506,11 +513,29 @@ function setMode(nextMode) {
   $('select-tool').setAttribute('aria-pressed', String(mode === 'select'));
   $('pan-tool').setAttribute('aria-pressed', String(mode === 'pan'));
   $('ping-tool').setAttribute('aria-pressed', String(mode === 'ping'));
+  const measuring = mode === 'ruler';
+  $('ruler-tool').setAttribute('aria-pressed', String(measuring));
+  $('ruler-settings').hidden = !measuring;
+  $('viewport').setAttribute('aria-label', measuring
+    ? 'Battlemap. Drag to measure and use the mouse wheel to zoom.'
+    : 'Battlemap. Drag to pan and use the mouse wheel to zoom.');
 }
 
 function selectTool(nextMode) {
   stopGridTool();
   setMode(nextMode);
+}
+
+function toggleRuler() {
+  selectTool(mode === 'ruler' ? 'select' : 'ruler');
+  if (mode === 'ruler') $('ruler-mode').focus({ preventScroll: true });
+}
+
+function updateRulerOptions() {
+  const shape = $('ruler-mode').value;
+  $('ruler-width-field').hidden = shape !== 'beam' && shape !== 'ring';
+  $('ruler-width-label').textContent = shape === 'ring' ? 'Thickness (ft)' : 'Width (ft)';
+  board.setRulerOptions({ shape, width: rulerWidth, snap: $('ruler-snap').checked });
 }
 
 function renderGridSettings() {
@@ -1121,6 +1146,18 @@ for (const [index, tab] of tabs.entries()) {
 $('select-tool').addEventListener('click', () => selectTool('select'));
 $('ping-tool').addEventListener('click', () => selectTool(mode === 'ping' ? 'select' : 'ping'));
 $('pan-tool').addEventListener('click', () => selectTool('pan'));
+$('ruler-tool').addEventListener('click', toggleRuler);
+$('ruler-mode').addEventListener('change', updateRulerOptions);
+$('ruler-snap').addEventListener('change', updateRulerOptions);
+$('ruler-clear').addEventListener('click', board.clearMeasurement);
+$('ruler-width').addEventListener('input', (event) => {
+  if (!event.currentTarget.validity.valid || !Number.isFinite(event.currentTarget.valueAsNumber)) return;
+  rulerWidth = event.currentTarget.valueAsNumber;
+  updateRulerOptions();
+});
+$('ruler-width').addEventListener('change', (event) => {
+  event.currentTarget.value = rulerWidth;
+});
 $('grid-tool').addEventListener('click', () => {
   setTab('grid');
   $('grid-tab').scrollIntoView({ block: 'nearest' });
@@ -1219,6 +1256,12 @@ document.addEventListener('keydown', (event) => {
   if (workspace.inert || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
   if (document.querySelector('dialog[open]')) return;
   const key = event.key.toLowerCase();
+  if (mode === 'ruler' && key === 'escape') {
+    event.preventDefault();
+    selectTool('select');
+    $('ruler-tool').focus({ preventScroll: true });
+    return;
+  }
   if ((mode === 'align' || mode === 'grid-edit') && key === 'escape') {
     event.preventDefault();
     if (gridDraft) finishGridAdjustment(false, true);
@@ -1230,6 +1273,7 @@ document.addEventListener('keydown', (event) => {
     v: () => selectTool('select'),
     h: () => selectTool('pan'),
     p: () => selectTool(mode === 'ping' ? 'select' : 'ping'),
+    r: toggleRuler,
     ...(isGM ? { g: () => setTab('grid', true) } : {}),
     f: board.fit,
     '+': () => board.zoomBy(1.2),

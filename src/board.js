@@ -1,6 +1,7 @@
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 6;
 const DRAG_THRESHOLD = 4;
+const MIN_GRID_SPACING = 5;
 const ARROW_DIRECTIONS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const GRID_CORNERS = {
   nw: { x: -1, y: -1, label: 'top left' },
@@ -13,7 +14,7 @@ function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value));
 }
 
-function snapToAxis(value, origin, cellSize, min, max) {
+function snapToAxis(value, origin, cellSize, min = -Infinity, max = Infinity) {
   const firstCell = Math.ceil((min - origin) / cellSize);
   const lastCell = Math.floor((max - origin) / cellSize);
 
@@ -193,14 +194,102 @@ function createGridEditor({ layer, onAdjust, getFrame, getPoint, canStart }) {
   };
 }
 
+const FEET_PER_SQUARE = 5;
+
+const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
+function circlePath(radius) {
+  const diameter = radius * 2;
+  return `M ${-radius} 0 a ${radius} ${radius} 0 1 0 ${diameter} 0 a ${radius} ${radius} 0 1 0 ${-diameter} 0 Z`;
+}
+
+function rulerGeometry(shape, dx, dy, pixelsPerFoot, widthFeet) {
+  const distance = Math.hypot(dx, dy);
+  const length = number.format(distance / pixelsPerFoot);
+  const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+
+  switch (shape) {
+    case 'circle':
+      return { path: circlePath(distance), label: `${length} ft radius` };
+    case 'cone': {
+      // The cone is as wide as it is long at its far edge.
+      const half = distance / 2;
+      return { path: `M 0 0 L ${distance} ${-half} V ${half} Z`, angle, label: `${length} ft cone` };
+    }
+    case 'square': {
+      const half = distance / 2;
+      return { path: `M 0 ${-half} H ${distance} V ${half} H 0 Z`, angle, label: `${length} ft square` };
+    }
+    case 'rectangle': {
+      const width = number.format(Math.abs(dx) / pixelsPerFoot);
+      const height = number.format(Math.abs(dy) / pixelsPerFoot);
+      return { path: `M 0 0 H ${dx} V ${dy} H 0 Z`, label: `${width} × ${height} ft` };
+    }
+    case 'beam': {
+      const half = widthFeet * pixelsPerFoot / 2;
+      return { path: `M 0 ${-half} H ${distance} V ${half} H 0 Z`, angle, label: `${length} × ${number.format(widthFeet)} ft` };
+    }
+    case 'ring': {
+      const innerRadius = distance - widthFeet * pixelsPerFoot;
+      const path = innerRadius > 0 ? `${circlePath(distance)} ${circlePath(innerRadius)}` : circlePath(distance);
+      return { path, label: `${length} ft outer radius` };
+    }
+    default:
+      return { path: '', label: `${length} ft` };
+  }
+}
+
+function createRuler({ layer, distanceLabel, status }) {
+  const group = layer.querySelector('#ruler-template');
+  const outline = layer.querySelector('#ruler-shape');
+  const guide = layer.querySelector('#ruler-guide');
+  const endpoint = layer.querySelector('#ruler-end');
+
+  function draw(measurement, gridSize, options, view) {
+    const visible = measurement && (measurement.end.x !== measurement.start.x || measurement.end.y !== measurement.start.y);
+    layer.toggleAttribute('hidden', !visible);
+    distanceLabel.hidden = !visible;
+    if (!visible) return '';
+
+    const { x, y, scale, width, height } = view;
+    const startX = x + measurement.start.x * scale;
+    const startY = y + measurement.start.y * scale;
+    const dx = (measurement.end.x - measurement.start.x) * scale;
+    const dy = (measurement.end.y - measurement.start.y) * scale;
+    const { path, angle, label } = rulerGeometry(options.shape, dx, dy, gridSize * scale / FEET_PER_SQUARE, options.width);
+    group.setAttribute('transform', `translate(${startX} ${startY})`);
+    outline.setAttribute('d', path);
+    if (angle === undefined) outline.removeAttribute('transform');
+    else outline.setAttribute('transform', `rotate(${angle})`);
+    guide.setAttribute('d', `M 0 0 L ${dx} ${dy}`);
+    guide.classList.toggle('is-area-guide', Boolean(path));
+    endpoint.setAttribute('cx', dx);
+    endpoint.setAttribute('cy', dy);
+
+    if (distanceLabel.textContent !== label) distanceLabel.textContent = label;
+    const labelWidth = distanceLabel.offsetWidth;
+    const labelHeight = distanceLabel.offsetHeight;
+    const labelX = Math.max(4, Math.min(startX + dx - labelWidth / 2, width - labelWidth - 4));
+    const labelY = Math.max(4, Math.min(startY + dy + 12, height - labelHeight - 4));
+    distanceLabel.style.left = `${labelX}px`;
+    distanceLabel.style.top = `${labelY}px`;
+    return label;
+  }
+
+  return { draw, announce: (label) => { status.textContent = label; } };
+}
+
 export function createBoard({
-  viewport, world, mapImage, gridLayer, tokenLayer, alignmentLayer,
-  gridEditLayer, onGridAdjust, onTokenMove, onSelect, onAlignPoint, onZoom, onPointer, onPing,
+  viewport, world, mapLayer, mapImage, gridLayer, tokenLayer, alignmentLayer,
+  gridEditLayer, rulerElements, onGridAdjust, onTokenMove, onSelect, onAlignPoint, onZoom, onPointer, onPing,
 }) {
   let state;
   let renderedMap;
+  let renderedSceneId;
   let mode = 'select';
   let action;
+  let measurement;
+  let rulerOptions = { shape: 'line', width: 5, snap: false };
   let scale = 1;
   let fitView = true;
   let minimumScale = MIN_SCALE;
@@ -210,6 +299,7 @@ export function createBoard({
   let viewportHeight = 0;
   const tokenElements = new Map();
   const touchPointers = new Map();
+  const ruler = rulerElements && createRuler(rulerElements);
   const gridEditor = gridEditLayer && onGridAdjust ? createGridEditor({
     layer: gridEditLayer,
     onAdjust: onGridAdjust,
@@ -234,10 +324,69 @@ export function createBoard({
     return point.x >= 0 && point.x <= state.map.width && point.y >= 0 && point.y <= state.map.height;
   }
 
+  function rulerPoint(point, origin = false) {
+    const position = mapPoint(point);
+    if (!rulerOptions.snap) return position;
+
+    const { grid, map } = state;
+    if (origin) {
+      return {
+        x: snapToAxis(position.x, grid.offsetX, grid.size, 0, map.width),
+        y: snapToAxis(position.y, grid.offsetY, grid.size, 0, map.height),
+      };
+    }
+    return {
+      x: snapToAxis(position.x, grid.offsetX, grid.size),
+      y: snapToAxis(position.y, grid.offsetY, grid.size),
+    };
+  }
+
+  function drawMeasurement() {
+    const preview = action?.type === 'ruler' && action.moved ? action.measurement : measurement;
+    return ruler?.draw(preview, state.grid.size, rulerOptions, {
+      x: viewX, y: viewY, scale, width: viewportWidth, height: viewportHeight,
+    });
+  }
+
+  function clearMeasurement() {
+    measurement = undefined;
+    if (action?.type === 'ruler') clearAction();
+    drawMeasurement();
+    ruler?.announce('');
+  }
+
+  function setRulerOptions(options) {
+    const shapeChanged = options.shape !== rulerOptions.shape;
+    rulerOptions = options;
+    if (shapeChanged) clearMeasurement();
+    else if (measurement) ruler?.announce(drawMeasurement());
+  }
+
+  function drawGrid() {
+    const { grid } = state;
+    gridLayer.hidden = !grid.visible;
+    if (!grid.visible) return;
+
+    const cell = grid.size * scale;
+    // Use a subset of the original grid lines when individual cells are too small to distinguish.
+    const skip = 2 ** Math.max(0, Math.ceil(Math.log2(MIN_GRID_SPACING / cell)));
+    gridLayer.style.transform = `translate(${viewX}px, ${viewY}px)`;
+    gridLayer.style.width = `${state.map.width * scale}px`;
+    gridLayer.style.height = `${state.map.height * scale}px`;
+    gridLayer.style.setProperty('--grid-step', `${cell * skip}px`);
+    gridLayer.style.setProperty('--grid-x', `${grid.offsetX * scale}px`);
+    gridLayer.style.setProperty('--grid-y', `${grid.offsetY * scale}px`);
+    gridLayer.style.opacity = grid.opacity;
+  }
+
   function drawView() {
-    world.style.transform = `translate(${viewX}px, ${viewY}px) scale(${scale})`;
+    const transform = `translate(${viewX}px, ${viewY}px) scale(${scale})`;
+    mapLayer.style.transform = transform;
+    world.style.transform = transform;
     world.style.setProperty('--board-scale', scale);
+    drawGrid();
     gridEditor?.render();
+    drawMeasurement();
   }
 
   function constrainView() {
@@ -395,9 +544,13 @@ export function createBoard({
 
   function render(nextState) {
     state = nextState;
-    const { map, grid, tokens, alignmentPoints } = state;
+    const { map, tokens, alignmentPoints } = state;
     const mapChanged = renderedMap?.url !== map.url || renderedMap?.width !== map.width || renderedMap?.height !== map.height;
+    if (mapChanged || renderedMap?.version !== map.version || renderedSceneId !== state.sceneId) clearMeasurement();
     renderedMap = map;
+    renderedSceneId = state.sceneId;
+    mapLayer.style.width = `${map.width}px`;
+    mapLayer.style.height = `${map.height}px`;
     world.style.width = `${map.width}px`;
     world.style.height = `${map.height}px`;
 
@@ -407,12 +560,6 @@ export function createBoard({
     }
     mapImage.hidden = !map.url;
     mapImage.draggable = false;
-
-    gridLayer.hidden = !grid.visible;
-    gridLayer.style.backgroundImage = 'linear-gradient(to right, var(--grid-color, #dceadd) 1px, transparent 1px), linear-gradient(to bottom, var(--grid-color, #dceadd) 1px, transparent 1px)';
-    gridLayer.style.backgroundSize = `${grid.size}px ${grid.size}px`;
-    gridLayer.style.backgroundPosition = `${grid.offsetX}px ${grid.offsetY}px`;
-    gridLayer.style.opacity = grid.opacity;
 
     if (action?.type === 'token' && (mapChanged || !findMovableToken(action.id))) clearAction();
     const tokenIds = new Set(tokens.map((token) => token.id));
@@ -437,11 +584,14 @@ export function createBoard({
       gridEditor?.reset();
       fit();
     } else {
+      drawGrid();
       gridEditor?.render();
+      drawMeasurement();
     }
   }
 
   function clearAction() {
+    const wasMeasuring = action?.type === 'ruler';
     if (action?.type === 'token') {
       const token = state.tokens.find((item) => item.id === action.id);
       const node = tokenElements.get(action.id);
@@ -450,12 +600,14 @@ export function createBoard({
     }
     action = undefined;
     viewport.classList.remove('is-panning');
+    if (wasMeasuring) return drawMeasurement();
   }
 
   function setMode(nextMode) {
     const alignMode = ['align', 'grid', 'alignment'].includes(nextMode);
-    const resolvedMode = alignMode ? 'align' : ['pan', 'grid-edit', 'ping'].includes(nextMode) ? nextMode : 'select';
+    const resolvedMode = alignMode ? 'align' : ['pan', 'grid-edit', 'ping', 'ruler'].includes(nextMode) ? nextMode : 'select';
     if (mode !== resolvedMode) {
+      if (mode === 'ruler') clearMeasurement();
       if (action) clearAction();
       gridEditor?.reset();
     }
@@ -493,7 +645,10 @@ export function createBoard({
     const tokenElement = event.target instanceof Element ? event.target.closest('.board-token') : null;
     const token = state.tokens.find((item) => item.id === tokenElement?.dataset.tokenId);
     const canSelect = mode === 'select' && event.button === 0;
-    if ((mode === 'align' || mode === 'ping') && event.button === 0) {
+    if (mode === 'ruler' && event.button === 0 && nearMap(mapPoint(point))) {
+      const origin = rulerPoint(point, true);
+      action = { type: 'ruler', pointerId, start: point, measurement: { start: origin, end: origin } };
+    } else if ((mode === 'align' || mode === 'ping') && event.button === 0) {
       action = { type: mode, pointerId, start: point, origin: { x: viewX, y: viewY } };
     } else if (canSelect && token && token.movable !== false) {
       action = { type: 'token', pointerId, id: token.id, start: point, origin: { x: token.x, y: token.y } };
@@ -526,6 +681,11 @@ export function createBoard({
       const dx = point.x - action.start.x;
       const dy = point.y - action.start.y;
       action.moved ||= Math.hypot(dx, dy) >= DRAG_THRESHOLD;
+
+      if (action.type === 'ruler' && action.moved) {
+        action.measurement.end = rulerPoint(point);
+        drawMeasurement();
+      }
 
       if ((action.type === 'pan' || action.type === 'align' || action.type === 'ping') && action.moved) {
         fitView = false;
@@ -566,10 +726,20 @@ export function createBoard({
     if (action?.pointerId !== event.pointerId) return;
 
     const completed = action;
-    clearAction();
+    if (completed.type === 'ruler' && !cancelled) {
+      const point = localPoint(event);
+      if (completed.moved || Math.hypot(point.x - completed.start.x, point.y - completed.start.y) >= DRAG_THRESHOLD) {
+        const end = rulerPoint(point);
+        const { start } = completed.measurement;
+        if (end.x !== start.x || end.y !== start.y) measurement = { start, end };
+      }
+    }
+    const label = clearAction();
     if (cancelled) return;
 
-    if (completed.type === 'token' && completed.preview) {
+    if (completed.type === 'ruler') {
+      if (measurement) ruler?.announce(label);
+    } else if (completed.type === 'token' && completed.preview) {
       if (findMovableToken(completed.id)) onTokenMove?.(completed.id, completed.preview.x, completed.preview.y);
     } else if ((completed.type === 'align' || completed.type === 'ping') && !completed.moved) {
       const point = mapPoint(localPoint(event));
@@ -617,5 +787,5 @@ export function createBoard({
   observer.observe(viewport);
   setMode('select');
 
-  return { render, fit, zoomBy, setMode, centerOn, positionWithinMap: boundedTokenPoint };
+  return { render, fit, zoomBy, setMode, centerOn, setRulerOptions, clearMeasurement, positionWithinMap: boundedTokenPoint };
 }
