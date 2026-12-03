@@ -1,6 +1,8 @@
 import { createBoard } from './board.js';
 import { setupDice } from './dice.js';
 import { setupCampaignHome } from './home.js';
+import { HANDOUT_IMAGE_LENGTH, parseHandouts, sharedHandouts } from './handout-data.js';
+import { setupHandouts } from './handouts.js';
 import { inviteLink, liveApi, liveDelta, makePlayerInviteKey, makeRoom, readInvite, toLiveState } from './live.js';
 import { createCampaign, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, patchCampaign } from './storage.js';
 
@@ -47,12 +49,13 @@ const state = {
   scenes: [],
   scenePosition: 0,
   players: [],
+  handouts: [],
   diceHistory: [],
   playerDiceHistory: [],
   selectedTokenId: null,
   alignmentPoints: [],
 };
-const tabNames = isGM ? ['dice', 'tokens', 'initiative', 'grid'] : ['dice', 'tokens', 'initiative'];
+const tabNames = ['dice', 'tokens', 'initiative', 'handouts', ...(isGM ? ['grid'] : [])];
 const tabs = tabNames.map((name) => $(`${name}-tab`));
 const tokenButtons = new Map();
 let activeTab = 'dice';
@@ -115,6 +118,7 @@ const dice = setupDice({
     markChanged({ [rollHistoryKey]: history });
   },
 });
+const handouts = setupHandouts({ isGM, onChange: changeHandout, prepareImage: prepareHandoutImage });
 
 function emptyTable(map) {
   return { mapName: map.name, mapKind: map.kind, mapFile: null, grid: defaultGrid(), tokens: [], players: [], diceHistory: [], playerDiceHistory: [] };
@@ -133,6 +137,7 @@ function snapshot() {
     grid: state.grid,
     tokens: state.tokens,
     players: state.players,
+    handouts: state.handouts,
     diceHistory: state.diceHistory,
     playerDiceHistory: state.playerDiceHistory,
   };
@@ -481,6 +486,7 @@ function render() {
   renderGridSettings();
   renderTokens();
   renderInitiative();
+  handouts.render(state.handouts);
   renderBoard();
 }
 
@@ -527,9 +533,7 @@ function setMode(nextMode) {
   const measuring = mode === 'ruler';
   $('ruler-tool').setAttribute('aria-pressed', String(measuring));
   $('ruler-settings').hidden = !measuring;
-  $('viewport').setAttribute('aria-label', measuring
-    ? 'Battlemap. Drag to measure and use the mouse wheel to zoom.'
-    : 'Battlemap. Drag to pan and use the mouse wheel to zoom.');
+  updateBoardLabel();
 }
 
 function selectTool(nextMode) {
@@ -544,9 +548,18 @@ function toggleRuler() {
 
 function updateRulerOptions() {
   const shape = $('ruler-mode').value;
+  const isRoute = shape === 'route';
   $('ruler-width-field').hidden = shape !== 'beam' && shape !== 'ring';
   $('ruler-width-label').textContent = shape === 'ring' ? 'Thickness (ft)' : 'Width (ft)';
+  $('ruler-undo').hidden = !isRoute;
+  $('ruler-cue').textContent = isRoute ? 'Click or tap each point along the route.' : 'Drag on the map to measure.';
+  updateBoardLabel();
   board.setRulerOptions({ shape, width: rulerWidth, snap: $('ruler-snap').checked });
+}
+
+function updateBoardLabel() {
+  const cue = mode === 'ruler' ? $('ruler-cue').textContent : 'Drag to pan.';
+  $('viewport').setAttribute('aria-label', `Battlemap. ${cue} Use the mouse wheel to zoom.`);
 }
 
 function renderGridSettings() {
@@ -942,19 +955,47 @@ async function decodeImage(url) {
   }
 }
 
-async function preparePortrait(file) {
+async function prepareImage(file, maxDimension, quality) {
   const objectUrl = URL.createObjectURL(imageBlob(file, PORTRAIT_LIMIT));
   try {
     const image = await decodeImage(objectUrl);
-    const ratio = Math.min(1, 192 / Math.max(image.naturalWidth, image.naturalHeight));
+    const ratio = Math.min(1, maxDimension / Math.max(image.naturalWidth, image.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(image.naturalWidth * ratio));
     canvas.height = Math.max(1, Math.round(image.naturalHeight * ratio));
     canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/webp', 0.9);
+    return canvas.toDataURL('image/webp', quality);
   } finally {
     URL.revokeObjectURL(objectUrl);
   }
+}
+
+async function prepareHandoutImage(file) {
+  const image = await prepareImage(file, 1200, 0.82);
+  if (image.length > HANDOUT_IMAGE_LENGTH) {
+    const smaller = await prepareImage(file, 900, 0.65);
+    if (smaller.length > HANDOUT_IMAGE_LENGTH) throw new Error('Choose a smaller image for this handout.');
+    return smaller;
+  }
+  return image;
+}
+
+function changeHandout(id, update) {
+  if (!isGM || !activeCampaign || workspace.inert) throw new Error('Open the campaign in GM mode to edit handouts.');
+  const apply = (entries) => {
+    const index = entries.findIndex((entry) => entry.id === id);
+    const next = update(entries[index]);
+    const result = [...entries];
+    if (index === -1) {
+      if (next) result.push(next);
+    } else {
+      result.splice(index, 1, ...(next ? [next] : []));
+    }
+    return parseHandouts(result);
+  };
+  state.handouts = apply(state.handouts);
+  handouts.render(state.handouts);
+  markChanged((table) => ({ handouts: apply(table.handouts ?? []) }));
 }
 
 async function submitToken(event) {
@@ -982,7 +1023,7 @@ async function submitToken(event) {
   submit.disabled = true;
   try {
     const image = portrait
-      ? await preparePortrait(portrait)
+      ? await prepareImage(portrait, 192, 0.9)
       : ($('token-remove-image').checked ? undefined : original?.image);
     if (!$('token-dialog').open || tokenDialogSession !== session) return;
 
@@ -1094,6 +1135,7 @@ async function restoreTable(table, isCurrent = () => true) {
   state.grid = table.grid ?? defaultGrid();
   state.tokens = table.tokens ?? [];
   state.players = table.players ?? [];
+  state.handouts = isGM ? table.handouts ?? [] : sharedHandouts(table.handouts);
   state.diceHistory = table.diceHistory ?? [];
   state.playerDiceHistory = table.playerDiceHistory ?? [];
   if (!selectedToken()) state.selectedTokenId = null;
@@ -1356,6 +1398,7 @@ $('pan-tool').addEventListener('click', () => selectTool('pan'));
 $('ruler-tool').addEventListener('click', toggleRuler);
 $('ruler-mode').addEventListener('change', updateRulerOptions);
 $('ruler-snap').addEventListener('change', updateRulerOptions);
+$('ruler-undo').addEventListener('click', board.undoRoutePoint);
 $('ruler-clear').addEventListener('click', board.clearMeasurement);
 $('ruler-width').addEventListener('input', (event) => {
   if (!event.currentTarget.validity.valid || !Number.isFinite(event.currentTarget.valueAsNumber)) return;

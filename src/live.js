@@ -1,3 +1,5 @@
+import { sharedHandouts } from './handout-data.js';
+
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-live';
 const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'hp', 'maxHp', 'initiative', 'turnRound'];
 
@@ -65,7 +67,7 @@ export const liveApi = {
 
 export function toLiveState(table, { width, height }) {
   const { mapName, mapKind, mapVersion, sceneId, grid, tokens } = table;
-  return { mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens };
+  return { mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens, handouts: sharedHandouts(table.handouts) };
 }
 
 export function liveDelta(before, after, dimensions) {
@@ -87,6 +89,10 @@ export function liveDelta(before, after, dimensions) {
   }
   const properties = {};
   if (JSON.stringify(before.grid) !== JSON.stringify(after.grid)) properties.grid = after.grid;
+  const handouts = sharedHandouts(after.handouts);
+  if (before.handouts !== after.handouts && JSON.stringify(sharedHandouts(before.handouts)) !== JSON.stringify(handouts)) {
+    properties.handouts = handouts;
+  }
   const newMap = before.mapVersion !== after.mapVersion || before.mapKind !== after.mapKind;
   if (newMap) {
     const { mapName, mapVersion, mapKind, width, height } = toLiveState(after, dimensions);

@@ -137,6 +137,11 @@
             <div id="alignment-layer" aria-hidden="true"></div>
           </div>
           <svg id="ruler-layer" aria-hidden="true" hidden>
+            <defs>
+              <marker id="ruler-waypoint" markerWidth="8" markerHeight="8" refX="4" refY="4" markerUnits="userSpaceOnUse">
+                <circle cx="4" cy="4" r="3"/>
+              </marker>
+            </defs>
             <g id="ruler-template">
               <path id="ruler-shape" fill-rule="evenodd"/>
               <path id="ruler-guide"/>
@@ -156,9 +161,10 @@
           <button class="icon-button tool-button" id="grid-tool" type="button" aria-label="Grid settings (G)" title="Grid settings (G)" aria-pressed="false" data-gm-only><svg class="icon"><use href="#icon-grid"/></svg></button>
         </div>
         <div id="ruler-settings" class="ruler-settings" role="group" aria-label="Ruler settings" hidden>
-          <label class="ruler-field" for="ruler-mode">Shape
+          <label class="ruler-field" for="ruler-mode">Mode
             <select id="ruler-mode">
               <option value="line">Line</option>
+              <option value="route">Route</option>
               <option value="circle">Circle</option>
               <option value="cone">Cone</option>
               <option value="square">Square / cube</option>
@@ -171,8 +177,11 @@
             <input id="ruler-width" type="number" min="1" max="1000" step="any" value="5">
           </label>
           <label class="ruler-snap"><input id="ruler-snap" type="checkbox">Snap to grid</label>
-          <button id="ruler-clear" class="button quiet compact" type="button">Clear</button>
-          <p>Drag on the map to measure.</p>
+          <div class="ruler-actions">
+            <button id="ruler-undo" class="button quiet compact" type="button" aria-label="Undo last route point" hidden>Undo</button>
+            <button id="ruler-clear" class="button quiet compact" type="button">Clear</button>
+          </div>
+          <p id="ruler-cue">Drag on the map to measure.</p>
           <span id="ruler-status" class="campaign-sr-only" role="status"></span>
         </div>
         <div class="blank-map-message" id="blank-map-message" hidden><svg class="icon"><use href="#icon-map"/></svg><strong>No map yet</strong><span data-gm-only>Import a map to set the scene.</span></div>
@@ -208,6 +217,7 @@
         <button class="tab" id="dice-tab" role="tab" aria-controls="dice-panel" aria-selected="true" type="button"><svg class="icon"><use href="#icon-die"/></svg>Dice</button>
         <button class="tab" id="tokens-tab" role="tab" aria-controls="tokens-panel" aria-selected="false" tabindex="-1" type="button"><svg class="icon"><use href="#icon-token"/></svg>Tokens</button>
         <button class="tab" id="initiative-tab" role="tab" aria-controls="initiative-panel" aria-selected="false" tabindex="-1" type="button">Initiative</button>
+        <button class="tab" id="handouts-tab" role="tab" aria-controls="handouts-panel" aria-selected="false" tabindex="-1" type="button">Handouts</button>
         <button class="tab" id="grid-tab" role="tab" aria-controls="grid-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only><svg class="icon"><use href="#icon-grid"/></svg>Grid</button>
       </div>
       <section id="dice-panel" class="panel" role="tabpanel" aria-labelledby="dice-tab">
@@ -276,6 +286,15 @@
         </div>
       </section>
 
+      <section id="handouts-panel" class="panel" role="tabpanel" aria-labelledby="handouts-tab" hidden>
+        <div class="section-heading first">
+          <h2>Handouts</h2>
+          <button id="handout-add" type="button" class="button compact" data-gm-only>New handout</button>
+        </div>
+        <p id="handouts-empty" class="field-help">No handouts yet.</p>
+        <ul id="handout-list" class="handout-list"></ul>
+        <p id="handouts-status" class="campaign-sr-only" role="status"></p>
+      </section>
       <section id="grid-panel" class="panel" role="tabpanel" aria-labelledby="grid-tab" data-gm-only hidden>
         <h2>Grid alignment</h2>
         <p class="field-help">Match the square grid to the lines on your map or add one to a gridless image.</p>
@@ -300,7 +319,45 @@
         </div>
       </section>
     </aside>
+    <div id="handout-windows"></div>
   </main>
+
+  <template id="handout-window-template">
+    <section class="handout-window" role="dialog" aria-modal="false">
+      <header class="handout-window-bar" tabindex="0" aria-label="Move handout with the arrow keys">
+        <h2></h2>
+        <button class="icon-button" type="button" data-handout-close aria-label="Close handout"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+      </header>
+      <div class="handout-window-content" tabindex="0" aria-label="Handout content">
+        <img alt="" draggable="false" hidden>
+        <p hidden></p>
+      </div>
+      <footer class="handout-window-actions" data-gm-only>
+        <span class="handout-visibility"></span>
+        <button class="button compact" type="button" data-handout-edit>Edit</button>
+        <button class="button compact" type="button" data-handout-share>Share</button>
+      </footer>
+    </section>
+  </template>
+
+  <dialog id="handout-editor" class="dialog" aria-labelledby="handout-editor-title" data-gm-only>
+    <form id="handout-form" class="dialog-content">
+      <div class="section-heading first">
+        <h2 id="handout-editor-title">New handout</h2>
+        <button class="icon-button" type="button" data-close="handout-editor" aria-label="Close editor"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+      </div>
+      <label for="handout-title">Title<input id="handout-title" maxlength="100" required autofocus></label>
+      <label for="handout-text">Text<textarea id="handout-text" rows="6" maxlength="12000"></textarea></label>
+      <label for="handout-image">Image <span class="secondary">(optional)</span><input id="handout-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label>
+      <label class="check-line" id="handout-remove-image-field" hidden><input id="handout-remove-image" type="checkbox">Remove current image</label>
+      <p id="handout-error" class="input-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button id="handout-delete" class="button danger" type="button" hidden>Delete</button>
+        <button class="button" type="button" data-close="handout-editor">Cancel</button>
+        <button id="handout-save" class="button primary" type="submit">Save handout</button>
+      </div>
+    </form>
+  </dialog>
 
   <input type="file" id="map-file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden>
   <input type="file" id="table-file" accept=".vtt,application/json" hidden>

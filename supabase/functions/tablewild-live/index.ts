@@ -10,7 +10,8 @@ const headers = {
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const keyFormat = /^[\da-f]{64}$/i;
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif']);
-const jsonLimit = 4 * 1024 * 1024;
+const handoutLimit = 1024 * 1024;
+const jsonLimit = 4 * 1024 * 1024 + handoutLimit + 64;
 const mapLimit = 32 * 1024 * 1024;
 
 class RequestError extends Error {
@@ -87,6 +88,28 @@ function finite(value, min, max) {
   return Number.isFinite(value) && value >= min && value <= max;
 }
 
+function sanitizeHandouts(entries = []) {
+  if (!Array.isArray(entries) || entries.length > 100) throw new RequestError(400, 'The handout list is invalid.');
+  const ids = new Set();
+  const handouts = entries.map((entry) => {
+    const { id, title, text, image, shared } = entry ?? {};
+    if (typeof id !== 'string' || !uuid.test(id) || ids.has(id) || shared !== true
+      || typeof title !== 'string' || !title.trim() || title.length > 100
+      || typeof text !== 'string' || text.length > 12000
+      || (image !== null && (typeof image !== 'string' || image.length > 275000
+        || !/^data:image\/(?:webp|png|jpeg);base64,[\da-z+/]+={0,2}$/i.test(image)))
+      || (!text.trim() && !image)) {
+      throw new RequestError(400, 'One of the shared handouts is invalid.');
+    }
+    ids.add(id);
+    return { id, title, text, image, shared: true };
+  });
+  if (new TextEncoder().encode(JSON.stringify(handouts)).length > handoutLimit) {
+    throw new RequestError(413, 'The shared handouts are too large.');
+  }
+  return handouts;
+}
+
 function sanitizeState(input) {
   const { grid, tokens, mapKind, mapVersion, mapName, width, height } = input ?? {};
   if (!grid || !finite(grid.size, 8, 512) || !Number.isFinite(grid.offsetX)
@@ -129,6 +152,7 @@ function sanitizeState(input) {
     grid: { size: grid.size, offsetX: grid.offsetX % grid.size, offsetY: grid.offsetY % grid.size,
       opacity: grid.opacity, visible: grid.visible, snap: grid.snap },
     tokens: safeTokens,
+    handouts: sanitizeHandouts(input.handouts),
   };
 }
 
@@ -148,7 +172,8 @@ function projected(state, room) {
     const { controllerId, ...visible } = token;
     return { ...visible, playerMovable: controlsToken(room, token) };
   });
-  return { ...state, tokens };
+  const handouts = (state.handouts ?? []).filter((entry) => entry.shared === true);
+  return { ...state, tokens, handouts };
 }
 
 async function registerInvite(request, room, rawKey) {
@@ -286,7 +311,7 @@ async function handle(request) {
     if (!Number.isInteger(revision) || revision !== room.revision) throw new RequestError(409, 'The room changed. Retrying the update may help.');
     const saved = await stateRow(id);
     if (saved.revision !== revision) throw new RequestError(409, 'The room changed. Retrying the update may help.');
-    const next = sanitizeState(state);
+    const next = sanitizeState({ ...state, handouts: state?.handouts === undefined ? saved.state.handouts : state.handouts });
     if (saved.state.ping?.mapVersion === next.mapVersion && saved.state.mapKind === next.mapKind && (saved.state.sceneId ?? null) === next.sceneId) next.ping = saved.state.ping;
     const accepted = await update(id, revision, next);
     if (!accepted) throw new RequestError(409, 'The room changed. Retrying the update may help.');

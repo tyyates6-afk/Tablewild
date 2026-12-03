@@ -1,3 +1,5 @@
+import { parseHandouts } from './handout-data.js';
+
 const DATABASE_NAME = 'ultimate-vtt';
 const DATABASE_VERSION = 2;
 const LEGACY_STORE = 'tables';
@@ -373,6 +375,7 @@ export async function exportTable(snapshot) {
     version: BACKUP_VERSION,
     mapData,
     ...contents,
+    handouts: parseHandouts(snapshot.handouts ?? []),
     sceneId: parseSceneId(snapshot.sceneId),
     scenePosition: snapshot.scenePosition,
     scenes: await Promise.all((snapshot.scenes ?? []).map(encodeScene)),
@@ -405,5 +408,6 @@ export async function importTable(file) {
   const scenePosition = Number.isInteger(backup.scenePosition)
     ? Math.max(0, Math.min(scenes.length, backup.scenePosition))
     : 0;
-  return { ...contents, sceneId, scenePosition, scenes, mapFile: restoreMap(backup.mapData) };
+  const handouts = parseHandouts(backup.handouts === undefined ? [] : backup.handouts);
+  return { ...contents, handouts, sceneId, scenePosition, scenes, mapFile: restoreMap(backup.mapData) };
 }

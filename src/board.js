@@ -198,6 +198,20 @@ const FEET_PER_SQUARE = 5;
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 
+function samePoint(first, second) {
+  return first.x === second.x && first.y === second.y;
+}
+
+function routeLength(points) {
+  let distance = 0;
+  for (let index = 1; index < points.length; index += 1) {
+    const point = points[index];
+    const previous = points[index - 1];
+    distance += Math.hypot(point.x - previous.x, point.y - previous.y);
+  }
+  return distance;
+}
+
 function circlePath(radius) {
   const diameter = radius * 2;
   return `M ${-radius} 0 a ${radius} ${radius} 0 1 0 ${diameter} 0 a ${radius} ${radius} 0 1 0 ${-diameter} 0 Z`;
@@ -245,24 +259,31 @@ function createRuler({ layer, distanceLabel, status }) {
   const guide = layer.querySelector('#ruler-guide');
   const endpoint = layer.querySelector('#ruler-end');
 
-  function draw(measurement, gridSize, options, view) {
-    const visible = measurement && (measurement.end.x !== measurement.start.x || measurement.end.y !== measurement.start.y);
+  function draw(points, gridSize, options, view) {
+    const isRoute = options.shape === 'route';
+    const visible = points?.length > 0 && (isRoute || !samePoint(points[0], points.at(-1)));
     layer.toggleAttribute('hidden', !visible);
     distanceLabel.hidden = !visible;
     if (!visible) return '';
 
     const { x, y, scale, width, height } = view;
-    const startX = x + measurement.start.x * scale;
-    const startY = y + measurement.start.y * scale;
-    const dx = (measurement.end.x - measurement.start.x) * scale;
-    const dy = (measurement.end.y - measurement.start.y) * scale;
-    const { path, angle, label } = rulerGeometry(options.shape, dx, dy, gridSize * scale / FEET_PER_SQUARE, options.width);
+    const start = points[0];
+    const end = points.at(-1);
+    const startX = x + start.x * scale;
+    const startY = y + start.y * scale;
+    const dx = (end.x - start.x) * scale;
+    const dy = (end.y - start.y) * scale;
+    const { path, angle, label } = isRoute
+      ? { path: '', label: `${number.format(routeLength(points) / gridSize * FEET_PER_SQUARE)} ft total` }
+      : rulerGeometry(options.shape, dx, dy, gridSize * scale / FEET_PER_SQUARE, options.width);
     group.setAttribute('transform', `translate(${startX} ${startY})`);
     outline.setAttribute('d', path);
     if (angle === undefined) outline.removeAttribute('transform');
     else outline.setAttribute('transform', `rotate(${angle})`);
-    guide.setAttribute('d', `M 0 0 L ${dx} ${dy}`);
+    const segments = points.slice(1).map((point) => `L ${(point.x - start.x) * scale} ${(point.y - start.y) * scale}`);
+    guide.setAttribute('d', ['M 0 0', ...segments].join(' '));
     guide.classList.toggle('is-area-guide', Boolean(path));
+    guide.classList.toggle('is-route', isRoute);
     endpoint.setAttribute('cx', dx);
     endpoint.setAttribute('cy', dy);
 
@@ -353,9 +374,25 @@ export function createBoard({
 
   function clearMeasurement() {
     measurement = undefined;
-    if (action?.type === 'ruler') clearAction();
+    if (action?.type === 'ruler' || action?.placeWaypoint) clearAction();
     drawMeasurement();
     ruler?.announce('');
+  }
+
+  function addRoutePoint(point) {
+    const waypoint = rulerPoint(point, true);
+    const previous = measurement?.at(-1);
+    if (previous && samePoint(previous, waypoint)) return;
+
+    measurement ??= [];
+    measurement.push(waypoint);
+    ruler?.announce(drawMeasurement());
+  }
+
+  function undoRoutePoint() {
+    if (rulerOptions.shape !== 'route' || !measurement?.length) return;
+    measurement.pop();
+    ruler?.announce(drawMeasurement());
   }
 
   function setRulerOptions(options) {
@@ -672,9 +709,11 @@ export function createBoard({
     const tokenElement = event.target instanceof Element ? event.target.closest('.board-token') : null;
     const token = state.tokens.find((item) => item.id === tokenElement?.dataset.tokenId);
     const canSelect = mode === 'select' && event.button === 0;
-    if (mode === 'ruler' && event.button === 0 && nearMap(mapPoint(point))) {
+    const canMeasure = mode === 'ruler' && event.button === 0 && nearMap(mapPoint(point));
+    const placeWaypoint = canMeasure && rulerOptions.shape === 'route';
+    if (canMeasure && !placeWaypoint) {
       const origin = rulerPoint(point, true);
-      action = { type: 'ruler', pointerId, start: point, measurement: { start: origin, end: origin } };
+      action = { type: 'ruler', pointerId, start: point, measurement: [origin, origin] };
     } else if ((mode === 'align' || mode === 'ping') && event.button === 0) {
       action = { type: mode, pointerId, start: point, origin: { x: viewX, y: viewY } };
     } else if (canSelect && token && token.movable !== false) {
@@ -684,6 +723,7 @@ export function createBoard({
     } else {
       action = {
         type: 'pan', pointerId, start: point, origin: { x: viewX, y: viewY },
+        placeWaypoint,
         selectOnClick: canSelect ? token?.id ?? null : undefined,
       };
       if (canSelect && token) tokenElement.focus({ preventScroll: true });
@@ -710,7 +750,7 @@ export function createBoard({
       action.moved ||= Math.hypot(dx, dy) >= DRAG_THRESHOLD;
 
       if (action.type === 'ruler' && action.moved) {
-        action.measurement.end = rulerPoint(point);
+        action.measurement[1] = rulerPoint(point);
         drawMeasurement();
       }
 
@@ -757,8 +797,8 @@ export function createBoard({
       const point = localPoint(event);
       if (completed.moved || Math.hypot(point.x - completed.start.x, point.y - completed.start.y) >= DRAG_THRESHOLD) {
         const end = rulerPoint(point);
-        const { start } = completed.measurement;
-        if (end.x !== start.x || end.y !== start.y) measurement = { start, end };
+        const [start] = completed.measurement;
+        if (!samePoint(start, end)) measurement = [start, end];
       }
     }
     const label = clearAction();
@@ -775,6 +815,11 @@ export function createBoard({
         callback?.(point.x, point.y);
       }
     } else if (completed.type === 'pan' && !completed.moved) {
+      if (completed.placeWaypoint) {
+        const point = localPoint(event);
+        if (nearMap(mapPoint(point))) addRoutePoint(point);
+        return;
+      }
       const id = completed.selectOnClick;
       if (id === null || state.tokens.some((token) => token.id === id)) onSelect?.(id);
     }
@@ -814,5 +859,5 @@ export function createBoard({
   observer.observe(viewport);
   setMode('select');
 
-  return { render, fit, zoomBy, setMode, centerOn, setRulerOptions, clearMeasurement, positionWithinMap: boundedTokenPoint };
+  return { render, fit, zoomBy, setMode, centerOn, setRulerOptions, clearMeasurement, undoRoutePoint, positionWithinMap: boundedTokenPoint };
 }

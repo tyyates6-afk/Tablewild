@@ -13,6 +13,8 @@ const files = {
   '/src/home.js': ['src/home.js', 'text/javascript; charset=utf-8'],
   '/src/board.js': ['src/board.js', 'text/javascript; charset=utf-8'],
   '/src/dice.js': ['src/dice.js', 'text/javascript; charset=utf-8'],
+  '/src/handout-data.js': ['src/handout-data.js', 'text/javascript; charset=utf-8'],
+  '/src/handouts.js': ['src/handouts.js', 'text/javascript; charset=utf-8'],
   '/src/storage.js': ['src/storage.js', 'text/javascript; charset=utf-8'],
   '/assets/ashenwatch.webp': ['assets/ashenwatch.webp', 'image/webp'],
 };
