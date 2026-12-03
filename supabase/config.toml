@@ -1,0 +1,4 @@
+project_id = "tablewild"
+
+[functions.tablewild-live]
+verify_jwt = false

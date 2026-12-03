@@ -113,9 +113,10 @@
       <header class="scene-bar">
         <div class="scene-title">
           <div class="scene-icon"><svg class="icon"><use href="#icon-map"/></svg></div>
-          <div><h2 id="map-title">Ashenwatch Ruins</h2><p id="map-detail">Starter battlemap</p></div>
+          <div><h2 id="map-title">Ashenwatch Ruins</h2><p id="map-detail">Starter battlemap</p><p id="live-status" class="live-status" role="status" hidden></p></div>
         </div>
         <div class="scene-actions" data-gm-only>
+          <button id="live-open" class="button" type="button" aria-haspopup="dialog">Go live</button>
           <button id="upload-map" class="button" type="button"><svg class="icon"><use href="#icon-upload"/></svg><span>Import map</span></button>
           <button id="new-token" class="button primary" type="button"><svg class="icon"><use href="#icon-plus"/></svg><span>Add token</span></button>
         </div>
@@ -246,6 +247,29 @@
   <input type="file" id="map-file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden>
   <input type="file" id="table-file" accept=".vtt,application/json" hidden>
 
+  <dialog id="live-dialog" class="dialog" aria-labelledby="live-title" data-gm-only>
+    <div class="dialog-content">
+      <div class="section-heading first"><h2 id="live-title">Live multiplayer</h2><button class="icon-button" type="button" data-close="live-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <p class="field-help">Add your players here, then assign their tokens in the token editor.</p>
+      <form id="live-player-form">
+        <label for="live-player-name">Add a player</label>
+        <div class="input-action"><input id="live-player-name" name="playerName" maxlength="60" required><button class="button" type="submit">Add player</button></div>
+      </form>
+      <label>Public Tablewild URL <span class="secondary">(for a room started on localhost)</span><input id="live-site" type="url" placeholder="https://your-name.github.io/tablewild/"></label>
+      <div id="live-invite-field" class="live-invite-field" hidden>
+        <label for="live-invite-player">Invite as<select id="live-invite-player"></select></label>
+        <label for="live-invite">Invite link<input id="live-invite" readonly></label>
+        <button type="button" class="button compact" id="live-copy">Copy invite</button>
+      </div>
+      <p id="live-panel-status" class="field-help" role="status"></p>
+      <div class="dialog-actions">
+        <button id="live-end" class="button danger" type="button" hidden>End room</button>
+        <button class="button" type="button" data-close="live-dialog">Close</button>
+        <button id="live-start" class="button primary" type="button">Start live room</button>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="token-dialog" class="dialog" aria-labelledby="token-dialog-title" data-gm-only>
     <form id="token-form" class="dialog-content">
       <div class="section-heading first">
@@ -262,7 +286,7 @@
       <fieldset class="token-access">
         <legend>Player access</legend>
         <label class="check-line"><input id="token-gm-only" type="checkbox">Visible to GM only</label>
-        <label class="check-line"><input id="token-player-movable" type="checkbox">Players can move this token</label>
+        <label for="token-controller">Controlled by<select id="token-controller"><option value="">GM</option></select></label>
       </fieldset>
       <p id="token-error" class="input-error" role="alert" hidden></p>
       <div class="dialog-actions">

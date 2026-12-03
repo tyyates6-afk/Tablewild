@@ -9,6 +9,7 @@ const files = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/home.css': ['home.css', 'text/css; charset=utf-8'],
   '/src/app.js': ['src/app.js', 'text/javascript; charset=utf-8'],
+  '/src/live.js': ['src/live.js', 'text/javascript; charset=utf-8'],
   '/src/home.js': ['src/home.js', 'text/javascript; charset=utf-8'],
   '/src/board.js': ['src/board.js', 'text/javascript; charset=utf-8'],
   '/src/dice.js': ['src/dice.js', 'text/javascript; charset=utf-8'],

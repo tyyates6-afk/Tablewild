@@ -1,19 +1,23 @@
 import { createBoard } from './board.js';
 import { setupDice } from './dice.js';
-import { createCampaign, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, patchCampaign, saveTable } from './storage.js';
 import { setupCampaignHome } from './home.js';
+import { inviteLink, liveApi, liveDelta, makePlayerInviteKey, makeRoom, readInvite, toLiveState } from './live.js';
+import { createCampaign, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, patchCampaign } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
 const STARTER_MAP = {
+  kind: 'demo',
+  version: null,
   name: 'Ashenwatch Ruins',
   width: 1536,
   height: 1024,
   url: './assets/ashenwatch.webp',
 };
+const BLANK_MAP = { kind: 'blank', version: null, name: 'Untitled scene', width: 1536, height: 1024, url: null };
 const STARTER_TOKENS = [
   { id: 'scout', name: 'Scout', x: 736, y: 736, size: 1, color: '#70dbc0' },
   { id: 'warden', name: 'Warden', x: 864, y: 672, size: 1, color: '#ccaaff' },
-  { id: 'sentinel', name: 'Sentinel', x: 736, y: 352, size: 1, color: '#f7ad83' },
+  { id: 'sentinel', name: 'Sentinel', x: 736, y: 352, size: 1, color: '#f7ad83', gmOnly: true },
 ];
 const IMAGE_TYPES = {
   png: 'image/png',
@@ -28,16 +32,24 @@ const PORTRAIT_LIMIT = 8 * 1024 * 1024;
 const DEFAULT_COLORS = ['#77d7be', '#bfa5ff', '#f7ad83', '#88b7f3', '#ed91ac'];
 
 const defaultGrid = () => ({ size: 64, offsetX: 0, offsetY: 0, visible: true, snap: true, opacity: 0.32 });
+const route = new URLSearchParams(window.location.search);
+const requestedCampaignId = route.get('campaign');
+const role = route.get('mode');
+const isGM = role === 'gm';
+const rollHistoryKey = isGM ? 'diceHistory' : 'playerDiceHistory';
+const onlineGuest = role === 'player' ? readInvite() : null;
 const state = {
-  map: STARTER_MAP,
+  map: BLANK_MAP,
   mapFile: null,
   grid: defaultGrid(),
-  tokens: STARTER_TOKENS.map((token) => ({ ...token })),
+  tokens: [],
+  players: [],
   diceHistory: [],
+  playerDiceHistory: [],
   selectedTokenId: null,
   alignmentPoints: [],
 };
-const tabNames = ['dice', 'tokens', 'grid'];
+const tabNames = isGM ? ['dice', 'tokens', 'grid'] : ['dice', 'tokens'];
 const tabs = tabNames.map((name) => $(`${name}-tab`));
 const tokenButtons = new Map();
 let activeTab = 'dice';
@@ -45,17 +57,30 @@ let mode = 'select';
 let gridDraft = null;
 let editingTokenId = null;
 let tokenDialogSession = 0;
-let changes = 0;
-let savedChanges = 0;
-let saving = false;
-let hasSavedTable = false;
+let activeCampaign = null;
+let lastAppliedAt = 0;
+let changeCount = 0;
+let syncGeneration = 0;
+let writeQueue = Promise.resolve();
+let onlineRoom = null;
+let onlineRevision = 0;
+let onlineTimer;
+let onlinePulling = false;
+let onlineStarting = false;
+let namedInvite = null;
+let onlinePlayerWrites = Promise.resolve();
+const onlineChanges = [];
 let tableFileBusy = false;
 let toastTimeout;
 const workspace = document.querySelector('.workspace');
-const params = new URLSearchParams(location.search);
-const campaignParam = params.get('campaign');
-const viewMode = params.get('mode') === 'player' ? 'player' : 'gm';
-let currentCampaignId = null;
+const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tablewild-campaigns') : null;
+const home = setupCampaignHome({
+  onCreate: async (name) => {
+    const campaign = await createCampaign(name, emptyTable(BLANK_MAP));
+    channel?.postMessage({ id: campaign.id });
+    return { ...campaign, mapKind: campaign.table.mapKind, mapName: campaign.table.mapName };
+  },
+});
 
 const board = createBoard({
   viewport: $('viewport'),
@@ -75,18 +100,27 @@ const board = createBoard({
 const dice = setupDice({
   panel: $('dice-panel'),
   onChange: (history) => {
-    state.diceHistory = history;
-    markChanged();
+    state[rollHistoryKey] = history;
+    markChanged({ [rollHistoryKey]: history });
   },
 });
 
+function emptyTable(map) {
+  return { mapName: map.name, mapKind: map.kind, mapFile: null, grid: defaultGrid(), tokens: [], players: [], diceHistory: [], playerDiceHistory: [] };
+}
+
+function mapSnapshot() {
+  return { mapFile: state.mapFile, mapName: state.map.name, mapKind: state.map.kind, mapVersion: state.map.version };
+}
+
 function snapshot() {
   return {
-    mapFile: state.mapFile,
-    mapName: state.map.name,
+    ...mapSnapshot(),
     grid: state.grid,
     tokens: state.tokens,
+    players: state.players,
     diceHistory: state.diceHistory,
+    playerDiceHistory: state.playerDiceHistory,
   };
 }
 
@@ -96,32 +130,281 @@ function saveStatus(text, status, title = '') {
   $('save-status').title = title;
 }
 
-function markChanged() {
-  changes += 1;
+function markChanged(change) {
+  if (!activeCampaign || onlineGuest) return;
+  const { id } = activeCampaign;
+  const ticket = ++changeCount;
   saveStatus('Saving…', 'saving');
-  void writeChanges();
+  const room = isGM ? onlineRoom : null;
+  const dimensions = { width: state.map.width, height: state.map.height };
+  writeQueue = writeQueue.then(async () => {
+    const previous = room && room === onlineRoom ? await loadCampaign(id) : null;
+    const saved = await patchCampaign(id, change);
+    if (previous && room === onlineRoom) {
+      const delta = liveDelta(previous.table, saved.table, dimensions);
+      if (delta) {
+        onlineChanges.push(delta);
+        if (!onlinePulling) void pullOnline();
+      }
+    }
+    channel?.postMessage({ id });
+    if (ticket === changeCount) {
+      saveStatus('Saved locally', 'saved');
+      void synchronizeCampaign();
+    }
+  }).catch((error) => {
+    if (ticket === changeCount) saveStatus('Save unavailable', 'error', error.message);
+  });
 }
 
-async function writeChanges() {
-  if (saving) return;
-  saving = true;
+async function synchronizeCampaign() {
+  if (!activeCampaign || workspace.inert || onlineRoom || onlineGuest) return;
+  const { id } = activeCampaign;
+  const ticket = ++syncGeneration;
+  const pending = writeQueue;
+  const isCurrent = () => ticket === syncGeneration && pending === writeQueue && !workspace.inert;
   try {
-    while (savedChanges !== changes) {
-      const revision = changes;
-      if (currentCampaignId) {
-        await patchCampaign(currentCampaignId, snapshot());
-      } else {
-        await saveTable(snapshot());
-      }
-      savedChanges = revision;
+    await pending;
+    const campaign = await loadCampaign(id);
+    if (isCurrent() && campaign && campaign.updatedAt > lastAppliedAt && await restoreTable(campaign.table, isCurrent)) {
+      lastAppliedAt = Math.max(lastAppliedAt, campaign.updatedAt);
     }
-    hasSavedTable = true;
-    saveStatus('Saved locally', 'saved');
   } catch (error) {
-    saveStatus('Save unavailable', 'error', error.message);
-  } finally {
-    saving = false;
+    if (isCurrent()) saveStatus('Sync unavailable', 'error', error.message);
   }
+}
+
+function showOnline(text, error = false) {
+  $('live-status').textContent = text;
+  $('live-status').hidden = !text;
+  $('live-status').dataset.error = String(error);
+  if (isGM) $('live-panel-status').textContent = text;
+}
+
+function renderInvitePlayers(selected = $('live-invite-player').value) {
+  const select = $('live-invite-player');
+  select.replaceChildren(new Option('Spectator (view only)', ''), ...state.players.map(({ id, name }) => new Option(name, id)));
+  select.value = state.players.some(({ id }) => id === selected) ? selected : '';
+}
+
+function addCampaignPlayer(event) {
+  event.preventDefault();
+  if (!isGM || !activeCampaign) return;
+  const field = $('live-player-name');
+  const name = field.value.trim();
+  if (!name) return;
+  const player = { id: crypto.randomUUID(), name };
+  state.players = [...state.players, player];
+  markChanged({ players: state.players });
+  field.value = '';
+  renderInvitePlayers(player.id);
+  updateInvite();
+  $('live-panel-status').textContent = name + ' added.';
+}
+
+function updateInvite() {
+  const link = $('live-invite');
+  if (!onlineRoom?.inviteKey) {
+    link.value = '';
+    $('live-copy').disabled = true;
+    return;
+  }
+  try {
+    const playerId = $('live-invite-player').value;
+    const key = playerId
+      ? namedInvite?.room === onlineRoom && namedInvite.playerId === playerId ? namedInvite.key : null
+      : onlineRoom.inviteKey;
+    const url = inviteLink({ ...onlineRoom, inviteKey: key ?? onlineRoom.inviteKey }, $('live-site').value || location.href);
+    link.value = key ? url : '';
+    $('live-copy').disabled = false;
+  } catch {
+    link.value = '';
+    $('live-copy').disabled = true;
+  }
+}
+
+function updateOnlineControls() {
+  $('live-start').hidden = Boolean(onlineRoom);
+  $('live-end').hidden = !onlineRoom;
+  $('live-invite-field').hidden = !onlineRoom;
+  $('live-open').textContent = onlineRoom ? 'Live room' : 'Go live';
+  if (isGM && activeCampaign) {
+    $('player-window').href = onlineRoom ? inviteLink(onlineRoom) : '?campaign=' + encodeURIComponent(activeCampaign.id) + '&mode=player';
+  }
+  renderInvitePlayers();
+  updateInvite();
+}
+
+function scheduleOnlinePull() {
+  clearTimeout(onlineTimer);
+  if (onlineRoom) onlineTimer = setTimeout(pullOnline, 1500);
+}
+
+async function receiveOnline(packet, stillCurrent) {
+  const remote = packet.state;
+  const changedMap = onlineGuest && (state.map.kind !== remote.mapKind || state.map.version !== remote.mapVersion);
+  const mapFile = changedMap && remote.mapKind === 'upload' ? await liveApi.map(onlineRoom) : state.mapFile;
+  if (!stillCurrent()) return false;
+  const table = isGM
+    ? { ...snapshot(), tokens: remote.tokens, grid: remote.grid }
+    : { ...remote, mapFile: remote.mapKind === 'upload' ? mapFile : null, [rollHistoryKey]: state[rollHistoryKey] };
+  if (!await restoreTable(table, stillCurrent)) return false;
+  if (isGM) {
+    writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, { tokens: remote.tokens, grid: remote.grid }))
+      .catch(() => saveStatus('Save unavailable', 'error'));
+    await writeQueue;
+  }
+  return true;
+}
+
+async function flushOnline(room) {
+  while (onlineChanges.length && onlineRoom === room) {
+    const delta = onlineChanges[0];
+    if (delta.image) {
+      await liveApi.uploadMap(room, delta.version, delta.image);
+      delta.image = null;
+    }
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const latest = await liveApi.state(room);
+      try {
+        await liveApi.write(room, latest.revision, delta.apply(latest.state));
+        onlineChanges.shift();
+        break;
+      } catch (error) {
+        if (error.status !== 409 || attempt === 4) throw error;
+      }
+    }
+  }
+}
+
+async function pullOnline() {
+  const room = onlineRoom;
+  if (!room || onlinePulling) return;
+  clearTimeout(onlineTimer);
+  onlinePulling = true;
+  try {
+    await writeQueue;
+    if (room !== onlineRoom) return;
+    await flushOnline(room);
+    const localChange = changeCount;
+    const packet = await liveApi.state(room, onlineRevision);
+    const stillCurrent = () => room === onlineRoom && !onlineChanges.length && localChange === changeCount;
+    if (!packet.unchanged && stillCurrent() && await receiveOnline(packet, stillCurrent)) onlineRevision = packet.revision;
+    if (room === onlineRoom) showOnline('Live');
+  } catch (error) {
+    if (room !== onlineRoom) return;
+    if (error.status === 404 || error.status === 403) {
+      onlineRoom = null;
+      onlineChanges.length = 0;
+      updateOnlineControls();
+      showOnline('Room ended', true);
+      if (isGM) markChanged({ onlineRoom: null });
+      else render();
+    } else {
+      showOnline('Live sync interrupted. Reconnecting…', true);
+    }
+  } finally {
+    onlinePulling = false;
+    scheduleOnlinePull();
+  }
+}
+
+async function startOnline() {
+  if (onlineRoom || !activeCampaign || !isGM || onlineStarting) return;
+  onlineStarting = true;
+  $('live-start').disabled = true;
+  showOnline('Starting live room…');
+  workspace.inert = true;
+  const room = makeRoom();
+  try {
+    await writeQueue;
+    if (state.mapFile && !state.map.version) {
+      state.map = { ...state.map, version: crypto.randomUUID() };
+      await patchCampaign(activeCampaign.id, { mapVersion: state.map.version });
+    }
+    const target = toLiveState(snapshot(), state.map);
+    const initial = state.mapFile ? { ...target, mapKind: 'blank', mapVersion: null } : target;
+    const { revision } = await liveApi.create(room, activeCampaign.name, initial);
+    if (state.mapFile) {
+      await liveApi.uploadMap(room, target.mapVersion, state.mapFile);
+      await liveApi.write(room, revision, target);
+    }
+    await patchCampaign(activeCampaign.id, { onlineRoom: room });
+    onlineRoom = room;
+    onlineRevision = 0;
+    updateOnlineControls();
+    showOnline('Live');
+    scheduleOnlinePull();
+  } catch (error) {
+    void liveApi.end(room).catch(() => {});
+    showOnline(error.message, true);
+  } finally {
+    workspace.inert = false;
+    $('live-start').disabled = false;
+    onlineStarting = false;
+  }
+}
+
+async function endOnline() {
+  const room = onlineRoom;
+  if (!room || !isGM || !window.confirm('End this live room? The player invite will stop working.')) return;
+  $('live-end').disabled = true;
+  try {
+    await liveApi.end(room);
+    onlineRoom = null;
+    onlineChanges.length = 0;
+    clearTimeout(onlineTimer);
+    markChanged({ onlineRoom: null });
+    updateOnlineControls();
+    showOnline('Room ended');
+  } catch (error) {
+    showOnline(error.message, true);
+  } finally {
+    $('live-end').disabled = false;
+  }
+}
+
+async function joinOnline(room) {
+  const packet = await liveApi.state(room);
+  onlineRoom = room;
+  activeCampaign = { id: room.id, name: packet.name };
+  document.body.dataset.view = 'player';
+  document.title = packet.name + ' · Player · Tablewild';
+  $('table-mode').textContent = 'Player mode';
+  $('table-actions').hidden = false;
+  $('save-status').hidden = true;
+  workspace.hidden = false;
+  try {
+    await receiveOnline(packet, () => onlineRoom === room);
+    onlineRevision = packet.revision;
+    $('table-mode').textContent = packet.playerName || 'Spectator';
+    $('table-mode').title = packet.playerName ? 'Playing as ' + packet.playerName : 'Spectator mode';
+    $('token-list-hint').textContent = packet.playerName ? 'You can move the tokens assigned to you.' : 'Spectator view. Select a token to locate it.';
+    showOnline('Live');
+    workspace.inert = false;
+    scheduleOnlinePull();
+  } catch (error) {
+    onlineRoom = null;
+    throw error;
+  }
+}
+
+function sendPlayerMove(id, x, y, previous) {
+  const room = onlineRoom;
+  const mapVersion = state.map.version;
+  onlinePlayerWrites = onlinePlayerWrites.then(async () => {
+    if (onlineRoom !== room) return;
+    try {
+      await liveApi.move(room, id, x, y, mapVersion);
+    } catch (error) {
+      if (onlineRoom !== room) return;
+      state.tokens = state.tokens.map((token) => token.id === id && token.x === x && token.y === y ? previous : token);
+      render();
+      toast(error.message);
+      onlineRevision = 0;
+    }
+    scheduleOnlinePull();
+  });
 }
 
 function toast(message) {
@@ -138,9 +421,11 @@ function setError(id, message = '') {
 
 function render() {
   $('map-title').textContent = state.map.name;
-  $('map-detail').textContent = state.mapFile
+  const mapDetail = state.mapFile
     ? `${state.map.width.toLocaleString()} × ${state.map.height.toLocaleString()} px`
-    : 'Starter battlemap';
+    : state.map.kind === 'demo' ? 'Starter battlemap' : 'Blank scene';
+  $('map-detail').textContent = activeCampaign ? `${activeCampaign.name} · ${mapDetail}` : mapDetail;
+  $('blank-map-message').hidden = state.map.kind !== 'blank' || visibleTokens().length > 0;
   renderGridSettings();
   renderTokens();
   renderBoard();
@@ -151,7 +436,7 @@ function currentGrid() {
 }
 
 function renderBoard() {
-  board.render(gridDraft ? { ...state, grid: gridDraft } : state);
+  board.render({ ...state, grid: currentGrid(), tokens: isGM ? state.tokens : visibleTokens().map((token) => ({ ...token, movable: canMoveToken(token) })) });
 }
 
 function floorCell(pixel, offset) {
@@ -166,6 +451,7 @@ function showCoordinates(x, y) {
 }
 
 function setTab(name, focus = false) {
+  if (!tabNames.includes(name)) return;
   if (activeTab === 'grid' && name !== 'grid') stopGridTool();
   activeTab = name;
   for (const tabName of tabNames) {
@@ -205,6 +491,7 @@ function renderGridSettings() {
 }
 
 function updateGrid(patch) {
+  if (!isGM || !activeCampaign) return;
   if (gridDraft) {
     previewGridAdjustment(patch);
     return;
@@ -212,7 +499,7 @@ function updateGrid(patch) {
   state.grid = { ...state.grid, ...patch };
   renderGridSettings();
   renderBoard();
-  markChanged();
+  markChanged({ grid: state.grid });
 }
 
 function stopGridTool() {
@@ -221,7 +508,7 @@ function stopGridTool() {
 }
 
 function startGridAdjustment() {
-  if (gridDraft) return;
+  if (!isGM || !activeCampaign || gridDraft) return;
   stopGridTool();
   setTab('grid');
   gridDraft = { ...state.grid, visible: true };
@@ -278,6 +565,7 @@ function stopAlignment() {
 }
 
 function startAlignment() {
+  if (!isGM || !activeCampaign) return;
   stopGridTool();
   setTab('grid');
   setMode('align');
@@ -373,9 +661,18 @@ function makeTokenRow(id) {
   return { item, button, avatar, name, detail, image: null, portrait: null };
 }
 
+function visibleTokens() {
+  return isGM ? state.tokens : state.tokens.filter((token) => !token.gmOnly);
+}
+
+function canMoveToken(token) {
+  return Boolean(token && (isGM || (onlineGuest && onlineRoom && !token.gmOnly && token.playerMovable)));
+}
+
 function renderTokens() {
   const list = $('token-list');
-  const tokenIds = new Set(state.tokens.map(({ id }) => id));
+  const tokens = visibleTokens();
+  const tokenIds = new Set(tokens.map(({ id }) => id));
   for (const [id, row] of tokenButtons) {
     if (!tokenIds.has(id)) {
       row.item.remove();
@@ -383,13 +680,13 @@ function renderTokens() {
     }
   }
   list.querySelector('.empty-tokens')?.remove();
-  if (!state.tokens.length) {
+  if (!tokens.length) {
     const empty = document.createElement('li');
     empty.className = 'empty-tokens';
-    empty.textContent = 'Add a token to place it on the map.';
+    empty.textContent = isGM ? 'Add a token to place it on the map.' : 'There are no visible tokens on this map yet.';
     list.append(empty);
   }
-  for (const token of state.tokens) {
+  for (const token of tokens) {
     let row = tokenButtons.get(token.id);
     if (!row) {
       row = makeTokenRow(token.id);
@@ -398,7 +695,12 @@ function renderTokens() {
     row.button.setAttribute('aria-pressed', String(token.id === state.selectedTokenId));
     row.avatar.style.setProperty('--token-color', token.color);
     row.name.textContent = token.name;
-    row.detail.textContent = token.size === 1 ? '1 square' : `${token.size === 0.5 ? '½' : token.size} squares`;
+    const size = token.size === 1 ? '1 square' : `${token.size === 0.5 ? '½' : token.size} squares`;
+    const controller = state.players.find(({ id }) => id === token.controllerId);
+    const access = isGM
+      ? token.gmOnly ? 'GM only' : controller?.name ?? 'GM'
+      : canMoveToken(token) ? 'Your token' : 'View only';
+    row.detail.textContent = `${size} · ${access}`;
     if (token.image) {
       if (!row.portrait) {
         row.portrait = document.createElement('img');
@@ -417,6 +719,7 @@ function renderTokens() {
 }
 
 function selectToken(id) {
+  if (id && !visibleTokens().some((token) => token.id === id)) return;
   if (state.selectedTokenId === id) return;
   state.selectedTokenId = id;
   renderTokens();
@@ -424,13 +727,24 @@ function selectToken(id) {
 }
 
 function selectedToken() {
-  return state.tokens.find((token) => token.id === state.selectedTokenId);
+  return visibleTokens().find((token) => token.id === state.selectedTokenId);
 }
 
 function moveToken(id, x, y) {
+  const original = state.tokens.find((token) => token.id === id);
+  if (!canMoveToken(original) || !activeCampaign || (original.x === x && original.y === y)) return;
+  const mapVersion = state.map.version;
   state.tokens = state.tokens.map((token) => token.id === id ? { ...token, x, y } : token);
   renderBoard();
-  markChanged();
+  if (onlineGuest) {
+    sendPlayerMove(id, x, y, original);
+    return;
+  }
+  markChanged((table) => {
+    const latest = table.tokens?.find((token) => token.id === id);
+    if ((table.mapVersion ?? null) !== mapVersion || !canMoveToken(latest)) return null;
+    return { tokens: table.tokens.map((token) => token.id === id ? { ...token, x, y } : token) };
+  });
 }
 
 function colorForInput(color) {
@@ -439,6 +753,7 @@ function colorForInput(color) {
 }
 
 function openTokenDialog(token) {
+  if (!isGM || !activeCampaign) return;
   stopGridTool();
   tokenDialogSession += 1;
   editingTokenId = token?.id ?? null;
@@ -458,6 +773,11 @@ function openTokenDialog(token) {
   $('token-name').value = token?.name ?? '';
   select.value = String(token?.size ?? 1);
   $('token-color').value = token ? colorForInput(token.color) : DEFAULT_COLORS[state.tokens.length % DEFAULT_COLORS.length];
+  $('token-gm-only').checked = Boolean(token?.gmOnly);
+  const controller = $('token-controller');
+  controller.replaceChildren(new Option('GM', ''), ...state.players.map(({ id, name }) => new Option(name, id)));
+  controller.value = state.players.some(({ id }) => id === token?.controllerId) ? token.controllerId : '';
+  controller.disabled = $('token-gm-only').checked;
   setError('token-error');
   $('token-dialog').showModal();
   $('token-name').focus();
@@ -499,12 +819,17 @@ async function preparePortrait(file) {
 
 async function submitToken(event) {
   event.preventDefault();
+  if (!isGM || !activeCampaign) return;
   const name = $('token-name').value.trim();
   if (!name) {
     setError('token-error', 'Enter a token name.');
     return;
   }
   const original = state.tokens.find((token) => token.id === editingTokenId);
+  if (editingTokenId && !original) {
+    setError('token-error', 'This token was removed from the map.');
+    return;
+  }
   const session = tokenDialogSession;
   const portrait = $('token-image').files[0];
   const submit = $('save-token');
@@ -522,6 +847,8 @@ async function submitToken(event) {
       name,
       color: $('token-color').value,
       size: Number($('token-size').value),
+      gmOnly: $('token-gm-only').checked,
+      controllerId: $('token-gm-only').checked ? null : $('token-controller').value || null,
       image,
     };
     if (!original || token.size !== original.size) Object.assign(token, board.positionWithinMap(token, token.x, token.y));
@@ -532,7 +859,14 @@ async function submitToken(event) {
     render();
     if (!original) board.centerOn(token.x, token.y);
     tokenButtons.get(token.id)?.button.focus({ preventScroll: true });
-    markChanged();
+    markChanged((table) => {
+      const current = table.tokens ?? [];
+      if (!original) return { tokens: [...current, token] };
+      return { tokens: current.map((item) => {
+        if (item.id !== token.id) return item;
+        return token.size === original.size ? { ...token, x: item.x, y: item.y } : token;
+      }) };
+    });
   } catch (error) {
     if (tokenDialogSession === session) setError('token-error', error.message);
   } finally {
@@ -541,19 +875,21 @@ async function submitToken(event) {
 }
 
 function deleteToken() {
-  state.tokens = state.tokens.filter((token) => token.id !== editingTokenId);
+  if (!isGM || !activeCampaign || !editingTokenId) return;
+  const id = editingTokenId;
+  state.tokens = state.tokens.filter((token) => token.id !== id);
   state.selectedTokenId = null;
   $('token-dialog').close();
   render();
   $('manage-add-token').focus({ preventScroll: true });
-  markChanged();
+  markChanged((table) => ({ tokens: (table.tokens ?? []).filter((token) => token.id !== id) }));
 }
 
-async function makeUploadMap(blob, name) {
+async function makeUploadMap(blob, name, version) {
   const url = URL.createObjectURL(blob);
   try {
     const image = await decodeImage(url);
-    return { url, name, width: image.naturalWidth, height: image.naturalHeight };
+    return { kind: 'upload', version, url, name, width: image.naturalWidth, height: image.naturalHeight };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
@@ -572,31 +908,48 @@ function swapMap(map, blob) {
 async function uploadMap(file) {
   const blob = imageBlob(file, MAP_LIMIT);
   const name = file.name.replace(/\.[^.]+$/u, '').replace(/[_-]+/gu, ' ').trim() || 'Imported map';
-  const map = await makeUploadMap(blob, name);
+  const map = await makeUploadMap(blob, name, crypto.randomUUID());
   swapMap(map, blob);
   state.tokens = state.tokens.map((token) => ({ ...token, ...board.positionWithinMap(token, token.x, token.y) }));
   render();
-  markChanged();
+  const mapUpdate = mapSnapshot();
+  const positions = new Map(state.tokens.map((token) => [token.id, { x: token.x, y: token.y }]));
+  markChanged((table) => ({
+    ...mapUpdate,
+    tokens: (table.tokens ?? []).map((token) => ({ ...token, ...positions.get(token.id) })),
+  }));
   toast(`Imported ${name}`);
 }
 
-async function restoreTable(table) {
+async function restoreTable(table, isCurrent = () => true) {
   const mapFile = table.mapFile || null;
-  const map = mapFile
-    ? await makeUploadMap(mapFile, table.mapName || 'Imported map')
-    : { ...STARTER_MAP, name: table.mapName || STARTER_MAP.name };
+  const kind = mapFile ? 'upload' : table.mapKind === 'blank' ? 'blank' : 'demo';
+  const version = table.mapVersion ?? null;
+  const base = kind === 'blank' ? BLANK_MAP : STARTER_MAP;
+  const name = table.mapName || (mapFile ? 'Imported map' : base.name);
+  const mapChanged = state.map.kind !== kind || state.map.version !== version || state.map.name !== name;
+  const map = mapChanged && mapFile ? await makeUploadMap(mapFile, name, version) : { ...base, name };
+  if (!isCurrent()) {
+    if (mapChanged && mapFile) URL.revokeObjectURL(map.url);
+    return false;
+  }
+  const previousHistory = JSON.stringify(state[rollHistoryKey]);
   state.grid = table.grid ?? defaultGrid();
   state.tokens = table.tokens ?? [];
+  state.players = table.players ?? [];
   state.diceHistory = table.diceHistory ?? [];
-  state.selectedTokenId = null;
-  dice.setHistory(state.diceHistory);
-  swapMap(map, mapFile);
+  state.playerDiceHistory = table.playerDiceHistory ?? [];
+  if (!selectedToken()) state.selectedTokenId = null;
+  if (previousHistory !== JSON.stringify(state[rollHistoryKey])) dice.setHistory(state[rollHistoryKey]);
+  if (mapChanged) swapMap(map, mapFile);
+  else render();
+  return true;
 }
 
 async function handleTableFiles(input, callback) {
   const file = input.files[0];
   input.value = '';
-  if (!file || tableFileBusy) return;
+  if (!isGM || !activeCampaign || !file || tableFileBusy) return;
   tableFileBusy = true;
   $('upload-map').disabled = true;
   $('import-table').disabled = true;
@@ -615,21 +968,23 @@ async function handleTableFiles(input, callback) {
 
 async function openBackup(file) {
   const table = await importTable(file);
-  if ((hasSavedTable || changes) && !window.confirm('Replace the current table with this backup?')) return;
+  if (!window.confirm('Replace the current campaign table with this backup?')) return;
   workspace.inert = true;
   try {
-    await restoreTable(table);
+    await restoreTable({ ...table, mapVersion: table.mapFile ? crypto.randomUUID() : null });
   } finally {
     workspace.inert = false;
   }
-  markChanged();
+  markChanged(snapshot());
   toast('Table backup opened');
 }
 
 async function downloadBackup() {
+  if (!isGM || !activeCampaign) return;
   const button = $('export-table');
   button.disabled = true;
   try {
+    await writeQueue;
     const blob = await exportTable(snapshot());
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -671,6 +1026,44 @@ $('zoom-in').addEventListener('click', () => board.zoomBy(1.2));
 $('zoom-fit').addEventListener('click', board.fit);
 $('show-shortcuts').addEventListener('click', () => $('shortcuts-dialog').showModal());
 $('new-token').addEventListener('click', () => openTokenDialog());
+$('live-open').addEventListener('click', () => {
+  updateOnlineControls();
+  $('live-dialog').showModal();
+});
+$('live-start').addEventListener('click', startOnline);
+$('live-end').addEventListener('click', endOnline);
+$('live-site').addEventListener('input', updateInvite);
+$('live-player-form').addEventListener('submit', addCampaignPlayer);
+$('live-invite-player').addEventListener('change', updateInvite);
+$('live-copy').addEventListener('click', async () => {
+  const room = onlineRoom;
+  if (!room) return;
+  const player = state.players.find(({ id }) => id === $('live-invite-player').value);
+  const invite = $('live-invite');
+  $('live-copy').disabled = true;
+  try {
+    if (player && (namedInvite?.room !== room || namedInvite.playerId !== player.id)) {
+      const key = await makePlayerInviteKey(room, player.id);
+      await liveApi.invite(room, player, key);
+      if (onlineRoom !== room || $('live-invite-player').value !== player.id) return;
+      namedInvite = { room, playerId: player.id, key };
+      updateInvite();
+    }
+    if (!invite.value) return;
+    try {
+      await navigator.clipboard.writeText(invite.value);
+      $('live-panel-status').textContent = player ? 'Invite copied for ' + player.name : 'Spectator invite copied';
+    } catch {
+      invite.focus();
+      invite.select();
+      $('live-panel-status').textContent = 'Copy the selected invite link.';
+    }
+  } catch (error) {
+    $('live-panel-status').textContent = error.message;
+  } finally {
+    updateInvite();
+  }
+});
 $('manage-add-token').addEventListener('click', () => openTokenDialog());
 $('edit-token').addEventListener('click', () => openTokenDialog(selectedToken()));
 $('focus-token').addEventListener('click', () => {
@@ -679,6 +1072,9 @@ $('focus-token').addEventListener('click', () => {
 });
 $('token-form').addEventListener('submit', submitToken);
 $('delete-token').addEventListener('click', deleteToken);
+$('token-gm-only').addEventListener('change', () => {
+  $('token-controller').disabled = $('token-gm-only').checked;
+});
 
 $('adjust-grid').addEventListener('click', startGridAdjustment);
 $('grid-adjust-apply').addEventListener('click', () => finishGridAdjustment(true, true));
@@ -729,7 +1125,7 @@ document.addEventListener('keydown', (event) => {
   const actions = {
     v: () => selectTool('select'),
     h: () => selectTool('pan'),
-    g: () => setTab('grid', true),
+    ...(isGM ? { g: () => setTab('grid', true) } : {}),
     f: board.fit,
     '+': () => board.zoomBy(1.2),
     '=': () => board.zoomBy(1.2),
@@ -742,7 +1138,7 @@ document.addEventListener('keydown', (event) => {
   const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   const direction = directions[event.key];
   const token = selectedToken();
-  if (mode === 'select' && event.target === $('viewport') && direction && token) {
+  if (mode === 'select' && event.target === $('viewport') && direction && canMoveToken(token)) {
     event.preventDefault();
     const step = state.grid.size * (state.grid.snap ? 1 : 0.25) * (event.shiftKey ? 4 : 1);
     const next = board.positionWithinMap(token, token.x + direction[0] * step, token.y + direction[1] * step);
@@ -750,55 +1146,73 @@ document.addEventListener('keydown', (event) => {
   }
 });
 
-render();
-
-async function openCampaignHome() {
-  const home = setupCampaignHome({
-    onCreate: async (name) => {
-      const created = await createCampaign(name, snapshot());
-      return {
-        id: created.id,
-        name: created.name,
-        createdAt: created.createdAt,
-        updatedAt: created.updatedAt,
-        mapName: created.table.mapName ?? null,
-      };
-    },
-  });
-  $('campaign-home').hidden = false;
+async function refreshLibrary() {
   try {
-    await initializeCampaigns({ name: 'My campaign', table: snapshot() });
     home.render(await listCampaigns());
   } catch (error) {
-    home.setError(error instanceof Error ? error.message : 'Campaigns could not be loaded.');
+    home.setError(error.message);
   }
 }
 
-async function openCampaignTable(id) {
-  const campaign = await loadCampaign(id);
-  if (!campaign) return false;
-  currentCampaignId = campaign.id;
-  if (changes === 0) {
-    await restoreTable(campaign.table);
-    hasSavedTable = true;
-    saveStatus('Saved locally', 'saved');
-  }
-  $('table-actions').hidden = false;
-  $('table-mode').textContent = viewMode === 'player' ? 'Player mode' : 'GM mode';
+async function openCampaign(campaign) {
+  activeCampaign = campaign;
+  document.body.dataset.view = role;
+  document.title = `${campaign.name} · ${isGM ? 'GM' : 'Player'} · Tablewild`;
+  $('table-mode').textContent = isGM ? 'GM mode' : 'Player mode';
   $('player-window').href = `?campaign=${encodeURIComponent(campaign.id)}&mode=player`;
-  if (viewMode === 'player') {
-    for (const element of document.querySelectorAll('[data-gm-only]')) element.hidden = true;
-  }
+  if (!isGM) $('token-list-hint').textContent = 'Select any visible token to locate it. Use your named live invite to move your tokens.';
+  $('table-actions').hidden = false;
   workspace.hidden = false;
-  return true;
+  await restoreTable(campaign.table);
+  lastAppliedAt = campaign.updatedAt;
+  saveStatus('Saved locally', 'saved');
+  workspace.inert = false;
+  if (isGM && campaign.table.onlineRoom) {
+    onlineRoom = campaign.table.onlineRoom;
+    updateOnlineControls();
+    void pullOnline();
+  } else {
+    void synchronizeCampaign();
+  }
 }
+
+$('campaign-home-link').addEventListener('click', async (event) => {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  await writeQueue;
+  window.location.assign($('campaign-home-link').href);
+});
+
+channel?.addEventListener('message', (event) => {
+  if (!activeCampaign) void refreshLibrary();
+  else if (activeCampaign.id === event.data?.id) void synchronizeCampaign();
+});
+window.addEventListener('pageshow', (event) => {
+  if (!event.persisted) return;
+  if (activeCampaign) void synchronizeCampaign();
+  else void refreshLibrary();
+});
 
 try {
-  const opened = campaignParam ? await openCampaignTable(campaignParam) : false;
-  if (!opened) await openCampaignHome();
+  if (onlineGuest) {
+    await joinOnline(onlineGuest);
+  } else {
+    await initializeCampaigns({ name: STARTER_MAP.name, table: { ...emptyTable(STARTER_MAP), tokens: STARTER_TOKENS } });
+  }
+  if (!onlineGuest && requestedCampaignId && (isGM || role === 'player')) {
+    const campaign = await loadCampaign(requestedCampaignId);
+    if (campaign) await openCampaign(campaign);
+    else home.setError('That campaign could not be found on this browser.');
+  }
 } catch (error) {
-  saveStatus('Load unavailable', 'error', error.message);
-} finally {
-  workspace.inert = false;
-  document.querySelector('.masthead').inert = false;
+  activeCampaign = null;
+  workspace.hidden = true;
+  $('table-actions').hidden = true;
+  home.setError(error.message);
 }
+if (!activeCampaign) {
+  document.body.dataset.view = 'home';
+  $('campaign-home').hidden = false;
+  await refreshLibrary();
+}
+document.querySelector('.masthead').inert = false;

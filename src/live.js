@@ -1,0 +1,106 @@
+const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-live';
+const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId'];
+
+export function makeRoom() {
+  const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) => value.toString(16).padStart(2, '0')).join('');
+  return { id: crypto.randomUUID(), key: secret(), inviteKey: secret() };
+}
+
+export async function makePlayerInviteKey(room, playerId) {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw', encoder.encode(room.key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'],
+  );
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode('tablewild-player:' + room.id + ':' + playerId));
+  return Array.from(new Uint8Array(signature), (value) => value.toString(16).padStart(2, '0')).join('');
+}
+
+export function readInvite() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const id = params.get('room');
+  const key = params.get('invite');
+  return /^[\da-f-]{36}$/i.test(id ?? '') && /^[\da-f]{64}$/i.test(key ?? '') ? { id, key } : null;
+}
+
+export function inviteLink(room, publicSite = location.href) {
+  const url = new URL(publicSite.trim());
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Enter the Tablewild site URL.');
+  url.search = 'mode=player';
+  url.hash = new URLSearchParams({ room: room.id, invite: room.inviteKey });
+  return url.href;
+}
+
+async function request(room, action, { method = 'GET', data, image, query = {} } = {}) {
+  const url = new URL(endpoint);
+  url.search = new URLSearchParams({ action, room: room.id, ...query });
+  const headers = { 'X-Tablewild-Key': room.key };
+  if (image) headers['Content-Type'] = image.type;
+  else if (data) headers['Content-Type'] = 'application/json';
+  const response = await fetch(url, {
+    method, headers, body: image || (data && JSON.stringify(data)),
+    cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(image ? 120000 : 15000),
+  });
+  if (!response.ok) {
+    const result = await response.json().catch(() => ({}));
+    const failure = new Error(result.error || 'The live room could not be reached.');
+    failure.status = response.status;
+    throw failure;
+  }
+  return action === 'map' && method === 'GET' ? response.blob() : response.json();
+}
+
+export const liveApi = {
+  create: (room, name, state) => request(room, 'create', { method: 'POST', data: { name, state, inviteKey: room.inviteKey } }),
+  invite: (room, player, inviteKey) => request(room, 'invite', {
+    method: 'POST', data: { playerId: player.id, name: player.name, inviteKey },
+  }),
+  state: (room, after = 0) => request(room, 'state', { query: { after } }),
+  uploadMap: (room, version, image) => request(room, 'map', { method: 'PUT', image, query: { version } }),
+  map: (room) => request(room, 'map'),
+  write: (room, revision, state) => request(room, 'write', { method: 'POST', data: { revision, state } }),
+  move: (room, tokenId, x, y, mapVersion) => request(room, 'move', { method: 'POST', data: { tokenId, x, y, mapVersion } }),
+  end: (room) => request(room, 'end', { method: 'DELETE' }),
+};
+
+export function toLiveState(table, { width, height }) {
+  const { mapName, mapKind, mapVersion, grid, tokens } = table;
+  return { mapName, mapKind, mapVersion, width, height, grid, tokens };
+}
+
+export function liveDelta(before, after, dimensions) {
+  const previous = new Map((before.tokens ?? []).map((token) => [token.id, token]));
+  const next = new Map((after.tokens ?? []).map((token) => [token.id, token]));
+  const deleted = [...previous.keys()].filter((id) => !next.has(id));
+  const changed = new Map();
+  for (const [id, token] of next) {
+    const old = previous.get(id);
+    if (!old) {
+      changed.set(id, { add: token });
+      continue;
+    }
+    const patch = Object.fromEntries(tokenKeys.filter((key) => token[key] !== old[key]).map((key) => [key, token[key] ?? null]));
+    if (Object.keys(patch).length) changed.set(id, { patch });
+  }
+  const properties = {};
+  if (JSON.stringify(before.grid) !== JSON.stringify(after.grid)) properties.grid = after.grid;
+  const newMap = before.mapVersion !== after.mapVersion || before.mapKind !== after.mapKind;
+  if (newMap) {
+    const { mapName, mapVersion, mapKind, width, height } = toLiveState(after, dimensions);
+    Object.assign(properties, { mapName, mapVersion, mapKind, width, height });
+  }
+  if (!changed.size && !deleted.length && !Object.keys(properties).length) return null;
+  return {
+    image: newMap ? after.mapFile : null,
+    version: after.mapVersion,
+    apply(current) {
+      const tokens = current.tokens.filter(({ id }) => !deleted.includes(id)).map((token) => {
+        const update = changed.get(token.id)?.patch;
+        return update ? { ...token, ...update } : token;
+      });
+      for (const { add } of changed.values()) {
+        if (add && !tokens.some(({ id }) => id === add.id)) tokens.push(add);
+      }
+      return { ...current, ...properties, tokens };
+    },
+  };
+}

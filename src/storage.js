@@ -5,6 +5,7 @@ const CAMPAIGN_STORE = 'campaigns';
 const TABLE_KEY = 'current';
 const INITIALIZED_KEY = 'campaigns-initialized';
 const CAMPAIGN_NAME_LIMIT = 80;
+const PLAYER_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const BACKUP_FORMAT = 'ultimate-vtt-table';
 const BACKUP_VERSION = 1;
 const MAP_KINDS = new Set(['demo', 'blank', 'upload']);
@@ -271,21 +272,39 @@ function parseTokens(tokens) {
   return tokens.map((token) => {
     if (!isRecord(token)) throw new Error('The table contains an invalid token.');
 
-    const { id, name, x, y, color, size, image } = token;
+    const { id, name, x, y, color, size, image, gmOnly, playerMovable, controllerId } = token;
     if (typeof id !== 'string' || !id.trim() || identifiers.has(id)
       || typeof name !== 'string' || !name.trim() || !Number.isFinite(x) || !Number.isFinite(y)
       || typeof color !== 'string' || !/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(color)
-      || !inRange(size, 0.25, 8)) {
+      || !inRange(size, 0.25, 8)
+      || (controllerId != null && (typeof controllerId !== 'string' || !PLAYER_ID.test(controllerId)))
+      || (gmOnly !== undefined && typeof gmOnly !== 'boolean')
+      || (playerMovable !== undefined && typeof playerMovable !== 'boolean')) {
       throw new Error('The table contains an invalid token.');
     }
 
     identifiers.add(id);
     const result = { id, name, x, y, color, size };
+    if (gmOnly !== undefined) result.gmOnly = gmOnly;
+    if (controllerId !== undefined) result.controllerId = gmOnly ? null : controllerId?.toLowerCase() ?? null;
+    if (playerMovable !== undefined) result.playerMovable = playerMovable;
     if (image != null && image !== '') {
       parseImageUrl(image, `The image for ${name}`);
       result.image = image;
     }
     return result;
+  });
+}
+
+function parsePlayers(players) {
+  if (!Array.isArray(players)) throw new Error('The table has an invalid player list.');
+  const ids = new Set();
+  return players.map((player) => {
+    const id = typeof player?.id === 'string' ? player.id.toLowerCase() : '';
+    const name = typeof player?.name === 'string' ? player.name.trim() : '';
+    if (!PLAYER_ID.test(id) || ids.has(id) || !name || name.length > 60) throw new Error('The table has an invalid player.');
+    ids.add(id);
+    return { id, name };
   });
 }
 
@@ -307,13 +326,21 @@ function parseDiceHistory(history) {
 }
 
 function parseContents(contents) {
-  const { mapName = null, grid, tokens, diceHistory } = contents;
+  const { mapName = null, grid, tokens, players, diceHistory, playerDiceHistory } = contents;
   if (mapName !== null && typeof mapName !== 'string') throw new Error('The table has an invalid map name.');
 
-  const result = { mapName };
+  const hasMap = Boolean(contents.mapFile || contents.mapData != null);
+  const mapKind = contents.mapKind ?? (hasMap ? 'upload' : 'demo');
+  if (!['upload', 'demo', 'blank'].includes(mapKind) || (mapKind === 'upload') !== hasMap) {
+    throw new Error('The table has an invalid map type.');
+  }
+
+  const result = { mapName, mapKind };
   if (grid !== undefined) result.grid = parseGrid(grid);
   if (tokens !== undefined) result.tokens = parseTokens(tokens);
+  if (players !== undefined) result.players = parsePlayers(players);
   if (diceHistory !== undefined) result.diceHistory = parseDiceHistory(diceHistory);
+  if (playerDiceHistory !== undefined) result.playerDiceHistory = parseDiceHistory(playerDiceHistory);
   return result;
 }
 
