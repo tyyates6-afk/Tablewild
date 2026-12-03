@@ -90,6 +90,8 @@ ol, ul { padding: 0; list-style: none; }
 .mast-actions a.button { text-decoration: none; }
 .live-status { color: #a4e3bd !important; }
 .live-status[data-error="true"] { color: var(--danger) !important; }
+.scene-actions { flex-wrap: wrap; justify-content: flex-end; }
+#scene-switch-form .input-action, #scene-add-form .input-action { margin-top: 5px; }
 .live-invite-field { display: grid; gap: 9px; justify-items: stretch; }
 .live-invite-field #live-copy { justify-self: start; }
 #live-player-form .input-action { margin-top: 5px; }

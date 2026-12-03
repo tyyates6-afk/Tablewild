@@ -59,16 +59,19 @@ export const liveApi = {
   map: (room) => request(room, 'map'),
   write: (room, revision, state) => request(room, 'write', { method: 'POST', data: { revision, state } }),
   ping: (room, data) => request(room, 'ping', { method: 'POST', data }),
-  move: (room, tokenId, x, y, mapVersion) => request(room, 'move', { method: 'POST', data: { tokenId, x, y, mapVersion } }),
+  move: (room, tokenId, x, y, mapVersion, sceneId) => request(room, 'move', { method: 'POST', data: { tokenId, x, y, mapVersion, sceneId } }),
   end: (room) => request(room, 'end', { method: 'DELETE' }),
 };
 
 export function toLiveState(table, { width, height }) {
-  const { mapName, mapKind, mapVersion, grid, tokens } = table;
-  return { mapName, mapKind, mapVersion, width, height, grid, tokens };
+  const { mapName, mapKind, mapVersion, sceneId, grid, tokens } = table;
+  return { mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens };
 }
 
 export function liveDelta(before, after, dimensions) {
+  if ((before.sceneId ?? null) !== (after.sceneId ?? null)) {
+    return { image: after.mapFile, version: after.mapVersion, apply: () => toLiveState(after, dimensions) };
+  }
   const previous = new Map((before.tokens ?? []).map((token) => [token.id, token]));
   const next = new Map((after.tokens ?? []).map((token) => [token.id, token]));
   const deleted = [...previous.keys()].filter((id) => !next.has(id));

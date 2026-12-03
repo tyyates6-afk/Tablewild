@@ -116,6 +116,7 @@
           <div><h2 id="map-title">Ashenwatch Ruins</h2><p id="map-detail">Starter battlemap</p><p id="live-status" class="live-status" role="status" hidden></p></div>
         </div>
         <div class="scene-actions" data-gm-only>
+          <button id="scenes-open" class="button" type="button" aria-haspopup="dialog">Scenes</button>
           <button id="live-open" class="button" type="button" aria-haspopup="dialog">Go live</button>
           <button id="upload-map" class="button" type="button"><svg class="icon"><use href="#icon-upload"/></svg><span>Import map</span></button>
           <button id="new-token" class="button primary" type="button"><svg class="icon"><use href="#icon-plus"/></svg><span>Add token</span></button>
@@ -247,6 +248,21 @@
 
   <input type="file" id="map-file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden>
   <input type="file" id="table-file" accept=".vtt,application/json" hidden>
+
+  <dialog id="scenes-dialog" class="dialog" aria-labelledby="scenes-title" data-gm-only>
+    <div class="dialog-content">
+      <div class="section-heading first"><h2 id="scenes-title">Campaign scenes</h2><button class="icon-button" type="button" data-close="scenes-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <form id="scene-switch-form">
+        <label for="scene-choice">Scene</label>
+        <div class="input-action"><select id="scene-choice"></select><button class="button primary" type="submit">Open scene</button></div>
+      </form>
+      <form id="scene-add-form">
+        <label for="scene-name">New scene name</label>
+        <div class="input-action"><input id="scene-name" maxlength="80" required><button class="button" type="submit">Add scene</button></div>
+      </form>
+      <p id="scene-message" class="field-help" role="status"></p>
+    </div>
+  </dialog>
 
   <dialog id="live-dialog" class="dialog" aria-labelledby="live-title" data-gm-only>
     <div class="dialog-content">

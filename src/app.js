@@ -43,6 +43,8 @@ const state = {
   mapFile: null,
   grid: defaultGrid(),
   tokens: [],
+  sceneId: null,
+  scenes: [],
   players: [],
   diceHistory: [],
   playerDiceHistory: [],
@@ -117,6 +119,8 @@ function mapSnapshot() {
 function snapshot() {
   return {
     ...mapSnapshot(),
+    sceneId: state.sceneId,
+    scenes: state.scenes,
     grid: state.grid,
     tokens: state.tokens,
     players: state.players,
@@ -240,7 +244,7 @@ let lastPingId;
 let pingMarker;
 
 function showMapPing(ping) {
-  if (!ping || ping.mapVersion !== state.map.version || ping.id === lastPingId || Date.now() - ping.at > 6000) return;
+  if (!ping || ping.mapVersion !== state.map.version || (ping.sceneId ?? null) !== state.sceneId || ping.id === lastPingId || Date.now() - ping.at > 6000) return;
   lastPingId = ping.id;
   pingMarker?.remove();
   const marker = document.createElement('span');
@@ -254,7 +258,7 @@ function showMapPing(ping) {
 }
 
 async function pingMap(x, y) {
-  const ping = { id: crypto.randomUUID(), x, y, mapVersion: state.map.version, at: Date.now() };
+  const ping = { id: crypto.randomUUID(), x, y, mapVersion: state.map.version, sceneId: state.sceneId, at: Date.now() };
   showMapPing(ping);
   if (!onlineRoom) return;
   try {
@@ -318,7 +322,7 @@ async function pullOnline() {
     await flushOnline(room);
     const localChange = changeCount;
     const packet = await liveApi.state(room, onlineRevision);
-    const stillCurrent = () => room === onlineRoom && !onlineChanges.length && localChange === changeCount;
+    const stillCurrent = () => room === onlineRoom && !workspace.inert && !onlineChanges.length && localChange === changeCount;
     if (!packet.unchanged && stillCurrent() && await receiveOnline(packet, stillCurrent)) onlineRevision = packet.revision;
     if (room === onlineRoom) showOnline('Live');
   } catch (error) {
@@ -422,10 +426,11 @@ async function joinOnline(room) {
 function sendPlayerMove(id, x, y, previous) {
   const room = onlineRoom;
   const mapVersion = state.map.version;
+  const sceneId = state.sceneId;
   onlinePlayerWrites = onlinePlayerWrites.then(async () => {
     if (onlineRoom !== room) return;
     try {
-      await liveApi.move(room, id, x, y, mapVersion);
+      await liveApi.move(room, id, x, y, mapVersion, sceneId);
     } catch (error) {
       if (onlineRoom !== room) return;
       state.tokens = state.tokens.map((token) => token.id === id && token.x === x && token.y === y ? previous : token);
@@ -765,6 +770,7 @@ function moveToken(id, x, y) {
   const original = state.tokens.find((token) => token.id === id);
   if (!canMoveToken(original) || !activeCampaign || (original.x === x && original.y === y)) return;
   const mapVersion = state.map.version;
+  const sceneId = state.sceneId;
   state.tokens = state.tokens.map((token) => token.id === id ? { ...token, x, y } : token);
   renderBoard();
   if (onlineGuest) {
@@ -773,7 +779,7 @@ function moveToken(id, x, y) {
   }
   markChanged((table) => {
     const latest = table.tokens?.find((token) => token.id === id);
-    if ((table.mapVersion ?? null) !== mapVersion || !canMoveToken(latest)) return null;
+    if ((table.sceneId ?? null) !== sceneId || (table.mapVersion ?? null) !== mapVersion || !canMoveToken(latest)) return null;
     return { tokens: table.tokens.map((token) => token.id === id ? { ...token, x, y } : token) };
   });
 }
@@ -928,6 +934,7 @@ async function makeUploadMap(blob, name, version) {
 }
 
 function swapMap(map, blob) {
+  pingMarker?.remove();
   stopGridTool();
   if (state.mapFile) URL.revokeObjectURL(state.map.url);
   state.map = map;
@@ -939,7 +946,7 @@ function swapMap(map, blob) {
 async function uploadMap(file) {
   const blob = imageBlob(file, MAP_LIMIT);
   const name = file.name.replace(/\.[^.]+$/u, '').replace(/[_-]+/gu, ' ').trim() || 'Imported map';
-  const map = await makeUploadMap(blob, name, crypto.randomUUID());
+  const map = await makeUploadMap(blob, state.sceneId ? state.map.name : name, crypto.randomUUID());
   swapMap(map, blob);
   state.tokens = state.tokens.map((token) => ({ ...token, ...board.positionWithinMap(token, token.x, token.y) }));
   render();
@@ -958,13 +965,18 @@ async function restoreTable(table, isCurrent = () => true) {
   const version = table.mapVersion ?? null;
   const base = kind === 'blank' ? BLANK_MAP : STARTER_MAP;
   const name = table.mapName || (mapFile ? 'Imported map' : base.name);
-  const mapChanged = state.map.kind !== kind || state.map.version !== version || state.map.name !== name;
+  const sceneId = table.sceneId ?? null;
+  const sceneChanged = state.sceneId !== sceneId;
+  const mapChanged = sceneChanged || state.map.kind !== kind || state.map.version !== version || state.map.name !== name;
   const map = mapChanged && mapFile ? await makeUploadMap(mapFile, name, version) : { ...base, name };
   if (!isCurrent()) {
     if (mapChanged && mapFile) URL.revokeObjectURL(map.url);
     return false;
   }
   const previousHistory = JSON.stringify(state[rollHistoryKey]);
+  state.sceneId = sceneId;
+  state.scenes = table.scenes ?? [];
+  if (sceneChanged) state.selectedTokenId = null;
   state.grid = table.grid ?? defaultGrid();
   state.tokens = table.tokens ?? [];
   state.players = table.players ?? [];
@@ -976,6 +988,66 @@ async function restoreTable(table, isCurrent = () => true) {
   else render();
   return true;
 }
+
+function renderScenes(selectId = state.sceneId) {
+  const select = $('scene-choice');
+  const current = { sceneId: state.sceneId, mapName: state.map.name };
+  select.replaceChildren(...[current, ...state.scenes].map((scene) =>
+    new Option(scene.mapName + (scene === current ? ' (current)' : ''), scene.sceneId ?? '')));
+  select.value = selectId ?? '';
+}
+
+async function addScene(event) {
+  event.preventDefault();
+  const name = $('scene-name').value.trim();
+  if (!name || !isGM || !activeCampaign) return;
+  const scene = { ...emptyTable(BLANK_MAP), mapName: name, sceneId: crypto.randomUUID() };
+  state.scenes = [...state.scenes, scene];
+  markChanged({ scenes: state.scenes });
+  event.target.reset();
+  renderScenes(scene.sceneId);
+  $('scene-message').textContent = 'Scene added. Open it to set up its map.';
+}
+
+async function switchScene(event) {
+  event.preventDefault();
+  if (!isGM || !activeCampaign || workspace.inert || tableFileBusy) return;
+  const selection = $('scene-choice').value || null;
+  if (selection === state.sceneId) {
+    $('scenes-dialog').close();
+    return;
+  }
+  workspace.inert = true;
+  try {
+    await writeQueue;
+    const campaign = await loadCampaign(activeCampaign.id);
+    const table = campaign.table;
+    const target = (table.scenes ?? []).find((scene) => scene.sceneId === selection);
+    if (!target) throw new Error('That scene could not be opened.');
+    const { mapFile, mapVersion, mapName, mapKind, grid, tokens } = table;
+    const current = { mapFile, mapVersion, mapName, mapKind, grid, tokens, sceneId: table.sceneId ?? null };
+    const scenes = table.scenes.filter((scene) => scene.sceneId !== selection).concat(current);
+    const mapVersionForScene = target.mapVersion ?? (target.mapFile ? crypto.randomUUID() : null);
+    const next = { ...table, ...target, mapVersion: mapVersionForScene, players: table.players, diceHistory: table.diceHistory,
+      playerDiceHistory: table.playerDiceHistory, scenes };
+    await restoreTable(next);
+    markChanged(snapshot());
+    $('scenes-dialog').close();
+    toast('Opened ' + state.map.name);
+  } catch (error) {
+    $('scene-message').textContent = error.message;
+  } finally {
+    workspace.inert = false;
+  }
+}
+
+$('scenes-open').addEventListener('click', () => {
+  renderScenes();
+  $('scene-message').textContent = '';
+  $('scenes-dialog').showModal();
+});
+$('scene-add-form').addEventListener('submit', addScene);
+$('scene-switch-form').addEventListener('submit', switchScene);
 
 async function handleTableFiles(input, callback) {
   const file = input.files[0];

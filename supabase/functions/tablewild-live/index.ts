@@ -118,6 +118,7 @@ function sanitizeState(input) {
     return safe;
   });
   return {
+    sceneId: typeof input.sceneId === 'string' && uuid.test(input.sceneId) ? input.sceneId : null,
     mapKind, mapName: mapName.slice(0, 160), mapVersion: mapKind === 'upload' ? mapVersion : null, width, height,
     grid: { size: grid.size, offsetX: grid.offsetX % grid.size, offsetY: grid.offsetY % grid.size,
       opacity: grid.opacity, visible: grid.visible, snap: grid.snap },
@@ -221,18 +222,18 @@ async function handle(request) {
     const ping = await readJson(request) ?? {};
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const { state, revision } = await stateRow(id);
-      if (!uuid.test(ping.id ?? '') || ping.mapVersion !== state.mapVersion
+      if (!uuid.test(ping.id ?? '') || ping.mapVersion !== state.mapVersion || (ping.sceneId ?? null) !== (state.sceneId ?? null)
         || !finite(ping.x, 0, state.width) || !finite(ping.y, 0, state.height)) {
         throw new RequestError(400, 'Choose a spot on the current map.');
       }
-      const latest = { id: ping.id, x: ping.x, y: ping.y, mapVersion: state.mapVersion, at: Date.now() };
+      const latest = { id: ping.id, x: ping.x, y: ping.y, mapVersion: state.mapVersion, sceneId: state.sceneId ?? null, at: Date.now() };
       const updated = await update(id, revision, { ...state, ping: latest });
       if (updated) return json({ revision: updated });
     }
     throw new RequestError(409, 'The table is busy. Try pinging again.');
   }
   if (action === 'move' && request.method === 'POST' && room.role === 'player') {
-    const { tokenId, x, y, mapVersion } = await readJson(request) ?? {};
+    const { tokenId, x, y, mapVersion, sceneId } = await readJson(request) ?? {};
     let actor = room;
     for (let retry = 0; retry < 5; retry += 1) {
       const { state, revision } = await stateRow(id);
@@ -242,7 +243,7 @@ async function handle(request) {
       }
       const token = state.tokens.find(({ id }) => id === tokenId);
       if (!controlsToken(actor, token)) throw new RequestError(403, 'You can move only your assigned tokens.');
-      if (state.mapVersion !== mapVersion) throw new RequestError(409, 'The map changed. Try moving the token again.');
+      if (state.mapVersion !== mapVersion || (state.sceneId ?? null) !== (sceneId ?? null)) throw new RequestError(409, 'The map changed. Try moving the token again.');
       if (!finite(x, 0, state.width) || !finite(y, 0, state.height)) {
         throw new RequestError(400, 'That position is outside the map.');
       }
@@ -280,7 +281,7 @@ async function handle(request) {
     const saved = await stateRow(id);
     if (saved.revision !== revision) throw new RequestError(409, 'The room changed. Retrying the update may help.');
     const next = sanitizeState(state);
-    if (saved.state.ping?.mapVersion === next.mapVersion && saved.state.mapKind === next.mapKind) next.ping = saved.state.ping;
+    if (saved.state.ping?.mapVersion === next.mapVersion && saved.state.mapKind === next.mapKind && (saved.state.sceneId ?? null) === next.sceneId) next.ping = saved.state.ping;
     const accepted = await update(id, revision, next);
     if (!accepted) throw new RequestError(409, 'The room changed. Retrying the update may help.');
     return json({ revision: accepted });

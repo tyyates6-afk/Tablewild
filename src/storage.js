@@ -344,6 +344,17 @@ function parseContents(contents) {
   return result;
 }
 
+function parseSceneId(value) {
+  if (value == null) return null;
+  if (typeof value !== 'string' || !PLAYER_ID.test(value)) throw new Error('The backup has an invalid scene ID.');
+  return value;
+}
+
+async function encodeScene(scene) {
+  const mapData = scene.mapFile ? await readDataUrl(scene.mapFile) : null;
+  return { ...parseContents(scene), sceneId: parseSceneId(scene.sceneId), mapData };
+}
+
 export async function exportTable(snapshot) {
   const contents = parseContents(snapshot);
   const mapData = snapshot.mapFile ? await readDataUrl(snapshot.mapFile) : null;
@@ -354,6 +365,8 @@ export async function exportTable(snapshot) {
     version: BACKUP_VERSION,
     mapData,
     ...contents,
+    sceneId: parseSceneId(snapshot.sceneId),
+    scenes: await Promise.all((snapshot.scenes ?? []).map(encodeScene)),
   })], { type: 'application/json' });
 }
 
@@ -369,5 +382,16 @@ export async function importTable(file) {
   }
 
   const contents = parseContents(backup);
-  return { ...contents, mapFile: restoreMap(backup.mapData) };
+  const sceneId = parseSceneId(backup.sceneId);
+  const ids = new Set([sceneId]);
+  if (backup.scenes !== undefined && !Array.isArray(backup.scenes)) throw new Error('The backup has an invalid scene list.');
+  const scenes = (backup.scenes ?? []).map((scene) => {
+    if (!isRecord(scene)) throw new Error('The backup has an invalid scene.');
+    const id = parseSceneId(scene.sceneId);
+    if (ids.has(id)) throw new Error('The backup contains duplicate scenes.');
+    ids.add(id);
+    const mapFile = restoreMap(scene.mapData);
+    return { ...parseContents(scene), sceneId: id, mapFile, mapVersion: mapFile ? crypto.randomUUID() : null };
+  });
+  return { ...contents, sceneId, scenes, mapFile: restoreMap(backup.mapData) };
 }
