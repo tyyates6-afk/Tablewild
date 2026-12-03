@@ -1,9 +1,8 @@
 const dragType = 'application/x-tablewild-handout';
 const $ = (id) => document.getElementById(id);
 
-export function setupHandouts({ isGM, onChange, prepareImage }) {
+export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows }) {
   const list = $('handout-list');
-  const layer = $('handout-windows');
   const editor = $('handout-editor');
   const form = $('handout-form');
   const error = $('handout-error');
@@ -12,15 +11,6 @@ export function setupHandouts({ isGM, onChange, prepareImage }) {
   let entries = new Map();
   let editingId = null;
   let editorSession = 0;
-  let front = 0;
-
-  function position(element, x, y) {
-    const margin = 8;
-    const maxX = Math.max(margin, layer.clientWidth - element.offsetWidth - margin);
-    const maxY = Math.max(margin, layer.clientHeight - element.offsetHeight - margin);
-    element.style.left = `${Math.min(maxX, Math.max(margin, x))}px`;
-    element.style.top = `${Math.min(maxY, Math.max(margin, y))}px`;
-  }
 
   function closeWindow(id, returnFocus = false) {
     const element = windows.get(id);
@@ -56,27 +46,18 @@ export function setupHandouts({ isGM, onChange, prepareImage }) {
     if (!handout) return;
     const existing = windows.get(id);
     if (existing) {
-      if (drop) position(existing, drop.x, drop.y);
-      existing.querySelector('header').focus({ preventScroll: true });
-      existing.style.zIndex = ++front;
+      if (drop) floatingWindows.move(existing, drop.x, drop.y);
+      floatingWindows.focus(existing);
       return;
     }
 
     const element = $('handout-window-template').content.firstElementChild.cloneNode(true);
     const heading = element.querySelector('h2');
-    const bar = element.querySelector('header');
     heading.id = 'handout-heading-' + id;
     element.setAttribute('aria-labelledby', heading.id);
     updateWindow(element, handout);
-    layer.append(element);
-    const offset = (windows.size % 5) * 22;
-    position(element, drop?.x ?? (layer.clientWidth - element.offsetWidth) / 2 + offset, drop?.y ?? 88 + offset);
     windows.set(id, element);
-
-    function raise() { element.style.zIndex = ++front; }
-    element.addEventListener('pointerdown', raise);
-    element.addEventListener('focusin', raise);
-    element.querySelector('[data-handout-close]').addEventListener('click', () => closeWindow(id, true));
+    floatingWindows.mount(element, { point: drop, onClose: () => closeWindow(id, true) });
     element.querySelector('[data-handout-edit]').addEventListener('click', () => editHandout(id));
     element.querySelector('[data-handout-share]').addEventListener('click', () => {
       if (!isGM) return;
@@ -90,37 +71,6 @@ export function setupHandouts({ isGM, onChange, prepareImage }) {
       }
     });
 
-    let drag;
-    bar.addEventListener('pointerdown', (event) => {
-      if (drag || event.button !== 0 || event.target.closest('button')) return;
-      event.preventDefault();
-      bar.focus({ preventScroll: true });
-      drag = { id: event.pointerId, x: event.clientX - element.offsetLeft, y: event.clientY - element.offsetTop };
-      bar.setPointerCapture(event.pointerId);
-    });
-    bar.addEventListener('pointermove', (event) => {
-      if (drag?.id === event.pointerId) position(element, event.clientX - drag.x, event.clientY - drag.y);
-    });
-    function endDrag(event) {
-      if (drag?.id === event.pointerId) drag = undefined;
-    }
-    bar.addEventListener('pointerup', endDrag);
-    bar.addEventListener('pointercancel', endDrag);
-    bar.addEventListener('lostpointercapture', endDrag);
-    const directions = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
-    element.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        closeWindow(id, true);
-      } else if (event.target === bar && Object.hasOwn(directions, event.key)) {
-        event.preventDefault();
-        const [x, y] = directions[event.key];
-        position(element, element.offsetLeft + x * 24, element.offsetTop + y * 24);
-      }
-    });
-    raise();
-    bar.focus({ preventScroll: true });
   }
 
   function render(handouts) {
@@ -231,9 +181,6 @@ export function setupHandouts({ isGM, onChange, prepareImage }) {
     if (!event.dataTransfer.types.includes(dragType)) return;
     event.preventDefault();
     openWindow(event.dataTransfer.getData(dragType), { x: event.clientX, y: event.clientY });
-  });
-  window.addEventListener('resize', () => {
-    for (const element of windows.values()) position(element, element.offsetLeft, element.offsetTop);
   });
 
   return { render };

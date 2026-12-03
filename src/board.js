@@ -302,7 +302,7 @@ function createRuler({ layer, distanceLabel, status }) {
 
 export function createBoard({
   viewport, world, mapLayer, mapImage, gridLayer, tokenLayer, alignmentLayer,
-  gridEditLayer, rulerElements, onGridAdjust, onTokenMove, onSelect, onAlignPoint, onZoom, onPointer, onPing,
+  gridEditLayer, rulerElements, onGridAdjust, onTokenMove, onSelect, onOpenToken, onAlignPoint, onZoom, onPointer, onPing,
 }) {
   let state;
   let renderedMap;
@@ -542,6 +542,9 @@ export function createBoard({
     element.addEventListener('click', (event) => {
       if (event.detail === 0 && mode === 'select') onSelect?.(id);
     });
+    element.addEventListener('dblclick', () => {
+      if (mode === 'select') onOpenToken?.(id);
+    });
     element.addEventListener('keydown', (event) => {
       if (mode !== 'select' || event.ctrlKey || event.metaKey || event.altKey) return;
       const direction = ARROW_DIRECTIONS[event.key];
@@ -729,7 +732,7 @@ export function createBoard({
       if (canSelect && token) tokenElement.focus({ preventScroll: true });
     }
 
-    viewport.setPointerCapture(pointerId);
+    (canSelect && tokenElement ? tokenElement : viewport).setPointerCapture(pointerId);
     if (event.button === 1) event.preventDefault();
   });
 

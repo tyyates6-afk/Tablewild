@@ -217,6 +217,7 @@
         <button class="tab" id="dice-tab" role="tab" aria-controls="dice-panel" aria-selected="true" type="button"><svg class="icon"><use href="#icon-die"/></svg>Dice</button>
         <button class="tab" id="tokens-tab" role="tab" aria-controls="tokens-panel" aria-selected="false" tabindex="-1" type="button"><svg class="icon"><use href="#icon-token"/></svg>Tokens</button>
         <button class="tab" id="initiative-tab" role="tab" aria-controls="initiative-panel" aria-selected="false" tabindex="-1" type="button">Initiative</button>
+        <button class="tab" id="characters-tab" role="tab" aria-controls="characters-panel" aria-selected="false" tabindex="-1" type="button">Characters</button>
         <button class="tab" id="handouts-tab" role="tab" aria-controls="handouts-panel" aria-selected="false" tabindex="-1" type="button">Handouts</button>
         <button class="tab" id="grid-tab" role="tab" aria-controls="grid-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only><svg class="icon"><use href="#icon-grid"/></svg>Grid</button>
       </div>
@@ -263,6 +264,7 @@
         <ul id="token-list" class="token-list"></ul>
         <div class="token-actions" id="token-actions" hidden>
           <button id="focus-token" class="button" type="button"><svg class="icon"><use href="#icon-crosshair"/></svg>Locate</button>
+          <button id="open-token-sheet" class="button" type="button" hidden>Open sheet</button>
           <button id="edit-token" class="button" type="button" data-gm-only><svg class="icon"><use href="#icon-edit"/></svg>Edit</button>
         </div>
         <form id="token-health-form" class="token-health-form" data-gm-only hidden>
@@ -286,6 +288,21 @@
         </div>
       </section>
 
+      <section id="characters-panel" class="panel" role="tabpanel" aria-labelledby="characters-tab" hidden>
+        <div class="section-heading first">
+          <h2>Characters</h2>
+          <button id="character-import" type="button" class="button compact" data-gm-only>Import PDF</button>
+        </div>
+        <form id="character-new-form" class="character-new-form" data-gm-only>
+          <label class="campaign-sr-only" for="character-new-name">Character name</label>
+          <input id="character-new-name" type="text" maxlength="100" placeholder="Character name" required>
+          <button type="submit" class="button compact">Create</button>
+        </form>
+        <input id="character-pdf" type="file" accept=".pdf,application/pdf" hidden>
+        <p id="character-import-status" class="character-import-status" role="status"></p>
+        <p id="characters-empty" class="field-help">No character sheets yet.</p>
+        <ul id="character-list" class="handout-list"></ul>
+      </section>
       <section id="handouts-panel" class="panel" role="tabpanel" aria-labelledby="handouts-tab" hidden>
         <div class="section-heading first">
           <h2>Handouts</h2>
@@ -319,14 +336,14 @@
         </div>
       </section>
     </aside>
-    <div id="handout-windows"></div>
+    <div id="floating-windows"></div>
   </main>
 
   <template id="handout-window-template">
-    <section class="handout-window" role="dialog" aria-modal="false">
-      <header class="handout-window-bar" tabindex="0" aria-label="Move handout with the arrow keys">
+    <section class="floating-window handout-window" role="dialog" aria-modal="false">
+      <header class="floating-window-bar" tabindex="0" aria-label="Move handout with the arrow keys">
         <h2></h2>
-        <button class="icon-button" type="button" data-handout-close aria-label="Close handout"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+        <button class="icon-button" type="button" data-window-close aria-label="Close handout"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
       </header>
       <div class="handout-window-content" tabindex="0" aria-label="Handout content">
         <img alt="" draggable="false" hidden>
@@ -336,6 +353,32 @@
         <span class="handout-visibility"></span>
         <button class="button compact" type="button" data-handout-edit>Edit</button>
         <button class="button compact" type="button" data-handout-share>Share</button>
+      </footer>
+    </section>
+  </template>
+
+  <template id="character-sheet-template">
+    <section class="floating-window character-sheet" role="dialog" aria-modal="false">
+      <header class="floating-window-bar" tabindex="0" aria-label="Move character sheet with the arrow keys">
+        <span>Character sheet</span>
+        <button type="button" class="icon-button" data-window-close aria-label="Close character sheet"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+      </header>
+      <div class="sheet-profile">
+        <div class="sheet-monogram" aria-hidden="true"></div>
+        <div class="sheet-identity"><h2></h2><p class="sheet-subtitle"></p></div>
+        <dl class="sheet-vitals">
+          <div><dt>HP</dt><dd class="sheet-hp"></dd></div>
+          <div><dt>AC</dt><dd class="sheet-ac"></dd></div>
+          <div><dt>Proficiency</dt><dd class="sheet-prof"></dd></div>
+        </dl>
+      </div>
+      <div class="sheet-abilities" role="group" aria-label="Abilities"></div>
+      <nav class="sheet-tabs" aria-label="Character sheet sections"></nav>
+      <div class="sheet-content"></div>
+      <footer class="sheet-footer">
+        <label data-gm-only>Owner <select data-sheet-owner></select></label>
+        <p class="sheet-status" role="status"></p>
+        <button type="button" class="button compact danger" data-sheet-delete data-gm-only>Delete sheet</button>
       </footer>
     </section>
   </template>
@@ -418,6 +461,7 @@
         <button class="icon-button" type="button" data-close="token-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button>
       </div>
       <label>Token name<input id="token-name" maxlength="60" placeholder="e.g. Scout" required></label>
+      <label for="token-character">Character sheet<select id="token-character"><option value="">None</option></select></label>
       <div class="paired-fields">
         <label>Current HP<input id="token-hp" type="number" min="0" max="99999" placeholder="Full"></label>
         <label>Max HP<input id="token-max-hp" type="number" min="1" max="99999" placeholder="Untracked"></label>

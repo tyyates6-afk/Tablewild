@@ -1,7 +1,7 @@
 import { sharedHandouts } from './handout-data.js';
 
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-live';
-const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'hp', 'maxHp', 'initiative', 'turnRound'];
+const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'characterId', 'hp', 'maxHp', 'initiative', 'turnRound'];
 
 export function makeRoom() {
   const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) => value.toString(16).padStart(2, '0')).join('');
@@ -62,17 +62,57 @@ export const liveApi = {
   write: (room, revision, state) => request(room, 'write', { method: 'POST', data: { revision, state } }),
   ping: (room, data) => request(room, 'ping', { method: 'POST', data }),
   move: (room, tokenId, x, y, mapVersion, sceneId) => request(room, 'move', { method: 'POST', data: { tokenId, x, y, mapVersion, sceneId } }),
+  editCharacter: (room, id, field, value) => request(room, 'edit-character', { method: 'POST', data: { id, field, value } }),
   end: (room) => request(room, 'end', { method: 'DELETE' }),
 };
 
 export function toLiveState(table, { width, height }) {
   const { mapName, mapKind, mapVersion, sceneId, grid, tokens } = table;
-  return { mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens, handouts: sharedHandouts(table.handouts) };
+  return { mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens, handouts: sharedHandouts(table.handouts), characters: table.characters ?? [] };
+}
+
+function characterDelta(before = [], after = []) {
+  const previous = new Map(before.map((character) => [character.id, character]));
+  const updates = new Map();
+  for (const character of after) {
+    const old = previous.get(character.id);
+    previous.delete(character.id);
+    if (!old) {
+      updates.set(character.id, { added: character });
+      continue;
+    }
+    const keys = new Set([...Object.keys(old.fields), ...Object.keys(character.fields)]);
+    const fields = Object.fromEntries([...keys].filter((key) => old.fields[key] !== character.fields[key])
+      .map((key) => [key, character.fields[key] ?? '']));
+    if (Object.keys(fields).length || old.ownerId !== character.ownerId) {
+      updates.set(character.id, { fields, ...(old.ownerId !== character.ownerId && { ownerId: character.ownerId }) });
+    }
+  }
+  if (!previous.size && !updates.size) return null;
+  return (current = before) => {
+    const characters = current.filter(({ id }) => !previous.has(id)).map((character) => {
+      const patch = updates.get(character.id);
+      if (!patch?.fields) return character;
+      const { fields, ...ownership } = patch;
+      return { ...character, ...ownership, fields: { ...character.fields, ...fields } };
+    });
+    for (const { added } of updates.values()) {
+      if (added && !characters.some(({ id }) => id === added.id)) characters.push(added);
+    }
+    return characters;
+  };
 }
 
 export function liveDelta(before, after, dimensions) {
+  const updateCharacters = characterDelta(before.characters, after.characters);
   if ((before.sceneId ?? null) !== (after.sceneId ?? null)) {
-    return { image: after.mapFile, version: after.mapVersion, apply: () => toLiveState(after, dimensions) };
+    return {
+      image: after.mapFile, version: after.mapVersion,
+      apply: (current = {}) => ({
+        ...toLiveState(after, dimensions),
+        characters: updateCharacters ? updateCharacters(current.characters) : current.characters ?? after.characters ?? [],
+      }),
+    };
   }
   const previous = new Map((before.tokens ?? []).map((token) => [token.id, token]));
   const next = new Map((after.tokens ?? []).map((token) => [token.id, token]));
@@ -98,7 +138,7 @@ export function liveDelta(before, after, dimensions) {
     const { mapName, mapVersion, mapKind, width, height } = toLiveState(after, dimensions);
     Object.assign(properties, { mapName, mapVersion, mapKind, width, height });
   }
-  if (!changed.size && !deleted.length && !Object.keys(properties).length) return null;
+  if (!changed.size && !deleted.length && !Object.keys(properties).length && !updateCharacters) return null;
   return {
     image: newMap ? after.mapFile : null,
     version: after.mapVersion,
@@ -110,7 +150,10 @@ export function liveDelta(before, after, dimensions) {
       for (const { add } of changed.values()) {
         if (add && !tokens.some(({ id }) => id === add.id)) tokens.push(add);
       }
-      return { ...current, ...properties, tokens };
+      return {
+        ...current, ...properties, tokens,
+        ...(updateCharacters && { characters: updateCharacters(current.characters) }),
+      };
     },
   };
 }

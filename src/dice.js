@@ -143,6 +143,7 @@ export function setupDice({ panel, onChange, initialHistory = [] }) {
     history = [{ ...result, timestamp: Date.now() }, ...history].slice(0, HISTORY_LIMIT);
     render();
     onChange?.(history);
+    return result;
   }
 
   form.addEventListener("submit", event => {
@@ -187,5 +188,5 @@ export function setupDice({ panel, onChange, initialHistory = [] }) {
   updateMode();
   showError();
   render();
-  return { setHistory };
+  return { setHistory, roll };
 }

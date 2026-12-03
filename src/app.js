@@ -1,5 +1,8 @@
 import { createBoard } from './board.js';
+import { normalizeField, parseCharacter, parseCharacters } from '../supabase/functions/tablewild-live/character-data.js';
+import { setupCharacters } from './characters.js';
 import { setupDice } from './dice.js';
+import { setupFloatingWindows } from './floating-windows.js';
 import { setupCampaignHome } from './home.js';
 import { HANDOUT_IMAGE_LENGTH, parseHandouts, sharedHandouts } from './handout-data.js';
 import { setupHandouts } from './handouts.js';
@@ -50,12 +53,13 @@ const state = {
   scenePosition: 0,
   players: [],
   handouts: [],
+  characters: [],
   diceHistory: [],
   playerDiceHistory: [],
   selectedTokenId: null,
   alignmentPoints: [],
 };
-const tabNames = ['dice', 'tokens', 'initiative', 'handouts', ...(isGM ? ['grid'] : [])];
+const tabNames = ['dice', 'tokens', 'initiative', 'characters', 'handouts', ...(isGM ? ['grid'] : [])];
 const tabs = tabNames.map((name) => $(`${name}-tab`));
 const tokenButtons = new Map();
 let activeTab = 'dice';
@@ -76,6 +80,7 @@ let onlinePulling = false;
 let onlineStarting = false;
 let namedInvite = null;
 let onlinePlayerWrites = Promise.resolve();
+let pendingCharacterWrites = 0;
 const onlineChanges = [];
 let tableFileBusy = false;
 let toastTimeout;
@@ -104,6 +109,7 @@ const board = createBoard({
     status: $('ruler-status'),
   },
   onSelect: selectToken,
+  onOpenToken: openTokenSheet,
   onTokenMove: moveToken,
   onAlignPoint: takeAlignmentPoint,
   onGridAdjust: previewGridAdjustment,
@@ -118,7 +124,14 @@ const dice = setupDice({
     markChanged({ [rollHistoryKey]: history });
   },
 });
-const handouts = setupHandouts({ isGM, onChange: changeHandout, prepareImage: prepareHandoutImage });
+const floatingWindows = setupFloatingWindows($('floating-windows'));
+const handouts = setupHandouts({ isGM, onChange: changeHandout, prepareImage: prepareHandoutImage, floatingWindows });
+const characters = setupCharacters({
+  isGM, floatingWindows, onCreate: createCharacter, onEdit: editCharacter,
+  onRemove: (id) => changeCharacter(id, () => null),
+  onOwner: (id, ownerId) => changeCharacter(id, (entry) => ({ ...entry, ownerId })),
+  onRoll: dice.roll,
+});
 
 function emptyTable(map) {
   return { mapName: map.name, mapKind: map.kind, mapFile: null, grid: defaultGrid(), tokens: [], players: [], diceHistory: [], playerDiceHistory: [] };
@@ -138,6 +151,7 @@ function snapshot() {
     tokens: state.tokens,
     players: state.players,
     handouts: state.handouts,
+    characters: state.characters,
     diceHistory: state.diceHistory,
     playerDiceHistory: state.playerDiceHistory,
   };
@@ -301,12 +315,12 @@ async function receiveOnline(packet, stillCurrent) {
     return { hp, maxHp, initiative, turnRound, ...token };
   }) : remote.tokens;
   const table = isGM
-    ? { ...snapshot(), tokens, grid: remote.grid }
+    ? { ...snapshot(), tokens, grid: remote.grid, characters: remote.characters ?? state.characters }
     : { ...remote, mapFile: remote.mapKind === 'upload' ? mapFile : null, [rollHistoryKey]: state[rollHistoryKey] };
   if (!await restoreTable(table, stillCurrent)) return false;
   showMapPing(remote.ping);
   if (isGM) {
-    writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, { tokens, grid: remote.grid }))
+    writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, { tokens, grid: remote.grid, characters: table.characters }))
       .catch(() => saveStatus('Save unavailable', 'error'));
     await writeQueue;
   }
@@ -344,7 +358,7 @@ async function pullOnline() {
     await flushOnline(room);
     const localChange = changeCount;
     const packet = await liveApi.state(room, onlineRevision);
-    const stillCurrent = () => room === onlineRoom && !workspace.inert && !onlineChanges.length && localChange === changeCount;
+    const stillCurrent = () => room === onlineRoom && !workspace.inert && !onlineChanges.length && !pendingCharacterWrites && localChange === changeCount;
     if (!packet.unchanged && stillCurrent() && await receiveOnline(packet, stillCurrent)) onlineRevision = packet.revision;
     if (room === onlineRoom) showOnline('Live');
   } catch (error) {
@@ -484,6 +498,7 @@ function render() {
   $('map-detail').textContent = activeCampaign ? `${activeCampaign.name} · ${mapDetail}` : mapDetail;
   $('blank-map-message').hidden = state.map.kind !== 'blank' || visibleTokens().length > 0;
   renderGridSettings();
+  characters.render(state.characters, state.players);
   renderTokens();
   renderInitiative();
   handouts.render(state.handouts);
@@ -802,6 +817,7 @@ function renderTokens() {
     }
   }
   $('token-actions').hidden = !state.selectedTokenId;
+  $('open-token-sheet').hidden = !characters.has(selectedToken()?.characterId);
   $('token-health-form').hidden = !isGM || !selectedToken()?.maxHp;
 }
 
@@ -815,6 +831,11 @@ function selectToken(id) {
 
 function selectedToken() {
   return visibleTokens().find((token) => token.id === state.selectedTokenId);
+}
+
+function openTokenSheet(id = state.selectedTokenId) {
+  const token = visibleTokens().find((item) => item.id === id);
+  if (token?.characterId) characters.openSheet(token.characterId);
 }
 
 function initiativeOrder(tokens) {
@@ -931,6 +952,9 @@ function openTokenDialog(token) {
   controller.replaceChildren(new Option('GM', ''), ...state.players.map(({ id, name }) => new Option(name, id)));
   controller.value = state.players.some(({ id }) => id === token?.controllerId) ? token.controllerId : '';
   controller.disabled = $('token-gm-only').checked;
+  const character = $('token-character');
+  character.replaceChildren(new Option('None', ''), ...state.characters.map(({ id, fields }) => new Option(fields.name, id)));
+  character.value = state.characters.some(({ id }) => id === token?.characterId) ? token.characterId : '';
   setError('token-error');
   $('token-dialog').showModal();
   $('token-name').focus();
@@ -998,6 +1022,64 @@ function changeHandout(id, update) {
   markChanged((table) => ({ handouts: apply(table.handouts ?? []) }));
 }
 
+function createCharacter(fields) {
+  const id = crypto.randomUUID();
+  changeCharacter(id, () => ({ id, ownerId: null, fields }));
+  return id;
+}
+
+function changeCharacter(id, update) {
+  if (!isGM || !activeCampaign || workspace.inert) throw new Error('Open the campaign in GM mode to manage characters.');
+  const apply = (entries) => {
+    const index = entries.findIndex((entry) => entry.id === id);
+    const next = update(entries[index]);
+    const result = [...entries];
+    if (index === -1) {
+      if (next) result.push(next);
+    } else {
+      result.splice(index, 1, ...(next ? [next] : []));
+    }
+    return parseCharacters(result);
+  };
+  state.characters = apply(state.characters);
+  render();
+  markChanged((table) => ({ characters: apply(table.characters ?? []) }));
+}
+
+function editCharacter(id, field, value) {
+  const entry = state.characters.find((character) => character.id === id);
+  if (!entry) throw new Error('This sheet is no longer available.');
+  const clean = normalizeField(field, value);
+  if ((entry.fields[field] ?? '') === clean) return;
+  const edit = (current) => {
+    if (!current) throw new Error('This sheet is no longer available.');
+    return parseCharacter({ ...current, fields: { ...current.fields, [field]: clean } });
+  };
+  if (isGM) {
+    changeCharacter(id, edit);
+    return;
+  }
+  if (!onlineGuest || !onlineRoom || workspace.inert) throw new Error('Join the live room with your assigned invite to edit this sheet.');
+  const room = onlineRoom;
+  const edited = edit(entry);
+  state.characters = state.characters.map((character) => character.id === id ? edited : character);
+  pendingCharacterWrites += 1;
+  render();
+  const write = onlinePlayerWrites.then(async () => {
+    if (onlineRoom === room) await liveApi.editCharacter(room, id, field, clean);
+  }).finally(() => {
+    pendingCharacterWrites -= 1;
+    if (onlineRoom === room) scheduleOnlinePull();
+  });
+  onlinePlayerWrites = write.catch((error) => {
+    if (onlineRoom === room) {
+      toast(error.message);
+      onlineRevision = 0;
+    }
+  });
+  return write;
+}
+
 async function submitToken(event) {
   event.preventDefault();
   if (!isGM || !activeCampaign) return;
@@ -1039,6 +1121,7 @@ async function submitToken(event) {
       size: Number($('token-size').value),
       gmOnly: $('token-gm-only').checked,
       controllerId: $('token-gm-only').checked ? null : $('token-controller').value || null,
+      characterId: $('token-character').value || null,
       image,
     };
     if (!original || token.size !== original.size) Object.assign(token, board.positionWithinMap(token, token.x, token.y));
@@ -1136,6 +1219,7 @@ async function restoreTable(table, isCurrent = () => true) {
   state.tokens = table.tokens ?? [];
   state.players = table.players ?? [];
   state.handouts = isGM ? table.handouts ?? [] : sharedHandouts(table.handouts);
+  state.characters = isGM || onlineGuest ? table.characters ?? [] : [];
   state.diceHistory = table.diceHistory ?? [];
   state.playerDiceHistory = table.playerDiceHistory ?? [];
   if (!selectedToken()) state.selectedTokenId = null;
@@ -1462,6 +1546,7 @@ $('focus-token').addEventListener('click', () => {
   if (token) board.centerOn(token.x, token.y);
 });
 $('token-form').addEventListener('submit', submitToken);
+$('open-token-sheet').addEventListener('click', () => openTokenSheet());
 $('token-health-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const token = selectedToken();

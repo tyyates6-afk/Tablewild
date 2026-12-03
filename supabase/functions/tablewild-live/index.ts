@@ -1,3 +1,5 @@
+import { characterByteLimit, parseCharacters } from './character-data.js';
+
 const project = Deno.env.get('SUPABASE_URL');
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 const headers = {
@@ -11,7 +13,7 @@ const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const keyFormat = /^[\da-f]{64}$/i;
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif']);
 const handoutLimit = 1024 * 1024;
-const jsonLimit = 4 * 1024 * 1024 + handoutLimit + 64;
+const jsonLimit = 4 * 1024 * 1024 + handoutLimit + characterByteLimit + 128;
 const mapLimit = 32 * 1024 * 1024;
 
 class RequestError extends Error {
@@ -110,6 +112,14 @@ function sanitizeHandouts(entries = []) {
   return handouts;
 }
 
+function sanitizeCharacters(entries = []) {
+  try {
+    return parseCharacters(entries);
+  } catch (error) {
+    throw new RequestError(400, error.message);
+  }
+}
+
 function sanitizeState(input) {
   const { grid, tokens, mapKind, mapVersion, mapName, width, height } = input ?? {};
   if (!grid || !finite(grid.size, 8, 512) || !Number.isFinite(grid.offsetX)
@@ -141,6 +151,7 @@ function sanitizeState(input) {
       gmOnly: token.gmOnly === true,
       controllerId: token.gmOnly !== true && typeof token.controllerId === 'string' && uuid.test(token.controllerId)
         ? token.controllerId.toLowerCase() : null,
+      characterId: typeof token.characterId === 'string' && uuid.test(token.characterId) ? token.characterId : null,
     };
     if (typeof token.image === 'string' && token.image.length <= 400000
       && /^data:image\/(?:webp|png|jpeg|gif|avif);base64,[\da-z+/]+={0,2}$/i.test(token.image)) safe.image = token.image;
@@ -153,6 +164,7 @@ function sanitizeState(input) {
       opacity: grid.opacity, visible: grid.visible, snap: grid.snap },
     tokens: safeTokens,
     handouts: sanitizeHandouts(input.handouts),
+    ...(input.characters !== undefined && { characters: sanitizeCharacters(input.characters) }),
   };
 }
 
@@ -168,12 +180,14 @@ function controlsToken(room, token) {
 
 function projected(state, room) {
   if (room.role === 'gm') return state;
+  const characters = room.player ? (state.characters ?? []).filter((entry) => entry.ownerId === room.player.id) : [];
+  const characterIds = new Set(characters.map(({ id }) => id));
   const tokens = state.tokens.filter((token) => !token.gmOnly).map((token) => {
-    const { controllerId, ...visible } = token;
-    return { ...visible, playerMovable: controlsToken(room, token) };
+    const { controllerId, characterId, ...visible } = token;
+    return { ...visible, playerMovable: controlsToken(room, token), ...(characterIds.has(characterId) && { characterId }) };
   });
   const handouts = (state.handouts ?? []).filter((entry) => entry.shared === true);
-  return { ...state, tokens, handouts };
+  return { ...state, tokens, handouts, characters };
 }
 
 async function registerInvite(request, room, rawKey) {
@@ -285,6 +299,22 @@ async function handle(request) {
     }
     throw new RequestError(409, 'The table is busy. Try moving the token again.');
   }
+  if (action === 'edit-character' && request.method === 'POST' && room.role === 'player') {
+    const { id: characterId, field, value } = await readJson(request) ?? {};
+    if (typeof characterId !== 'string' || !uuid.test(characterId) || typeof field !== 'string' || typeof value !== 'string') {
+      throw new RequestError(400, 'Choose a valid character sheet field.');
+    }
+    for (let retry = 0; retry < 5; retry += 1) {
+      const { state, revision } = await stateRow(id);
+      const character = state.characters?.find((entry) => entry.id === characterId);
+      if (!room.player || character?.ownerId !== room.player.id) throw new RequestError(403, 'You can edit only your assigned character sheets.');
+      character.fields = { ...character.fields, [field]: value };
+      state.characters = sanitizeCharacters(state.characters);
+      const updated = await update(id, revision, state);
+      if (updated) return json({ revision: updated });
+    }
+    throw new RequestError(409, 'The table is busy. Try editing the sheet again.');
+  }
   if (action === 'map' && request.method === 'GET') {
     const { state } = await stateRow(id);
     if (state.mapKind !== 'upload') throw new RequestError(404, 'This room does not have an uploaded map.');
@@ -311,7 +341,11 @@ async function handle(request) {
     if (!Number.isInteger(revision) || revision !== room.revision) throw new RequestError(409, 'The room changed. Retrying the update may help.');
     const saved = await stateRow(id);
     if (saved.revision !== revision) throw new RequestError(409, 'The room changed. Retrying the update may help.');
-    const next = sanitizeState({ ...state, handouts: state?.handouts === undefined ? saved.state.handouts : state.handouts });
+    const next = sanitizeState({
+      ...state,
+      handouts: state?.handouts === undefined ? saved.state.handouts : state.handouts,
+      characters: state?.characters === undefined ? saved.state.characters : state.characters,
+    });
     if (saved.state.ping?.mapVersion === next.mapVersion && saved.state.mapKind === next.mapKind && (saved.state.sceneId ?? null) === next.sceneId) next.ping = saved.state.ping;
     const accepted = await update(id, revision, next);
     if (!accepted) throw new RequestError(409, 'The room changed. Retrying the update may help.');

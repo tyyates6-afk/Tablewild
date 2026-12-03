@@ -1,4 +1,5 @@
 import { parseHandouts } from './handout-data.js';
+import { characterIdPattern, parseCharacters } from '../supabase/functions/tablewild-live/character-data.js';
 
 const DATABASE_NAME = 'ultimate-vtt';
 const DATABASE_VERSION = 2;
@@ -274,12 +275,13 @@ function parseTokens(tokens) {
   return tokens.map((token) => {
     if (!isRecord(token)) throw new Error('The table contains an invalid token.');
 
-    const { id, name, x, y, color, size, image, gmOnly, playerMovable, controllerId } = token;
+    const { id, name, x, y, color, size, image, gmOnly, playerMovable, controllerId, characterId } = token;
     if (typeof id !== 'string' || !id.trim() || identifiers.has(id)
       || typeof name !== 'string' || !name.trim() || !Number.isFinite(x) || !Number.isFinite(y)
       || typeof color !== 'string' || !/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(color)
       || !inRange(size, 0.25, 8)
       || (controllerId != null && (typeof controllerId !== 'string' || !PLAYER_ID.test(controllerId)))
+      || (characterId != null && (typeof characterId !== 'string' || !characterIdPattern.test(characterId)))
       || (gmOnly !== undefined && typeof gmOnly !== 'boolean')
       || (playerMovable !== undefined && typeof playerMovable !== 'boolean')) {
       throw new Error('The table contains an invalid token.');
@@ -297,6 +299,7 @@ function parseTokens(tokens) {
     }
     if (gmOnly !== undefined) result.gmOnly = gmOnly;
     if (controllerId !== undefined) result.controllerId = gmOnly ? null : controllerId?.toLowerCase() ?? null;
+    if (characterId !== undefined) result.characterId = characterId;
     if (playerMovable !== undefined) result.playerMovable = playerMovable;
     if (image != null && image !== '') {
       parseImageUrl(image, `The image for ${name}`);
@@ -376,6 +379,7 @@ export async function exportTable(snapshot) {
     mapData,
     ...contents,
     handouts: parseHandouts(snapshot.handouts ?? []),
+    characters: parseCharacters(snapshot.characters ?? []),
     sceneId: parseSceneId(snapshot.sceneId),
     scenePosition: snapshot.scenePosition,
     scenes: await Promise.all((snapshot.scenes ?? []).map(encodeScene)),
@@ -409,5 +413,6 @@ export async function importTable(file) {
     ? Math.max(0, Math.min(scenes.length, backup.scenePosition))
     : 0;
   const handouts = parseHandouts(backup.handouts === undefined ? [] : backup.handouts);
-  return { ...contents, handouts, sceneId, scenePosition, scenes, mapFile: restoreMap(backup.mapData) };
+  const characters = parseCharacters(backup.characters === undefined ? [] : backup.characters);
+  return { ...contents, handouts, characters, sceneId, scenePosition, scenes, mapFile: restoreMap(backup.mapData) };
 }

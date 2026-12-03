@@ -9,6 +9,10 @@ const files = {
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/home.css': ['home.css', 'text/css; charset=utf-8'],
   '/src/app.js': ['src/app.js', 'text/javascript; charset=utf-8'],
+  '/src/characters.js': ['src/characters.js', 'text/javascript; charset=utf-8'],
+  '/supabase/functions/tablewild-live/character-data.js': ['supabase/functions/tablewild-live/character-data.js', 'text/javascript; charset=utf-8'],
+  '/src/character-pdf.js': ['src/character-pdf.js', 'text/javascript; charset=utf-8'],
+  '/src/floating-windows.js': ['src/floating-windows.js', 'text/javascript; charset=utf-8'],
   '/src/live.js': ['src/live.js', 'text/javascript; charset=utf-8'],
   '/src/home.js': ['src/home.js', 'text/javascript; charset=utf-8'],
   '/src/board.js': ['src/board.js', 'text/javascript; charset=utf-8'],
@@ -17,6 +21,9 @@ const files = {
   '/src/handouts.js': ['src/handouts.js', 'text/javascript; charset=utf-8'],
   '/src/storage.js': ['src/storage.js', 'text/javascript; charset=utf-8'],
   '/assets/ashenwatch.webp': ['assets/ashenwatch.webp', 'image/webp'],
+  '/vendor/pdfjs/pdf.min.mjs': ['vendor/pdfjs/pdf.min.mjs', 'text/javascript; charset=utf-8'],
+  '/vendor/pdfjs/pdf.worker.min.mjs': ['vendor/pdfjs/pdf.worker.min.mjs', 'text/javascript; charset=utf-8'],
+  '/vendor/pdfjs/LICENSE': ['vendor/pdfjs/LICENSE', 'text/plain; charset=utf-8'],
 };
 
 const server = createServer(async (request, response) => {

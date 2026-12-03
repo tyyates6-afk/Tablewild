@@ -1,0 +1,272 @@
+import { abilities, characterFields, checkBonus, modifier, proficiencyBonus, saveKey, skillKey, skills } from '../supabase/functions/tablewild-live/character-data.js';
+
+const $ = (id) => document.getElementById(id);
+const sections = {
+  Overview: ['name', 'className', 'subclass', 'species', 'background', 'level', 'alignment', 'xp', 'playerName'],
+  Combat: ['hp', 'maxHp', 'tempHp', 'ac', 'initiative', 'speed', 'proficiency', 'passive', 'hitDice', 'inspiration', 'deathSuccess', 'deathFailure', 'attacks'],
+  Features: ['features', 'proficiencies', 'equipment', 'currency'],
+  Spells: ['spellAbility', 'spellDc', 'spellAttack', 'spells'],
+  Notes: ['personality', 'appearance', 'notes'],
+};
+
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function field(key, { compact = false } = {}) {
+  const { label, limit, min, max, multiline } = characterFields[key];
+  const wrapper = element('label', multiline ? 'sheet-field sheet-field-wide' : 'sheet-field');
+  const title = element('span', compact ? 'campaign-sr-only' : '', label);
+  const input = element(multiline ? 'textarea' : 'input');
+  input.dataset.field = key;
+  input.required = key === 'name';
+  if (limit) input.maxLength = limit;
+  if (min !== undefined) {
+    input.type = 'number';
+    input.min = min;
+    input.max = max;
+    input.step = 1;
+  }
+  if (multiline) input.rows = 5;
+  wrapper.append(title, input);
+  return wrapper;
+}
+
+function checkRow(label, ability, key, grades) {
+  const row = element('div', 'sheet-check-row');
+  const select = element('select');
+  select.dataset.field = key;
+  select.setAttribute('aria-label', label + ' proficiency');
+  select.append(...grades.map((name, index) => new Option(name, String(index))));
+  const roll = element('button', 'button compact sheet-roll', label);
+  roll.type = 'button';
+  roll.dataset.roll = key;
+  roll.dataset.ability = ability;
+  roll.dataset.rollLabel = label;
+  roll.append(element('strong', 'sheet-roll-value'));
+  const override = field(key + ':bonus', { compact: true });
+  override.lastElementChild.placeholder = 'Auto';
+  override.title = 'Optional bonus override';
+  row.append(roll, select, override);
+  return row;
+}
+
+function buildChecks(panel) {
+  for (const [label, entries, grades] of [
+    ['Saving throws', Object.entries(abilities).map(([key, name]) => [name, key, saveKey(key)]), ['Untrained', 'Proficient']],
+    ['Skills', Object.entries(skills).map(([name, ability]) => [name, ability, skillKey(name)]), ['Untrained', 'Proficient', 'Expertise']],
+  ]) {
+    panel.append(element('h3', '', label));
+    for (const [name, ability, key] of entries) panel.append(checkRow(name, ability, key, grades));
+  }
+}
+
+function buildSheet(node) {
+  const tabs = node.querySelector('.sheet-tabs');
+  const content = node.querySelector('.sheet-content');
+  for (const name of ['Overview', 'Checks', 'Combat', 'Features', 'Spells', 'Notes']) {
+    const tab = element('button', 'sheet-tab', name);
+    tab.type = 'button';
+    tab.dataset.section = name;
+    tab.setAttribute('aria-pressed', String(name === 'Overview'));
+    const pane = element('section', 'sheet-pane');
+    pane.dataset.pane = name;
+    pane.hidden = name !== 'Overview';
+    if (name === 'Checks') {
+      buildChecks(pane);
+    } else {
+      const grid = element('div', 'sheet-fields');
+      grid.append(...sections[name].map((key) => field(key)));
+      pane.append(grid);
+    }
+    tabs.append(tab);
+    content.append(pane);
+  }
+  const abilityBar = node.querySelector('.sheet-abilities');
+  for (const [key, label] of Object.entries(abilities)) {
+    const card = element('div', 'sheet-ability');
+    const roll = element('button', 'sheet-ability-roll');
+    roll.type = 'button';
+    roll.dataset.roll = 'ability';
+    roll.dataset.ability = key;
+    roll.dataset.rollLabel = label;
+    roll.setAttribute('aria-label', 'Roll ' + label + ' check');
+    roll.append(element('span', '', key.toUpperCase()), element('strong', 'sheet-roll-value'));
+    card.append(roll, field(key, { compact: true }));
+    abilityBar.append(card);
+  }
+}
+
+const signed = (value) => value < 0 ? String(value) : '+' + value;
+const bonus = (fields, key, ability) => key === 'ability' ? modifier(fields, ability) : checkBonus(fields, key, ability);
+
+export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwner, onRemove, onRoll }) {
+  const list = $('character-list');
+  const open = new Map();
+  let entries = new Map();
+  let players = [];
+
+  function closeSheet(id) {
+    const window = open.get(id);
+    if (!window) return;
+    if (window.contains(document.activeElement)) document.activeElement.blur();
+    if (!window.isConnected) return;
+    window.remove();
+    open.delete(id);
+    if (!$('characters-panel').hidden) {
+      (list.querySelector(`[data-character-id="${id}"]`) ?? $('characters-tab')).focus({ preventScroll: true });
+    } else {
+      $('viewport').focus({ preventScroll: true });
+    }
+  }
+
+  function updateSheet(window, character) {
+    const { fields } = character;
+    window.querySelector('h2').textContent = fields.name;
+    window.querySelector('.sheet-monogram').textContent = fields.name.split(/\s+/u).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase();
+    window.querySelector('.sheet-subtitle').textContent = [fields.species, fields.className, fields.level && `Level ${fields.level}`].filter(Boolean).join(' · ');
+    window.querySelector('.sheet-hp').textContent = fields.maxHp ? `${fields.hp ?? fields.maxHp}/${fields.maxHp}` : fields.hp ?? '—';
+    window.querySelector('.sheet-ac').textContent = fields.ac ?? '—';
+    window.querySelector('.sheet-prof').textContent = signed(proficiencyBonus(fields));
+    for (const input of window.querySelectorAll('[data-field]')) {
+      const value = fields[input.dataset.field] ?? (input.tagName === 'SELECT' ? '0' : '');
+      if (input !== document.activeElement && input.value !== value) input.value = value;
+    }
+    for (const roll of window.querySelectorAll('[data-roll]')) {
+      roll.querySelector('.sheet-roll-value').textContent = signed(bonus(fields, roll.dataset.roll, roll.dataset.ability));
+    }
+    if (isGM) {
+      const owner = window.querySelector('[data-sheet-owner]');
+      const options = [new Option('GM only', ''), ...players.map(({ id, name }) => new Option(name, id))];
+      if (character.ownerId && !players.some(({ id }) => id === character.ownerId)) options.push(new Option('Unlisted player', character.ownerId));
+      const sameOptions = options.length === owner.options.length && options.every((option, index) =>
+        option.value === owner.options[index].value && option.text === owner.options[index].text);
+      if (!sameOptions) owner.replaceChildren(...options);
+      owner.value = character.ownerId ?? '';
+    }
+  }
+
+  function openSheet(id) {
+    const character = entries.get(id);
+    if (!character) return;
+    const existing = open.get(id);
+    if (existing) {
+      floatingWindows.focus(existing);
+      return;
+    }
+    const window = $('character-sheet-template').content.firstElementChild.cloneNode(true);
+    const heading = window.querySelector('h2');
+    heading.id = 'character-heading-' + id;
+    window.setAttribute('aria-labelledby', heading.id);
+    buildSheet(window);
+    updateSheet(window, character);
+    open.set(id, window);
+    floatingWindows.mount(window, { onClose: () => closeSheet(id) });
+    const status = window.querySelector('.sheet-status');
+    window.addEventListener('change', async (event) => {
+      const input = event.target;
+      try {
+        if (input.dataset.field) {
+          if (input.validity?.badInput) throw new Error('Enter a whole number.');
+          const pending = onEdit(id, input.dataset.field, input.value);
+          if (pending) {
+            status.textContent = 'Saving…';
+            await pending;
+          }
+          status.textContent = 'Updated';
+        } else if (input.hasAttribute('data-sheet-owner') && isGM) {
+          onOwner(id, input.value || null);
+          status.textContent = 'Access updated';
+        }
+      } catch (error) {
+        status.textContent = error.message;
+        if (input.dataset.field) input.value = entries.get(id)?.fields[input.dataset.field] ?? (input.tagName === 'SELECT' ? '0' : '');
+      }
+    });
+    window.addEventListener('click', (event) => {
+      const button = event.target.closest('button');
+      if (!button) return;
+      const { section, roll, ability, rollLabel } = button.dataset;
+      if (section) {
+        for (const tab of window.querySelectorAll('[data-section]')) tab.setAttribute('aria-pressed', String(tab === button));
+        for (const pane of window.querySelectorAll('[data-pane]')) pane.hidden = pane.dataset.pane !== section;
+      } else if (roll) {
+        const value = bonus(entries.get(id).fields, roll, ability);
+        const result = onRoll(`d20${value < 0 ? ' - ' + Math.abs(value) : value ? ' + ' + value : ''}`);
+        if (result) status.textContent = `${rollLabel} · ${result.total} (${result.detail})`;
+      } else if (button.hasAttribute('data-sheet-delete') && isGM && confirm('Delete this character sheet from the campaign?')) {
+        onRemove(id);
+      }
+    });
+  }
+
+  function render(characters, campaignPlayers) {
+    const unchanged = characters.length === entries.size && characters.every((item) => {
+      const old = entries.get(item.id);
+      return old?.ownerId === item.ownerId && JSON.stringify(old.fields) === JSON.stringify(item.fields);
+    });
+    const samePlayers = players.length === campaignPlayers.length && players.every((player, index) =>
+      player.id === campaignPlayers[index].id && player.name === campaignPlayers[index].name);
+    if (unchanged && samePlayers) return;
+    players = campaignPlayers;
+    entries = new Map(characters.map((item) => [item.id, item]));
+    for (const [id, window] of open) {
+      const character = entries.get(id);
+      if (character) updateSheet(window, character);
+      else closeSheet(id);
+    }
+    const focused = document.activeElement?.dataset.characterId;
+    $('characters-empty').hidden = characters.length > 0;
+    list.replaceChildren(...characters.map(({ id, fields, ownerId }) => {
+      const item = element('li');
+      const button = element('button', 'button handout-row');
+      button.type = 'button';
+      button.dataset.characterId = id;
+      button.append(element('span', '', fields.name));
+      if (isGM) button.append(element('small', '', players.find((player) => player.id === ownerId)?.name ?? 'GM only'));
+      button.addEventListener('click', () => openSheet(id));
+      item.append(button);
+      return item;
+    }));
+    if (focused) (list.querySelector(`[data-character-id="${focused}"]`) ?? $('characters-tab')).focus({ preventScroll: true });
+  }
+
+  $('character-new-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const name = $('character-new-name');
+    try {
+      const id = onCreate({ name: name.value });
+      event.target.reset();
+      openSheet(id);
+    } catch (error) {
+      $('character-import-status').textContent = error.message;
+    }
+  });
+  const importInput = $('character-pdf');
+  $('character-import').addEventListener('click', () => importInput.click());
+  importInput.addEventListener('change', async () => {
+    const file = importInput.files[0];
+    if (!isGM || !file) return;
+    const status = $('character-import-status');
+    const button = $('character-import');
+    importInput.value = '';
+    button.disabled = true;
+    status.textContent = 'Reading PDF…';
+    try {
+      const { importCharacterPdf } = await import('./character-pdf.js');
+      const fields = await importCharacterPdf(file);
+      const id = onCreate(fields);
+      status.textContent = 'PDF imported. Review the sheet before play.';
+      openSheet(id);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  return { render, openSheet, has: (id) => entries.has(id) };
+}
