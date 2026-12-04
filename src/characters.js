@@ -186,7 +186,7 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
         if (input.dataset.field) input.value = entries.get(id)?.fields[input.dataset.field] ?? (input.tagName === 'SELECT' ? '0' : '');
       }
     });
-    window.addEventListener('click', (event) => {
+    window.addEventListener('click', async (event) => {
       const button = event.target.closest('button');
       if (!button) return;
       const { section, roll, ability, rollLabel } = button.dataset;
@@ -195,8 +195,11 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
         for (const pane of window.querySelectorAll('[data-pane]')) pane.hidden = pane.dataset.pane !== section;
       } else if (roll) {
         const value = bonus(entries.get(id).fields, roll, ability);
-        const result = onRoll(`d20${value < 0 ? ' - ' + Math.abs(value) : value ? ' + ' + value : ''}`);
+        const result = await onRoll(`d20${value < 0 ? ' - ' + Math.abs(value) : value ? ' + ' + value : ''}`,
+          entries.get(id).fields.name + ' · ' + rollLabel);
         if (result) status.textContent = `${rollLabel} · ${result.total} (${result.detail})`;
+        else if (result === null) status.textContent = 'Blind roll sent to the GM.';
+        else status.textContent = 'Roll could not be sent. See the Dice panel.';
       } else if (button.hasAttribute('data-sheet-delete') && isGM && confirm('Delete this character sheet from the campaign?')) {
         onRemove(id);
       }

@@ -9,6 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23241b31'/%3E%3Cpath d='m12 3 8 4.5v9L12 21l-8-4.5v-9zM12 3l-5 12h10L12 3m-8 4.5L7 15l5 6 5-6 3-7.5M4 16.5 7 15m10 0 3 1.5' fill='none' stroke='%23c6adff' stroke-width='1.15' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./home.css">
+  <link rel="stylesheet" href="./src/token-conditions.css">
   <script type="module" src="./src/app.js"></script>
 </head>
 <body>
@@ -39,6 +40,7 @@
       <div class="brand-mark"><svg class="icon"><use href="#icon-die"/></svg></div>
       <div><h1>Tablewild</h1><span>Free virtual tabletop</span></div>
     </div>
+    <button class="button compact friends-open" id="friends-open" type="button" aria-haspopup="dialog">Friends</button>
     <nav class="mast-actions table-actions" id="table-actions" aria-label="Campaign navigation" hidden>
       <a class="button backup-action" id="campaign-home-link" href="./" title="Campaign home"><svg class="icon"><use href="#icon-folder"/></svg><span>Campaigns</span></a>
       <span id="table-mode" class="table-mode"></span>
@@ -49,6 +51,7 @@
     </nav>
   </header>
 
+  <dialog id="friends-dialog" class="dialog friends-dialog"></dialog>
   <main id="campaign-home" class="campaign-home" aria-labelledby="campaign-home-title" hidden>
     <div class="campaign-home-content">
       <section class="campaign-welcome">
@@ -140,6 +143,9 @@
               <path id="grid-minor-lines"/>
             </g>
           </svg>
+          <canvas id="map-annotations" aria-hidden="true"></canvas>
+          <canvas id="region-editor" aria-hidden="true" hidden></canvas>
+          <canvas id="vision-cover" aria-hidden="true" hidden></canvas>
           <div id="world" class="world">
             <div id="token-layer"></div>
             <div id="alignment-layer" aria-hidden="true"></div>
@@ -158,6 +164,7 @@
             </g>
           </svg>
           <output id="ruler-distance" aria-hidden="true" hidden></output>
+          <canvas id="vision-editor" aria-hidden="true" hidden></canvas>
           <div id="grid-brush-cell" aria-hidden="true" hidden></div>
           <div id="grid-edit-layer" class="grid-edit-layer" role="group" aria-label="Grid adjustment handles" aria-describedby="grid-adjust-cue" data-board-ui hidden></div>
         </div>
@@ -217,6 +224,9 @@
           </div>
         </div>
         <div id="toast" class="toast" role="status" hidden></div>
+        <div id="vision-banner" class="alignment-banner grid-adjust-banner" data-gm-only hidden>
+          <span id="vision-cue"></span><button id="vision-done" class="button compact primary" type="button">Done</button>
+        </div>
       </div>
       <footer class="scene-footer">
         <div class="board-readout"><span id="grid-readout">64 px grid</span><span aria-hidden="true">·</span><span id="board-coordinates">—</span></div>
@@ -234,12 +244,42 @@
     <aside class="sidebar" aria-label="Tabletop controls">
       <div class="tablist" role="tablist" aria-label="Tabletop controls">
         <button class="tab" id="dice-tab" role="tab" aria-controls="dice-panel" aria-selected="true" type="button"><svg class="icon"><use href="#icon-die"/></svg>Dice</button>
+        <button class="tab" id="chat-tab" role="tab" aria-controls="chat-panel" aria-selected="false" tabindex="-1" type="button">Chat</button>
+        <button class="tab" id="call-tab" role="tab" aria-controls="call-panel" aria-selected="false" tabindex="-1" type="button">Call</button>
         <button class="tab" id="tokens-tab" role="tab" aria-controls="tokens-panel" aria-selected="false" tabindex="-1" type="button"><svg class="icon"><use href="#icon-token"/></svg>Tokens</button>
         <button class="tab" id="initiative-tab" role="tab" aria-controls="initiative-panel" aria-selected="false" tabindex="-1" type="button">Initiative</button>
         <button class="tab" id="characters-tab" role="tab" aria-controls="characters-panel" aria-selected="false" tabindex="-1" type="button">Characters</button>
         <button class="tab" id="handouts-tab" role="tab" aria-controls="handouts-panel" aria-selected="false" tabindex="-1" type="button">Handouts</button>
+        <button class="tab" id="jukebox-tab" role="tab" aria-controls="jukebox-panel" aria-selected="false" tabindex="-1" type="button">Jukebox</button>
         <button class="tab" id="grid-tab" role="tab" aria-controls="grid-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only><svg class="icon"><use href="#icon-grid"/></svg>Grid</button>
+        <button class="tab" id="vision-tab" role="tab" aria-controls="vision-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Vision</button>
+        <button class="tab" id="annotate-tab" role="tab" aria-controls="annotate-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Map notes</button>
+        <button class="tab" id="regions-tab" role="tab" aria-controls="regions-panel" aria-selected="false" tabindex="-1" type="button">Regions</button>
+        <button class="tab" id="library-tab" role="tab" aria-controls="library-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Library</button>
       </div>
+      <section id="chat-panel" class="panel chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden>
+        <h2>Table chat</h2>
+        <ol id="chat-list" class="chat-list" aria-live="polite" aria-label="Messages"></ol>
+        <form id="chat-form" class="chat-compose">
+          <label>Send to<select id="chat-recipient"><option value="">Everyone</option></select></label>
+          <label>Message<textarea id="chat-text" maxlength="2000" rows="2" required></textarea></label>
+          <button class="button primary compact" type="submit">Send</button>
+        </form>
+        <p id="chat-status" class="field-help" role="status"></p>
+      </section>
+      <section id="call-panel" class="panel" role="tabpanel" aria-labelledby="call-tab" hidden>
+        <h2>Table call</h2>
+        <p id="call-status" class="field-help" role="status"></p>
+        <div class="call-actions">
+          <button id="call-join" type="button" class="button primary">Join call</button>
+          <button id="call-microphone" type="button" class="button compact" aria-pressed="false" hidden>Unmute mic</button>
+          <button id="call-camera" type="button" class="button compact" aria-pressed="false" hidden>Turn on camera</button>
+          <button id="call-leave" type="button" class="button compact danger" hidden>Leave call</button>
+          <button id="call-play" type="button" class="button compact" hidden>Play table audio</button>
+        </div>
+        <video id="call-preview" autoplay playsinline muted aria-label="Your camera preview" hidden></video>
+        <ul id="call-participants" aria-label="Call participants"></ul>
+      </section>
       <section id="dice-panel" class="panel" role="tabpanel" aria-labelledby="dice-tab">
         <h2>Dice roller</h2>
         <div class="quick-dice" aria-label="Quick rolls">
@@ -260,6 +300,12 @@
           <p id="dice-error" class="input-error" role="alert" hidden></p>
         </form>
         <div class="field-group dice-modes">
+          <label class="chat-roll-audience">Roll visibility
+            <select id="dice-audience">
+              <option value="public">Public</option><option value="gm">GM and me</option>
+              <option value="blind">Blind (GM only)</option><option value="self">Only me</option>
+            </select>
+          </label>
           <span class="field-label">D20 roll mode</span>
           <div id="dice-mode" class="segmented" role="group" aria-label="D20 roll mode">
             <button type="button" data-roll-mode="normal" aria-pressed="true">Normal</button>
@@ -273,6 +319,7 @@
           <strong id="dice-total">—</strong>
           <span id="dice-detail">Choose a die to roll</span>
         </div>
+        <div id="macros-mount"></div>
         <div class="section-heading"><h3>Roll history</h3><button type="button" id="dice-clear" class="button quiet compact">Clear</button></div>
         <ol id="dice-history" class="dice-history"></ol>
       </section>
@@ -291,6 +338,8 @@
           <button class="button compact" type="submit" value="damage">Damage</button>
           <button class="button compact" type="submit" value="heal">Heal</button>
         </form>
+        <div id="token-condition-editor" data-gm-only hidden></div>
+        <div id="party-tools" data-gm-only></div>
       </section>
 
       <section id="initiative-panel" class="panel" role="tabpanel" aria-labelledby="initiative-tab" hidden>
@@ -330,6 +379,55 @@
         <p id="handouts-empty" class="field-help">No handouts yet.</p>
         <ul id="handout-list" class="handout-list"></ul>
         <p id="handouts-status" class="campaign-sr-only" role="status"></p>
+      </section>
+      <section id="jukebox-panel" class="panel" role="tabpanel" aria-labelledby="jukebox-tab" hidden>
+        <h2>Jukebox</h2>
+        <div class="jukebox-now">
+          <strong id="jukebox-track">Nothing playing</strong>
+          <span id="jukebox-state"></span>
+          <div class="jukebox-actions" data-gm-only>
+            <button id="jukebox-play" type="button" class="button compact primary">Play</button>
+            <button id="jukebox-stop" type="button" class="button compact">Stop</button>
+            <button id="jukebox-next" type="button" class="button compact">Next</button>
+            <button id="jukebox-loop" type="button" class="button compact" aria-pressed="false">Loop</button>
+          </div>
+          <button id="jukebox-enable" type="button" class="button compact" hidden>Enable audio</button>
+          <label class="range-label"><span>Your volume <output id="jukebox-volume-label">65%</output></span><input id="jukebox-volume" type="range" min="0" max="100" value="65"></label>
+          <p id="jukebox-error" class="input-error" role="status" hidden></p>
+        </div>
+        <form id="jukebox-add" class="jukebox-add" data-gm-only>
+          <label for="jukebox-title">Track title<input id="jukebox-title" maxlength="80" required></label>
+          <label for="jukebox-url">Direct audio URL<input id="jukebox-url" type="url" maxlength="1600" placeholder="https://example.com/track.mp3" required></label>
+          <button type="submit" class="button compact">Add track</button>
+        </form>
+        <ul id="jukebox-list" class="jukebox-list" data-gm-only></ul>
+        <audio id="jukebox-audio" preload="metadata" hidden></audio>
+      </section>
+      <section id="annotate-panel" class="panel scene-annotations-panel" role="tabpanel" aria-labelledby="annotate-tab" data-gm-only hidden>
+        <h2>Map notes</h2>
+        <div id="annotation-controls"></div>
+      </section>
+      <section id="regions-panel" class="panel" role="tabpanel" aria-labelledby="regions-tab" hidden></section>
+      <section id="library-panel" class="panel" role="tabpanel" aria-labelledby="library-tab" data-gm-only hidden></section>
+      <section id="vision-panel" class="panel" role="tabpanel" aria-labelledby="vision-tab" data-gm-only hidden>
+        <h2>Scene vision</h2>
+        <div class="vision-settings">
+          <label class="switch-row"><span>Fog of war</span><input id="vision-fog" type="checkbox" role="switch"><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch-row"><span>Ambient light</span><input id="vision-ambient" type="checkbox" role="switch" checked><span class="switch-track" aria-hidden="true"></span></label>
+          <label class="switch-row"><span>Preview player vision</span><input id="vision-preview" type="checkbox" role="switch"><span class="switch-track" aria-hidden="true"></span></label>
+          <label>Sight range (ft)<input id="vision-sight" type="number" min="5" max="1000" value="60" required></label>
+        </div>
+        <div class="vision-tools" role="group" aria-label="Place scene vision objects">
+          <button class="button compact" type="button" data-vision-tool="wall" aria-pressed="false">Draw wall</button>
+          <button class="button compact" type="button" data-vision-tool="barrier" aria-pressed="false">Draw barrier</button>
+          <button class="button compact" type="button" data-vision-tool="door" aria-pressed="false">Draw door</button>
+          <button class="button compact" type="button" data-vision-tool="toggle-door" aria-pressed="false">Toggle door</button>
+          <button class="button compact" type="button" data-vision-tool="light" aria-pressed="false">Place light</button>
+          <button class="button compact" type="button" data-vision-tool="remove" aria-pressed="false">Remove object</button>
+          <button class="button compact" type="button" data-vision-tool="reveal" aria-pressed="false">Reveal area</button>
+          <button class="button compact" type="button" data-vision-tool="hide" aria-pressed="false">Hide area</button>
+        </div>
+        <p id="vision-count" class="field-help"></p>
       </section>
       <section id="grid-panel" class="panel" role="tabpanel" aria-labelledby="grid-tab" data-gm-only hidden>
         <h2>Grid alignment</h2>
@@ -434,6 +532,7 @@
       <form id="scene-switch-form">
         <label for="scene-choice">Scene</label>
         <div class="input-action"><select id="scene-choice"></select><button class="button primary" type="submit">Open scene</button></div>
+        <label id="scene-party-field" hidden>Place party on arrival<select id="scene-party"><option value="">Leave tokens as placed</option></select></label>
       </form>
       <div class="scene-management" role="group" aria-label="Manage selected scene">
         <button id="scene-edit" class="button compact" type="button" aria-controls="scene-edit-form" aria-expanded="false">Edit scene</button>

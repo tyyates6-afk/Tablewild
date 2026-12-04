@@ -1,0 +1,180 @@
+const assert = require('node:assert/strict');
+const { spawn } = require('node:child_process');
+const { createServer } = require('node:http');
+const { readFile, mkdtemp, rm } = require('node:fs/promises');
+const { join, resolve, dirname } = require('node:path');
+
+const delay = (ms) => new Promise((done) => setTimeout(done, ms));
+async function until(check, message, wait = 8000) {
+  const deadline = Date.now() + wait;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await delay(100);
+  }
+  throw Error(message);
+}
+function listen(server) {
+  return new Promise((done) => server.listen(0, '127.0.0.1', () => done(server.address().port)));
+}
+
+async function main() {
+  const root = resolve('.');
+  const profile = await mkdtemp(join(root, '.campaign-qa-profile-ui-'));
+  const temp = createServer();
+  const mainPort = await listen(temp);
+  await new Promise((done) => temp.close(done));
+  const preview = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(mainPort) }, stdio: 'ignore' });
+  let chrome, socket;
+  let email = null, handle = null, accepted = false;
+  const proxy = createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url, 'http://127.0.0.1');
+      if (url.pathname === '/mock-accounts') {
+        const action = url.searchParams.get('action');
+        const input = request.method === 'POST' ? JSON.parse(await new Response(request).text()) : {};
+        let data;
+        if (action === 'sign-in') {
+          email = input.email;
+          data = { session: { email, accessToken: 'fixture-only-access', refreshToken: 'fixture-only-refresh', expiresAt: Date.now() / 1000 + 3600 } };
+        } else {
+          assert.equal(request.headers.authorization, 'Bearer fixture-only-access');
+          if (action === 'session') data = { email };
+          if (action === 'friends') data = { profile: handle && { handle }, friends: [{ id: 'fixture', handle: 'requester', direction: 'incoming', status: accepted ? 'accepted' : 'pending' }] };
+          if (action === 'set-handle') { handle = input.handle.toLowerCase(); data = { profile: { handle } }; }
+          if (action === 'respond-friend') { accepted = input.action === 'accept'; data = { ok: true }; }
+          if (action === 'sign-out') { email = null; data = { ok: true }; }
+        }
+        response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
+        return;
+      }
+      const served = await fetch('http://127.0.0.1:' + mainPort + request.url);
+      let body = Buffer.from(await served.arrayBuffer());
+      if (url.pathname === '/src/account-api.js') {
+        body = Buffer.from(body.toString().replace(/https:\/\/[^']+\/tablewild-accounts/,
+          'http://127.0.0.1:' + proxy.address().port + '/mock-accounts'));
+      }
+      response.writeHead(served.status, { 'Content-Type': served.headers.get('content-type') || 'text/plain', 'Cache-Control': 'no-store' }).end(body);
+    } catch (error) { response.writeHead(500).end(error.message); }
+  });
+  try {
+    await until(async () => (await fetch('http://127.0.0.1:' + mainPort).catch(() => null))?.ok, 'Static preview did not start');
+    const origin = 'http://127.0.0.1:' + await listen(proxy);
+    chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', ['--headless=new', '--no-sandbox', '--disable-background-timer-throttling', '--remote-debugging-port=0', '--remote-allow-origins=*', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+    const cdpPort = await until(async () => Number((await readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split(/\r?\n/)[0]), 'Chrome debug port unavailable', 20000);
+    const browser = await fetch('http://127.0.0.1:' + cdpPort + '/json/version').then((reply) => reply.json());
+    socket = new WebSocket(browser.webSocketDebuggerUrl);
+    await new Promise((done, reject) => { socket.onopen = done; socket.onerror = reject; });
+    let sequence = 0;
+    const messages = new Map();
+    socket.onmessage = ({ data }) => {
+      const reply = JSON.parse(data);
+      if (messages.has(reply.id)) { messages.get(reply.id)(reply); messages.delete(reply.id); }
+    };
+    const cdp = (method, params = {}, sessionId) => new Promise((done) => {
+      const id = ++sequence;
+      messages.set(id, done);
+      socket.send(JSON.stringify({ id, method, params, sessionId }));
+    });
+    const target = await cdp('Target.createTarget', { url: 'about:blank' });
+    const { result: { sessionId } } = await cdp('Target.attachToTarget', { targetId: target.result.targetId, flatten: true });
+    await cdp('Network.enable', {}, sessionId);
+    await cdp('Network.setBlockedURLs', { urls: ['*supabase.co*'] }, sessionId);
+    await cdp('Page.navigate', { url: origin + '/' }, sessionId);
+    const query = async (expression) => (await cdp('Runtime.evaluate', { expression, returnByValue: true }, sessionId)).result?.result?.value;
+    const js = async (expression) => {
+      const packet = await cdp('Runtime.evaluate', { expression, returnByValue: true }, sessionId);
+      if (packet.error || packet.result?.exceptionDetails) throw Error(packet.result?.exceptionDetails?.exception?.description ?? JSON.stringify(packet.error));
+      return packet.result?.result?.value;
+    };
+    const click = (selector) => js('document.querySelector(' + JSON.stringify(selector) + ').click()');
+    const see = (expr, message) => until(() => query(expr), message);
+    const text = (selector, words) => see('document.querySelector(' + JSON.stringify(selector) + ')?.innerText.includes(' + JSON.stringify(words) + ')', selector + ' did not show ' + words);
+    await see("document.querySelector('[data-campaign-mode=gm]')?.href", 'Campaign did not boot');
+    await click('#friends-open');
+    await text('#friends-dialog', 'Sign in');
+    await js("form = document.querySelector('.friends-auth-form'); form.email.value='fixture@example.test'; form.password.value='fictional-qa-password'; form.requestSubmit()");
+    await text('#friends-dialog', 'Choose your handle');
+    await js("form = document.querySelector('.friends-handle-form'); form.handle.value='fixture_name'; form.requestSubmit()");
+    await text('#friends-dialog', '@fixture_name');
+    await click('.friends-row .primary');
+    await text('#friends-dialog', 'Friend request accepted.');
+    await click('.friends-signout');
+    await text('#friends-dialog', 'Signed out.');
+    assert.equal(email, null);
+    await js("document.querySelector('#friends-dialog').close()");
+    console.log('Integrated Friends UI checked sign-in, handle setup, acceptance and sign-out with a localhost account service.');
+
+    await click('[data-campaign-mode=gm]');
+    await see("document.querySelector('.workspace')?.inert === false && !document.querySelector('.workspace').hidden", 'GM tabletop did not boot');
+    await click('.macros-heading button');
+    await click('.macros-manage-list > button');
+    await js("form = document.querySelector('.macros-form'); form.querySelector('input').value='Check'; form.querySelector('textarea').value='1d6+10'; form.requestSubmit()");
+    await click('.macros-hotbar .macro-action');
+    await see("Number(document.querySelector('#dice-total').textContent) >= 11", 'Dice macro did not roll');
+    await click('.macros-manage-list > button');
+    await js("form = document.querySelector('.macros-form'); form.querySelector('input').value='Say ready'; form.querySelector('select').value='chat'; form.querySelector('select').dispatchEvent(new Event('change')); form.querySelector('textarea').value='Ready locally'; form.requestSubmit()");
+    await js("Array.from(document.querySelectorAll('.macros-hotbar button')).find(x=>x.innerText==='Say ready').click()");
+    await click('#chat-tab');
+    await text('#chat-panel', 'Ready locally');
+    await cdp('Page.reload', {}, sessionId);
+    await text('.macros-hotbar', 'Say ready');
+    await text('.macros-hotbar', 'Check');
+    console.log('Dice and public chat macros ran and persisted across a page reload.');
+
+    await click('#tokens-tab');
+    await js("Array.from(document.querySelectorAll('.token-row')).find(x=>x.innerText.includes('Scout')).click()");
+    await js("form=document.querySelector('.token-condition-editor-form'); form.querySelectorAll('input')[0].value='Slowed'; form.querySelectorAll('input')[1].value='2'; form.querySelectorAll('input')[2].value='1'; form.requestSubmit()");
+    await see("Array.from(document.querySelectorAll('.board-token-condition')).some(x=>x.textContent==='Slowed ×2')", 'Condition badge did not appear');
+    await click('#initiative-tab');
+    await js("document.querySelector('#initiative-score').value='18'; document.querySelector('#initiative-form').requestSubmit()");
+    await text('#initiative-list', 'Slowed');
+    await click('#initiative-next');
+    await text('#initiative-round', 'Round 1');
+    await click('#initiative-next');
+    await text('#initiative-round', 'Round 2');
+    assert.equal(await query("document.querySelectorAll('.board-token-condition').length"), 0);
+    console.log('The GM set a stacked condition, saw it on the token and initiative, and advanced the round to expire it.');
+
+    await click('#tokens-tab');
+    await js("document.querySelector('.party-tools-name').value='Scout preset'; Array.from(document.querySelectorAll('#party-tools button')).find(x=>x.textContent==='Save selected token').click()");
+    await text('.party-tools-status', 'Token preset saved.');
+    await js("document.querySelector('.party-tools-select').selectedIndex=1; document.querySelector('.party-tools-select').dispatchEvent(new Event('change'))");
+    const placeButton = "Array.from(document.querySelectorAll('#party-tools button')).find(x=>x.textContent==='Place preset').click()";
+    await js(placeButton);
+    await see("Array.from(document.querySelectorAll('.token-row')).filter(x=>x.innerText.includes('Scout')).length === 2", 'First generic copy unavailable');
+    await js(placeButton);
+    await see("Array.from(document.querySelectorAll('.token-row')).filter(x=>x.innerText.includes('Scout')).length === 3", 'Second generic copy unavailable');
+
+    await click('#live-open');
+    await js("document.querySelector('#live-player-name').value='Alice'; document.querySelector('#live-player-form').requestSubmit()");
+    await js("document.querySelector('#live-dialog').close()");
+    await click('#edit-token');
+    await see("document.querySelector('#token-controller')?.options.length === 2", 'Player is not available for token ownership');
+    await js("document.querySelector('#token-controller').selectedIndex=1; document.querySelector('#token-form').requestSubmit()");
+    await text('#token-list', 'Alice');
+    await js("document.querySelector('.party-tools-name').value='Traveling Party'; Array.from(document.querySelectorAll('#party-tools button')).find(x=>x.textContent==='Save player roster').click()");
+    await text('.party-tools-status', 'Party preset saved.');
+    await click('#scenes-open');
+    await js("document.querySelector('#scene-name').value='Second Scene'; document.querySelector('#scene-add-form').requestSubmit()");
+    await see("!document.querySelector('#scene-party-field')?.hidden && document.querySelector('#scene-party')?.options.length===2", 'Could not choose a party to place on scene arrival');
+    await js("document.querySelector('#scene-party').selectedIndex=1; document.querySelector('#scene-switch-form').requestSubmit()");
+    await text('#map-title', 'Second Scene');
+    await text('#token-list', 'Alice');
+    assert.equal(await query("document.querySelectorAll('.token-row').length"), 1);
+    await js("document.querySelector('.party-tools-select').selectedIndex=2; document.querySelector('.party-tools-select').dispatchEvent(new Event('change'))");
+    await js(placeButton);
+    await text('.party-tools-status', 'This party is already in the scene.');
+    assert.equal(await query("document.querySelectorAll('.token-row').length"), 1);
+    console.log('Repeated generic placement, party placement on arrival, ownership and duplicate prevention passed.');
+  } finally {
+    socket?.close();
+    chrome?.kill();
+    preview.kill();
+    proxy.close();
+    await delay(500);
+    if (dirname(profile) === root) await rm(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+  }
+}
+
+main().catch((error) => { console.error(error); process.exitCode = 1; });

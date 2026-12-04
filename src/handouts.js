@@ -183,5 +183,5 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows })
     openWindow(event.dataTransfer.getData(dragType), { x: event.clientX, y: event.clientY });
   });
 
-  return { render };
+  return { render, openWindow };
 }

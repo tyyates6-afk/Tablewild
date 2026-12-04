@@ -1,0 +1,10 @@
+.board-token-conditions { position: absolute; z-index: 4; top: 5%; left: 50%; display: flex; max-width: 170%; flex-wrap: wrap; justify-content: center; gap: 2px; transform: translate(-50%, -100%); pointer-events: none; }
+.board-token-condition { max-width: 72px; overflow: hidden; padding: 1px 4px; border: 1px solid #fff8; border-radius: 999px; background: #39294beF; color: #fff; font-size: 10px; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+.board-token-initiative { position: absolute; z-index: 5; top: -3px; right: -3px; display: grid; min-width: 20px; height: 20px; place-items: center; padding: 0 4px; border: 1px solid #fff; border-radius: 50%; background: #d6a448; color: #17130c; font-size: 11px; font-weight: 800; line-height: 1; pointer-events: none; }
+.board-token-initiative[hidden] { display: none; }
+.token-condition-editor-list { display: grid; gap: 6px; padding: 0; list-style: none; }
+.token-condition-editor-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.token-condition-editor-form { display: grid; grid-template-columns: minmax(0, 1fr) 100px auto; align-items: end; gap: 8px; }
+.token-condition-editor-form label { display: grid; gap: 4px; }
+.token-condition-badge { display: inline-block; margin: 2px; padding: 2px 6px; border-radius: 999px; background: #39294b; color: #fff; font-size: .8em; }
+@media (max-width: 560px) { .token-condition-editor-form { grid-template-columns: 1fr 1fr; } .token-condition-editor-form button { grid-column: 1 / -1; } }

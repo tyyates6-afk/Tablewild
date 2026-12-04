@@ -1,4 +1,5 @@
 import { hiddenGridCellLimit } from '../supabase/functions/tablewild-live/grid-shape.js';
+import { createVisionRenderer } from './vision.js';
 
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 6;
@@ -332,7 +333,8 @@ function createRuler({ layer, distanceLabel, status }) {
 
 export function createBoard({
   viewport, world, mapLayer, mapImage, gridLayer, tokenLayer, alignmentLayer,
-  gridEditLayer, gridBrushCell, rulerElements, onGridAdjust, onGridPaint, onTokenMove, onSelect, onOpenToken, onAlignPoint, onZoom, onPointer, onPing,
+  gridEditLayer, gridBrushCell, rulerElements, visionCover, visionEditor, onVisionGesture, onMapOverlay, onMapClick,
+  onGridAdjust, onGridPaint, onTokenMove, onSelect, onOpenToken, onAlignPoint, onZoom, onPointer, onPing,
 }) {
   let state;
   let renderedMap;
@@ -358,6 +360,7 @@ export function createBoard({
   const minorGridLines = gridLayer.querySelector('#grid-minor-lines');
   const gridLines = gridLayer.querySelector('#grid-lines');
   const gridErasedCells = gridLayer.querySelector('#grid-erased-cells');
+  const visionRenderer = visionCover && visionEditor ? createVisionRenderer(visionCover, visionEditor) : null;
   const ruler = rulerElements && createRuler(rulerElements);
   const gridEditor = gridEditLayer && onGridAdjust ? createGridEditor({
     layer: gridEditLayer,
@@ -381,6 +384,18 @@ export function createBoard({
 
   function nearMap(point) {
     return point.x >= 0 && point.x <= state.map.width && point.y >= 0 && point.y <= state.map.height;
+  }
+
+  function boundedMapPoint(point) {
+    const { x, y } = mapPoint(point);
+    return { x: clamp(x, 0, state.map.width), y: clamp(y, 0, state.map.height) };
+  }
+
+  function drawVision() {
+    const sketch = action?.type === 'vision' && action.moved ? { ...action.sketch, tool: state.visionFrame?.tool } : null;
+    const camera = { x: viewX, y: viewY, scale, width: viewportWidth, height: viewportHeight };
+    visionRenderer?.draw(state.visionFrame, state.map, camera, sketch);
+    onMapOverlay?.(camera, sketch);
   }
 
   function cellAtMapPoint(point) {
@@ -564,6 +579,7 @@ export function createBoard({
     drawGridCursor();
     gridEditor?.render();
     drawMeasurement();
+    drawVision();
   }
 
   function constrainView() {
@@ -647,6 +663,8 @@ export function createBoard({
     const art = document.createElement('span');
     const label = document.createElement('span');
     const health = document.createElement('span');
+    const conditions = document.createElement('span');
+    const initiative = document.createElement('span');
     element.type = 'button';
     element.className = 'board-token';
     element.dataset.tokenId = id;
@@ -655,9 +673,13 @@ export function createBoard({
     art.setAttribute('aria-hidden', 'true');
     label.setAttribute('aria-hidden', 'true');
     health.className = 'board-token-hp';
+    conditions.className = 'board-token-conditions';
+    conditions.setAttribute('aria-hidden', 'true');
+    initiative.className = 'board-token-initiative';
+    initiative.setAttribute('aria-hidden', 'true');
     health.setAttribute('aria-hidden', 'true');
     health.append(document.createElement('span'));
-    element.append(art, label, health);
+    element.append(art, label, health, conditions, initiative);
     element.addEventListener('click', (event) => {
       if (event.detail === 0 && mode === 'select') onSelect?.(id);
     });
@@ -678,7 +700,7 @@ export function createBoard({
       const next = boundedTokenPoint(token, token.x + direction[0] * step, token.y + direction[1] * step);
       onTokenMove?.(id, next.x, next.y);
     });
-    return { element, art, label, health, image: null };
+    return { element, art, label, health, conditions, initiative, image: null };
   }
 
   function renderToken(token) {
@@ -689,7 +711,7 @@ export function createBoard({
       tokenLayer.append(node.element);
     }
 
-    const { element, art, label, health } = node;
+    const { element, art, label, health, conditions, initiative } = node;
     const isSelected = token.id === state.selectedTokenId;
     const isLocked = token.movable === false;
     const isDragging = action?.type === 'token' && action.id === token.id && action.moved;
@@ -701,11 +723,22 @@ export function createBoard({
     const hpText = token.maxHp ? ` (${token.hp}/${token.maxHp} HP)` : '';
     health.hidden = !token.maxHp;
     if (token.maxHp) health.style.setProperty('--hp-percent', `${100 * token.hp / token.maxHp}%`);
-    element.setAttribute('aria-label', token.name + hpText);
+    const tracked = Array.isArray(token.conditions) ? token.conditions.filter((item) => item && typeof item.name === 'string').slice(0, 8) : [];
+    conditions.replaceChildren(...tracked.map((item) => {
+      const badge = document.createElement('span');
+      badge.className = 'board-token-condition';
+      badge.textContent = item.name.slice(0, 24) + (item.stacks > 1 ? ` ×${item.stacks}` : '');
+      return badge;
+    }));
+    initiative.hidden = !Number.isInteger(token.initiative);
+    initiative.textContent = Number.isInteger(token.initiative) ? String(token.initiative) : '';
+    const conditionText = tracked.map((item) => item.name + (item.stacks > 1 ? ` ×${item.stacks}` : '')
+      + (Number.isInteger(item.roundsRemaining) ? ` (${item.roundsRemaining}r)` : '')).join(', ');
+    element.setAttribute('aria-label', token.name + hpText + (conditionText ? `; ${conditionText}` : ''));
     element.setAttribute('aria-pressed', String(isSelected));
     if (isLocked) element.setAttribute('aria-description', 'Movement locked');
     else element.removeAttribute('aria-description');
-    element.title = token.name + hpText + (isLocked ? ' (movement locked)' : '');
+    element.title = token.name + hpText + (conditionText ? `; Conditions: ${conditionText}` : '') + (isLocked ? ' (movement locked)' : '');
     element.tabIndex = mode === 'select' ? 0 : -1;
     if (label.textContent !== token.name) label.textContent = token.name;
 
@@ -780,12 +813,14 @@ export function createBoard({
       drawGridCursor();
       gridEditor?.render();
       drawMeasurement();
+      drawVision();
     }
   }
 
   function clearAction() {
     const wasMeasuring = action?.type === 'ruler';
     const wasPainting = action?.type === 'grid-shape';
+    const wasDrawingVision = action?.type === 'vision';
     if (action?.type === 'token') {
       const token = state.tokens.find((item) => item.id === action.id);
       const node = tokenElements.get(action.id);
@@ -795,12 +830,13 @@ export function createBoard({
     action = undefined;
     viewport.classList.remove('is-panning');
     if (wasPainting) drawGrid();
+    if (wasDrawingVision) drawVision();
     if (wasMeasuring) return drawMeasurement();
   }
 
   function setMode(nextMode) {
     const alignMode = ['align', 'grid', 'alignment'].includes(nextMode);
-    const resolvedMode = alignMode ? 'align' : ['pan', 'grid-edit', 'grid-shape', 'ping', 'ruler'].includes(nextMode) ? nextMode : 'select';
+    const resolvedMode = alignMode ? 'align' : ['pan', 'grid-edit', 'grid-shape', 'ping', 'ruler', 'vision'].includes(nextMode) ? nextMode : 'select';
     if (mode !== resolvedMode) {
       if (mode === 'ruler') clearMeasurement();
       if (action) clearAction();
@@ -846,7 +882,10 @@ export function createBoard({
     const canSelect = mode === 'select' && event.button === 0;
     const canMeasure = mode === 'ruler' && event.button === 0 && nearMap(mapPoint(point));
     const placeWaypoint = canMeasure && rulerOptions.shape === 'route';
-    if (mode === 'grid-shape' && event.button === 0 && nearMap(mapPoint(point))) {
+    if (mode === 'vision' && event.button === 0 && nearMap(mapPoint(point))) {
+      const origin = boundedMapPoint(point);
+      action = { type: 'vision', pointerId, start: point, sketch: { a: origin, b: origin } };
+    } else if (mode === 'grid-shape' && event.button === 0 && nearMap(mapPoint(point))) {
       action = newGridStroke(pointerId);
       paintGridPointer(point);
     } else if (canMeasure && !placeWaypoint) {
@@ -891,6 +930,10 @@ export function createBoard({
       const dy = point.y - action.start.y;
       action.moved ||= Math.hypot(dx, dy) >= DRAG_THRESHOLD;
 
+      if (action.type === 'vision' && action.moved) {
+        action.sketch.b = boundedMapPoint(point);
+        drawVision();
+      }
       if (action.type === 'ruler' && action.moved) {
         action.measurement[1] = rulerPoint(point);
         drawMeasurement();
@@ -947,7 +990,11 @@ export function createBoard({
     const label = clearAction();
     if (cancelled) return;
 
-    if (completed.type === 'grid-shape') {
+    if (completed.type === 'vision') {
+      const end = localPoint(event);
+      const moved = completed.moved || Math.hypot(end.x - completed.start.x, end.y - completed.start.y) >= DRAG_THRESHOLD;
+      onVisionGesture?.(completed.sketch.a, boundedMapPoint(end), moved, 10 / scale);
+    } else if (completed.type === 'grid-shape') {
       if (completed.preview || completed.limit) onGridPaint?.(completed.preview, completed.limit);
       if (event.pointerType === 'touch') {
         gridCursor = undefined;
@@ -970,6 +1017,7 @@ export function createBoard({
         return;
       }
       const id = completed.selectOnClick;
+      if (id === null && onMapClick?.(mapPoint(localPoint(event)), 11 / scale)) return;
       if (id === null || state.tokens.some((token) => token.id === id)) onSelect?.(id);
     }
   }

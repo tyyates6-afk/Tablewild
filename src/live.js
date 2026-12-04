@@ -1,7 +1,11 @@
 import { sharedHandouts } from './handout-data.js';
+import { defaultVision } from '../supabase/functions/tablewild-live/scene-vision.js';
+import { defaultJukebox } from '../supabase/functions/tablewild-live/jukebox-data.js';
+import { defaultAnnotations } from '../supabase/functions/tablewild-live/annotations-data.js';
+import { defaultRegions } from '../supabase/functions/tablewild-live/regions-data.js';
 
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-live';
-const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'characterId', 'hp', 'maxHp', 'initiative', 'turnRound'];
+const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'characterId', 'hp', 'maxHp', 'initiative', 'turnRound', 'partyMemberId'];
 
 export function makeRoom() {
   const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) => value.toString(16).padStart(2, '0')).join('');
@@ -32,14 +36,14 @@ export function inviteLink(room, publicSite = location.href) {
   return url.href;
 }
 
-async function request(room, action, { method = 'GET', data, image, query = {} } = {}) {
+async function request(room, action, { method = 'GET', data, image, query = {}, keepalive = false } = {}) {
   const url = new URL(endpoint);
   url.search = new URLSearchParams({ action, room: room.id, ...query });
   const headers = { 'X-Tablewild-Key': room.key };
   if (image) headers['Content-Type'] = image.type;
   else if (data) headers['Content-Type'] = 'application/json';
   const response = await fetch(url, {
-    method, headers, body: image || (data && JSON.stringify(data)),
+    method, headers, body: image || (data && JSON.stringify(data)), keepalive,
     cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(image ? 120000 : 15000),
   });
   if (!response.ok) {
@@ -57,6 +61,12 @@ export const liveApi = {
     method: 'POST', data: { playerId: player.id, name: player.name, inviteKey },
   }),
   state: (room, after = 0) => request(room, 'state', { query: { after } }),
+  chat: (room) => request(room, 'chat'),
+  postChat: (room, entry) => request(room, 'chat', { method: 'POST', data: entry }),
+  call: (room, session) => request(room, 'call', { query: { session } }),
+  updateCall: (room, session, data) => request(room, 'call', {
+    method: 'POST', data, query: { session }, keepalive: data.kind === 'leave',
+  }),
   uploadMap: (room, version, image) => request(room, 'map', { method: 'PUT', image, query: { version } }),
   map: (room) => request(room, 'map'),
   write: (room, revision, state) => request(room, 'write', { method: 'POST', data: { revision, state } }),
@@ -68,7 +78,12 @@ export const liveApi = {
 
 export function toLiveState(table, { width, height }) {
   const { mapName, mapKind, mapVersion, sceneId, grid, tokens } = table;
-  return { mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens, handouts: sharedHandouts(table.handouts), characters: table.characters ?? [] };
+  return {
+    mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens,
+    vision: table.vision ?? defaultVision, jukebox: table.jukebox ?? defaultJukebox,
+    annotations: table.annotations ?? defaultAnnotations, regions: table.regions ?? defaultRegions,
+    handouts: sharedHandouts(table.handouts), characters: table.characters ?? [],
+  };
 }
 
 function characterDelta(before = [], after = []) {
@@ -125,10 +140,22 @@ export function liveDelta(before, after, dimensions) {
       continue;
     }
     const patch = Object.fromEntries(tokenKeys.filter((key) => token[key] !== old[key]).map((key) => [key, token[key] ?? null]));
+    if (JSON.stringify(token.conditions ?? []) !== JSON.stringify(old.conditions ?? [])) patch.conditions = token.conditions ?? [];
     if (Object.keys(patch).length) changed.set(id, { patch });
   }
   const properties = {};
   if (JSON.stringify(before.grid) !== JSON.stringify(after.grid)) properties.grid = after.grid;
+  if (JSON.stringify(before.vision ?? defaultVision) !== JSON.stringify(after.vision ?? defaultVision)) {
+    properties.vision = after.vision ?? defaultVision;
+  }
+  if (JSON.stringify(before.jukebox ?? defaultJukebox) !== JSON.stringify(after.jukebox ?? defaultJukebox)) {
+    properties.jukebox = after.jukebox ?? defaultJukebox;
+  }
+  for (const [key, defaults] of [['annotations', defaultAnnotations], ['regions', defaultRegions]]) {
+    if (JSON.stringify(before[key] ?? defaults) !== JSON.stringify(after[key] ?? defaults)) {
+      properties[key] = after[key] ?? defaults;
+    }
+  }
   const handouts = sharedHandouts(after.handouts);
   if (before.handouts !== after.handouts && JSON.stringify(sharedHandouts(before.handouts)) !== JSON.stringify(handouts)) {
     properties.handouts = handouts;

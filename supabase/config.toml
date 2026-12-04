@@ -2,3 +2,6 @@ project_id = "tablewild"
 
 [functions.tablewild-live]
 verify_jwt = false
+
+[functions.tablewild-accounts]
+verify_jwt = false

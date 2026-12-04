@@ -1,7 +1,25 @@
 import { createBoard } from './board.js';
 import { normalizeField, parseCharacter, parseCharacters } from '../supabase/functions/tablewild-live/character-data.js';
 import { setupCharacters } from './characters.js';
-import { setupDice } from './dice.js';
+import { evaluateRoll, setupDice } from './dice.js';
+import { setupChat } from './chat.js';
+import { setupMacros } from './macros.js';
+import { setupTableCall } from './table-call.js';
+import { setupFriends } from './friends.js';
+import { accountApi } from './account-api.js';
+import { advanceConditionRound, createConditionEditor, renderConditionBadges } from './token-conditions.js';
+import { parsePartyPresets, placeParty, setupPartyTools } from './party-tools.js';
+import { chatForViewer, chatLimit, makeChatEntry } from '../supabase/functions/tablewild-live/chat-data.js';
+import { crossesWall, defaultVision, parseVision, visiblePoint } from '../supabase/functions/tablewild-live/scene-vision.js';
+import { visionObjectAt } from './vision.js';
+import { defaultJukebox, jukeboxForPlayer, parseJukebox } from '../supabase/functions/tablewild-live/jukebox-data.js';
+import { setupJukebox } from './jukebox.js';
+import { createMapAnnotations } from './map-annotations.js';
+import { setupSceneRegions, regionTransitionEvents } from './scene-regions.js';
+import { createLibraryPanel } from './campaign-library.js';
+import { annotationsForPlayer, defaultAnnotations, parseAnnotations } from '../supabase/functions/tablewild-live/annotations-data.js';
+import { defaultRegions, parseRegions, regionsForPlayer } from '../supabase/functions/tablewild-live/regions-data.js';
+import { defaultLibrary, parseLibrary } from '../supabase/functions/tablewild-live/library-data.js';
 import { setupFloatingWindows } from './floating-windows.js';
 import { setupCampaignHome } from './home.js';
 import { HANDOUT_IMAGE_LENGTH, parseHandouts, sharedHandouts } from './handout-data.js';
@@ -47,6 +65,13 @@ const state = {
   map: BLANK_MAP,
   mapFile: null,
   grid: defaultGrid(),
+  vision: defaultVision,
+  jukebox: defaultJukebox,
+  localChat: [],
+  annotations: defaultAnnotations,
+  regions: defaultRegions,
+  library: defaultLibrary,
+  partyPresets: [],
   tokens: [],
   sceneId: null,
   scenes: [],
@@ -59,7 +84,8 @@ const state = {
   selectedTokenId: null,
   alignmentPoints: [],
 };
-const tabNames = ['dice', 'tokens', 'initiative', 'characters', 'handouts', ...(isGM ? ['grid'] : [])];
+const tabNames = ['dice', 'chat', 'call', 'tokens', 'initiative', 'characters', 'handouts', 'jukebox', 'regions',
+  ...(isGM ? ['grid', 'vision', 'annotate', 'library'] : [])];
 const tabs = tabNames.map((name) => $(`${name}-tab`));
 const tokenButtons = new Map();
 let activeTab = 'dice';
@@ -67,6 +93,15 @@ let mode = 'select';
 let rulerWidth = 5;
 let gridDraft = null;
 let gridShapeDraft = null;
+let visionTool = null;
+let previewVision = false;
+let namedVisionViewer = false;
+let onlinePlayerId = null;
+let partySourceTokens = [];
+let chatRoomId = null;
+let chatRevision = 0;
+let roomMessages = [];
+let chatLoading = null;
 let editingTokenId = null;
 let tokenDialogSession = 0;
 let activeCampaign = null;
@@ -94,6 +129,7 @@ const home = setupCampaignHome({
     return { ...campaign, mapKind: campaign.table.mapKind, mapName: campaign.table.mapName };
   },
 });
+setupFriends({ dialog: $('friends-dialog'), openButton: $('friends-open'), api: accountApi });
 
 const board = createBoard({
   viewport: $('viewport'),
@@ -105,6 +141,11 @@ const board = createBoard({
   alignmentLayer: $('alignment-layer'),
   gridEditLayer: $('grid-edit-layer'),
   gridBrushCell: $('grid-brush-cell'),
+  visionCover: $('vision-cover'),
+  visionEditor: $('vision-editor'),
+  onVisionGesture: editVisionOnMap,
+  onMapOverlay: drawSceneOverlays,
+  onMapClick: openMapPin,
   rulerElements: {
     layer: $('ruler-layer'),
     distanceLabel: $('ruler-distance'),
@@ -122,11 +163,40 @@ const board = createBoard({
 });
 const dice = setupDice({
   panel: $('dice-panel'),
+  onRoll: postDiceRoll,
   onChange: (history) => {
     state[rollHistoryKey] = history;
     markChanged({ [rollHistoryKey]: history });
   },
 });
+const chat = setupChat({ panel: $('chat-panel'), onSend: postChat });
+const tableCall = setupTableCall($('call-panel'));
+const macros = setupMacros({
+  mount: $('macros-mount'),
+  context: () => ({
+    campaignId: activeCampaign?.id,
+    identityId: isGM ? 'gm' : onlinePlayerId ?? 'local-player',
+    role: isGM ? 'gm' : 'player',
+  }),
+  canEdit: () => Boolean(canPostChat()),
+  validateRoll: (expression) => evaluateRoll(expression, { random: () => 0 }),
+  onRoll: async (expression, name) => {
+    if (await dice.roll(expression, name) === undefined) throw new Error('The roll could not be sent. See the Dice panel.');
+  },
+  onChat: postChat,
+});
+const conditionEditor = isGM ? createConditionEditor($('token-condition-editor'), (id, conditions) =>
+  changeTokenFields(new Map([[id, { conditions }]]))) : null;
+const partyTools = isGM ? setupPartyTools($('party-tools'), {
+  getState: () => ({
+    isGM: Boolean(activeCampaign), selectedTokenId: state.selectedTokenId, tokens: state.tokens,
+    presets: state.partyPresets,
+  }),
+  onSave: (preset) => changePartyPresets((presets) => [...presets, preset]),
+  onRemove: (id) => changePartyPresets((presets) => presets.filter((preset) => preset.id !== id)),
+  onPlace: placePartyInScene,
+}) : null;
+const jukebox = setupJukebox({ isGM, onChange: changeJukebox });
 const floatingWindows = setupFloatingWindows($('floating-windows'));
 const handouts = setupHandouts({ isGM, onChange: changeHandout, prepareImage: prepareHandoutImage, floatingWindows });
 const characters = setupCharacters({
@@ -135,6 +205,30 @@ const characters = setupCharacters({
   onOwner: (id, ownerId) => changeCharacter(id, (entry) => ({ ...entry, ownerId })),
   onRoll: dice.roll,
 });
+const annotations = createMapAnnotations({
+  canvas: $('map-annotations'), panel: $('annotation-controls'), isGM,
+  onChange: (value) => updateSceneTools('annotations', parseAnnotations(value)),
+  onTool: (tool) => startMapTool(tool, 'annotate'),
+  onOpenHandout: handouts.openWindow,
+  onError: (error) => toast(error?.message ?? String(error)),
+});
+const regions = setupSceneRegions({
+  root: $('regions-panel'), isGM,
+  onChange: (value) => updateSceneTools('regions', parseRegions(value)),
+  onTool: (tool) => startMapTool(tool, 'regions'),
+  getOwnedTokenPositions: visionOrigins,
+});
+const library = isGM ? createLibraryPanel($('library-panel'), {
+  onChange(value) {
+    state.library = parseLibrary(value);
+    markChanged({ library: state.library });
+  },
+  onCaptureCharacter: (id) => state.characters.find((item) => item.id === id),
+  onImportCharacter: (record) => characters.openSheet(createCharacter(record.sheet ?? { name: record.name.slice(0, 100), notes: record.description })),
+  onRoll: (result) => result.sendToChat
+    ? postChat({ kind: 'text', audience: 'public', text: `${result.tableName}: ${result.text} (${result.roll}/${result.totalWeight})` })
+    : undefined,
+}) : null;
 
 function emptyTable(map) {
   return { mapName: map.name, mapKind: map.kind, mapFile: null, grid: defaultGrid(), tokens: [], players: [], diceHistory: [], playerDiceHistory: [] };
@@ -151,6 +245,12 @@ function snapshot() {
     scenes: state.scenes,
     scenePosition: state.scenePosition,
     grid: state.grid,
+    vision: state.vision,
+    jukebox: state.jukebox,
+    annotations: state.annotations,
+    regions: state.regions,
+    ...(isGM && { library: state.library }),
+    ...(isGM && { partyPresets: state.partyPresets }),
     tokens: state.tokens,
     players: state.players,
     handouts: state.handouts,
@@ -263,6 +363,7 @@ function updateInvite() {
 }
 
 function updateOnlineControls() {
+  updateLiveFeatures();
   $('live-start').hidden = Boolean(onlineRoom);
   $('live-end').hidden = !onlineRoom;
   $('live-invite-field').hidden = !onlineRoom;
@@ -272,6 +373,11 @@ function updateOnlineControls() {
   }
   renderInvitePlayers();
   updateInvite();
+}
+
+function updateLiveFeatures() {
+  tableCall.setRoom(onlineRoom, isGM || namedVisionViewer);
+  macros.refresh();
 }
 
 let lastPingId;
@@ -316,20 +422,35 @@ async function receiveOnline(packet, stillCurrent) {
   // Older live-room deployments omit combat fields. Keep the GM's saved values in that case.
   const tokens = localTokens ? remote.tokens.map((token) => {
     const local = localTokens.get(token.id);
-    if (!local || Object.hasOwn(token, 'maxHp')) return token;
-    const { hp, maxHp, initiative, turnRound } = local;
-    return { hp, maxHp, initiative, turnRound, ...token };
+    if (!local) return token;
+    const { hp, maxHp, initiative, turnRound, conditions, partyMemberId } = local;
+    return { hp, maxHp, initiative, turnRound, conditions, partyMemberId, ...token };
   }) : remote.tokens;
   const table = isGM
     ? {
       ...snapshot(), tokens, characters: remote.characters ?? state.characters,
       grid: { ...remote.grid, hiddenCells: remote.grid.hiddenCells ?? state.grid.hiddenCells ?? [] },
+      vision: remote.vision ?? state.vision,
+      jukebox: remote.jukebox ?? state.jukebox,
+      annotations: remote.annotations ?? state.annotations,
+      regions: remote.regions ?? state.regions,
     }
     : { ...remote, mapFile: remote.mapKind === 'upload' ? mapFile : null, [rollHistoryKey]: state[rollHistoryKey] };
+  const previousTokens = isGM && (table.sceneId ?? null) === state.sceneId ? state.tokens : [];
   if (!await restoreTable(table, stillCurrent)) return false;
+  if (previousTokens.length) {
+    const old = new Map(previousTokens.map((token) => [token.id, token]));
+    for (const token of state.tokens) {
+      const previous = old.get(token.id);
+      if (previous && (previous.x !== token.x || previous.y !== token.y)) announceRegions(previous, token);
+    }
+  }
   showMapPing(remote.ping);
   if (isGM) {
-    writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, { tokens, grid: table.grid, characters: table.characters }))
+    writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, {
+      tokens, grid: table.grid, characters: table.characters, vision: table.vision, jukebox: table.jukebox,
+      annotations: table.annotations, regions: table.regions,
+    }))
       .catch(() => saveStatus('Save unavailable', 'error'));
     await writeQueue;
   }
@@ -359,6 +480,7 @@ async function flushOnline(room) {
 async function pullOnline() {
   const room = onlineRoom;
   if (!room || onlinePulling) return;
+  if (activeTab === 'chat') void refreshChat(room);
   clearTimeout(onlineTimer);
   onlinePulling = true;
   try {
@@ -377,8 +499,13 @@ async function pullOnline() {
       onlineChanges.length = 0;
       updateOnlineControls();
       showOnline('Room ended', true);
+      renderTableChat();
       if (isGM) markChanged({ onlineRoom: null });
-      else render();
+      else {
+        state.jukebox = defaultJukebox;
+        state.regions = defaultRegions;
+        render();
+      }
     } else {
       showOnline('Live sync interrupted. Reconnecting…', true);
     }
@@ -413,6 +540,7 @@ async function startOnline() {
     onlineRevision = 0;
     updateOnlineControls();
     showOnline('Live');
+    renderTableChat();
     scheduleOnlinePull();
   } catch (error) {
     void liveApi.end(room).catch(() => {});
@@ -436,6 +564,7 @@ async function endOnline() {
     markChanged({ onlineRoom: null });
     updateOnlineControls();
     showOnline('Room ended');
+    renderTableChat();
   } catch (error) {
     showOnline(error.message, true);
   } finally {
@@ -445,8 +574,17 @@ async function endOnline() {
 
 async function joinOnline(room) {
   const packet = await liveApi.state(room);
+  namedVisionViewer = Boolean(packet.playerName);
+  if (namedVisionViewer) {
+    const fingerprint = async () => {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(room.key));
+      return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    };
+    onlinePlayerId = packet.playerId ?? await fingerprint();
+  }
   onlineRoom = room;
   activeCampaign = { id: room.id, name: packet.name };
+  updateLiveFeatures();
   document.body.dataset.view = 'player';
   document.title = packet.name + ' · Player · Tablewild';
   $('table-mode').textContent = 'Player mode';
@@ -464,6 +602,7 @@ async function joinOnline(room) {
     scheduleOnlinePull();
   } catch (error) {
     onlineRoom = null;
+    updateLiveFeatures();
     throw error;
   }
 }
@@ -476,6 +615,9 @@ function sendPlayerMove(id, x, y, previous) {
     if (onlineRoom !== room) return;
     try {
       await liveApi.move(room, id, x, y, mapVersion, sceneId);
+      if (onlineRoom === room && state.sceneId === sceneId && state.map.version === mapVersion) {
+        announceRegions(previous, { x, y });
+      }
     } catch (error) {
       if (onlineRoom !== room) return;
       state.tokens = state.tokens.map((token) => token.id === id && token.x === x && token.y === y ? previous : token);
@@ -507,10 +649,16 @@ function render() {
   $('map-detail').textContent = activeCampaign ? `${activeCampaign.name} · ${mapDetail}` : mapDetail;
   $('blank-map-message').hidden = state.map.kind !== 'blank' || visibleTokens().length > 0;
   renderGridSettings();
+  renderVisionSettings();
+  jukebox.render(state.jukebox);
+  renderTableChat();
   characters.render(state.characters, state.players);
   renderTokens();
   renderInitiative();
   handouts.render(state.handouts);
+  library?.render(state.library, state.characters);
+  annotations.render(isGM ? state.annotations : annotationsForPlayer(state.annotations, state.handouts.map(({ id }) => id)), state.handouts);
+  regions.render(state.regions);
   renderBoard();
 }
 
@@ -522,7 +670,14 @@ function currentGrid() {
 }
 
 function renderBoard() {
-  board.render({ ...state, grid: currentGrid(), tokens: isGM ? state.tokens : visibleTokens().map((token) => ({ ...token, movable: canMoveToken(token) })) });
+  const visionFrame = {
+    vision: state.vision, gridSize: state.grid.size, origins: visionOrigins(),
+    key: JSON.stringify([activeCampaign?.id, state.sceneId, state.map.version, state.map.kind]),
+    cover: !isGM || previewVision, remember: !isGM, editor: isGM && activeTab === 'vision' && !previewVision, tool: visionTool,
+  };
+  const tokens = isGM && !previewVision ? state.tokens : tokensInView();
+  board.render({ ...state, grid: currentGrid(), visionFrame,
+    tokens: tokens.map((token) => ({ ...token, movable: !previewVision && canMoveToken(token) })) });
 }
 
 function floorCell(pixel, offset) {
@@ -538,7 +693,15 @@ function showCoordinates(x, y) {
 
 function setTab(name, focus = false) {
   if (!tabNames.includes(name)) return;
+  const mapTabs = ['vision', 'annotate', 'regions'];
+  const updateVisionView = mapTabs.includes(activeTab) || mapTabs.includes(name);
+  if (activeTab !== name && mode === 'vision') setMode('select');
   if (activeTab === 'grid' && name !== 'grid') stopGridTool();
+  if (activeTab === 'vision' && name !== 'vision') {
+    previewVision = false;
+    $('vision-preview').checked = false;
+    if (mode === 'vision') setMode('select');
+  }
   activeTab = name;
   for (const tabName of tabNames) {
     const selected = tabName === activeTab;
@@ -549,10 +712,13 @@ function setTab(name, focus = false) {
     if (selected && focus) tab.focus();
   }
   $('grid-tool').setAttribute('aria-pressed', String(name === 'grid'));
+  if (name === 'chat' && onlineRoom) void refreshChat(onlineRoom);
+  if (updateVisionView) renderBoard();
 }
 
 function setMode(nextMode) {
   mode = nextMode;
+  if (mode !== 'vision') visionTool = null;
   board.setMode(mode);
   $('select-tool').setAttribute('aria-pressed', String(mode === 'select'));
   $('pan-tool').setAttribute('aria-pressed', String(mode === 'pan'));
@@ -560,6 +726,10 @@ function setMode(nextMode) {
   const measuring = mode === 'ruler';
   $('ruler-tool').setAttribute('aria-pressed', String(measuring));
   $('ruler-settings').hidden = !measuring;
+  $('vision-banner').hidden = mode !== 'vision';
+  for (const button of document.querySelectorAll('[data-vision-tool]')) {
+    button.setAttribute('aria-pressed', String(button.dataset.visionTool === visionTool));
+  }
   updateBoardLabel();
 }
 
@@ -587,10 +757,230 @@ function updateRulerOptions() {
 function updateBoardLabel() {
   const cues = {
     ruler: $('ruler-cue').textContent,
+    vision: $('vision-cue').textContent,
     'grid-shape': 'Click or drag across squares. Use the arrow keys to move the brush and Space to paint.',
   };
   const cue = cues[mode] ?? 'Drag to pan.';
   $('viewport').setAttribute('aria-label', `Battlemap. ${cue} Use the mouse wheel to zoom.`);
+}
+
+const visionCues = {
+  wall: 'Drag to draw a wall that blocks sight and movement.',
+  barrier: 'Drag to draw a barrier that blocks movement.',
+  door: 'Drag to draw a closed door.',
+  'toggle-door': 'Click a door to open or close it.',
+  light: 'Drag from the light source to set its radius.',
+  remove: 'Click a wall, light, or fog area to remove it.',
+  reveal: 'Drag a rectangle to reveal an area.',
+  hide: 'Drag a rectangle to conceal an area.',
+};
+
+function renderVisionSettings() {
+  const { fog, ambient, sight, walls, lights, areas } = state.vision;
+  $('vision-fog').checked = fog;
+  $('vision-ambient').checked = ambient;
+  $('vision-sight').value = sight;
+  $('vision-preview').checked = previewVision;
+  $('vision-count').textContent = [`${walls.length} walls and barriers`, `${lights.length} lights`, `${areas.length} fog areas`].join(' · ');
+}
+
+function changeJukebox(value) {
+  if (!isGM || !activeCampaign || workspace.inert) return;
+  state.jukebox = parseJukebox(value);
+  jukebox.render(state.jukebox);
+  markChanged({ jukebox: state.jukebox });
+}
+
+function canPostChat() {
+  return isGM || (onlineGuest ? onlineRoom && namedVisionViewer : Boolean(activeCampaign));
+}
+
+function chatRecipients() {
+  if (!isGM) return [{ id: 'gm', name: 'GM' }];
+  return onlineRoom ? state.players : [{ id: 'local-player', name: 'Player view' }];
+}
+
+function currentChatMessages() {
+  const roomId = onlineRoom?.id ?? null;
+  if (roomId !== chatRoomId) {
+    chatRoomId = roomId;
+    chatRevision = 0;
+    roomMessages = [];
+  }
+  return onlineRoom || onlineGuest ? roomMessages : chatForViewer(state.localChat, isGM ? 'gm' : 'local-player');
+}
+
+function renderTableChat(roomStatus) {
+  chat.render(currentChatMessages(), {
+    canPost: Boolean(canPostChat()),
+    recipients: chatRecipients(),
+    roomStatus: roomStatus ?? (onlineGuest && !onlineRoom ? 'Room ended.'
+      : !canPostChat() && onlineGuest ? 'Spectator chat is view-only.' : ''),
+  });
+}
+
+async function refreshChat(room) {
+  if (chatLoading === room) return;
+  chatLoading = room;
+  try {
+    const result = await liveApi.chat(room);
+    if (onlineRoom !== room) return;
+    currentChatMessages();
+    if (Array.isArray(result.messages) && result.revision >= chatRevision) {
+      roomMessages = result.messages;
+      chatRevision = result.revision;
+      renderTableChat();
+    }
+  } catch (error) {
+    if (onlineRoom === room) renderTableChat(error.status === 404 ? 'Live chat requires the updated room function.' : error.message);
+  } finally {
+    if (chatLoading === room) chatLoading = null;
+  }
+}
+
+async function postChat(input) {
+  if (!canPostChat()) throw new Error('Chat posting requires a named invite.');
+  const draft = { ...input, id: crypto.randomUUID() };
+  if (onlineRoom) {
+    const room = onlineRoom;
+    const { entry, revision } = await liveApi.postChat(room, draft);
+    if (onlineRoom === room) {
+      currentChatMessages();
+      if (entry && revision >= chatRevision && !roomMessages.some(({ id }) => id === entry.id)) {
+        roomMessages = [...roomMessages, entry].slice(-chatLimit);
+        chatRevision = revision;
+      }
+      renderTableChat();
+      void refreshChat(room);
+    }
+    return entry;
+  }
+  const author = { id: isGM ? 'gm' : 'local-player', name: isGM ? 'GM' : 'Player' };
+  const entry = makeChatEntry(draft, author, (target) => chatRecipients().some(({ id }) => id === target));
+  const saved = await markChanged((table) => ({ localChat: [...(table.localChat ?? []), entry].slice(-chatLimit) }));
+  state.localChat = saved.table.localChat;
+  renderTableChat();
+  return chatForViewer([entry], author.id)[0];
+}
+
+async function postDiceRoll(expression, mode, label) {
+  if (!canPostChat()) return evaluateRoll(expression, { mode });
+  const audience = $('dice-audience').value;
+  const entry = await postChat({ kind: 'roll', audience, expression, mode, label });
+  return entry?.hidden ? null : entry?.result;
+}
+
+function updateVision(patch) {
+  if (!isGM || !activeCampaign || workspace.inert) return;
+  try {
+    const sceneId = state.sceneId;
+    state.vision = parseVision({ ...state.vision, ...patch });
+    render();
+    markChanged((table) => (table.sceneId ?? null) === sceneId ? { vision: parseVision({ ...defaultVision, ...table.vision, ...patch }) } : null);
+  } catch (error) {
+    renderVisionSettings();
+    toast(error.message);
+  }
+}
+
+function startVisionTool(tool) {
+  startMapTool(tool, 'vision');
+}
+
+function startMapTool(tool, tab) {
+  if (!isGM || !activeCampaign || workspace.inert) return;
+  stopGridTool();
+  setTab(tab);
+  previewVision = false;
+  visionTool = tool;
+  const cues = {
+    'annotation-line': 'Drag across the map to draw a line.',
+    'annotation-rect': 'Drag across the map to draw a rectangle.',
+    'annotation-text': 'Click the map to place a label.',
+    'annotation-pin': 'Click the map to place the selected handout.',
+    'annotation-remove': 'Click a drawing, label, or pin to remove it.',
+    'annotation-open': 'Click a handout pin to open it.',
+    'region-area': 'Drag a rectangle to mark a scene region.',
+    'region-audio': 'Drag from the emitter to set its audio radius.',
+  };
+  $('vision-cue').textContent = visionCues[tool] ?? cues[tool] ?? '';
+  setMode('vision');
+  renderVisionSettings();
+  renderBoard();
+  revealMap();
+}
+
+function editVisionOnMap(from, to, moved, tolerance) {
+  if (mode !== 'vision' || !visionTool) return;
+  const { vision } = state;
+  const tool = visionTool;
+  try {
+    if (tool.startsWith('annotation-')) return annotations.place(tool, from, to, moved, tolerance);
+    if (tool.startsWith('region-')) return regions.place(tool, from, to, moved, tolerance);
+  } catch (error) {
+    toast(error.message);
+    return;
+  }
+  if (tool === 'remove' || tool === 'toggle-door') {
+    const match = visionObjectAt(vision, to, tolerance, tool === 'toggle-door');
+    if (!match) return;
+    const { key, item } = match;
+    const list = tool === 'remove' ? vision[key].filter(({ id }) => id !== item.id)
+      : vision.walls.map((wall) => wall.id === item.id ? { ...wall, open: !wall.open } : wall);
+    updateVision({ [key]: list });
+    return;
+  }
+  if (!moved) return;
+  const id = crypto.randomUUID();
+  const a = { x: rounded(from.x), y: rounded(from.y) };
+  const b = { x: rounded(to.x), y: rounded(to.y) };
+  if (tool === 'light') {
+    updateVision({ lights: [...vision.lights, { id, ...a, radius: Math.max(1, rounded(Math.hypot(b.x - a.x, b.y - a.y))) }] });
+  } else if (tool === 'reveal' || tool === 'hide') {
+    updateVision({ fog: true, areas: [...vision.areas, {
+      id, x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
+      width: Math.max(1, Math.abs(b.x - a.x)), height: Math.max(1, Math.abs(b.y - a.y)), reveal: tool === 'reveal',
+    }] });
+  } else {
+    updateVision({ walls: [...vision.walls, { id, a, b, kind: tool, open: false }] });
+  }
+}
+
+function updateSceneTools(key, value) {
+  if (!isGM || !activeCampaign || workspace.inert) return;
+  const sceneId = state.sceneId;
+  state[key] = value;
+  render();
+  markChanged((table) => (table.sceneId ?? null) === sceneId ? { [key]: value } : null);
+}
+
+function openMapPin(point, tolerance) {
+  if ((isGM && !previewVision) || visiblePoint(state.vision, state.grid.size, visionOrigins(), point)) {
+    return annotations.openPinAt?.(point, tolerance) ?? false;
+  }
+  return false;
+}
+
+function drawSceneOverlays(camera, preview) {
+  if (!camera.width || !camera.height) return;
+  annotations.drawMap(camera, preview?.tool?.startsWith('annotation-') ? preview : null);
+  const canvas = $('region-editor');
+  const mapRegions = isGM ? state.regions.regions : state.regions.regions.filter(({ kind }) => kind === 'area');
+  canvas.hidden = isGM ? activeTab !== 'regions' : !mapRegions.length;
+  if (canvas.hidden) return;
+  const ratio = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.round(camera.width * ratio), height = Math.round(camera.height * ratio);
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, camera.width, camera.height);
+  regions.drawMap({ camera, preview: preview?.tool?.startsWith('region-') ? preview : null, ctx, regions: mapRegions });
+}
+
+function announceRegions(from, to) {
+  const entries = regionTransitionEvents(state.regions.regions, from, to);
+  if (entries.length) toast(`${from.name} entered ${entries.map(({ label }) => label || 'a region').join(', ')}`);
 }
 
 function renderGridSettings() {
@@ -830,8 +1220,22 @@ function makeTokenRow(id) {
   return { item, button, avatar, name, detail, image: null, portrait: null };
 }
 
+function visionOrigins() {
+  const publicTokens = state.tokens.filter((token) => !token.gmOnly);
+  if (onlineGuest) return publicTokens.filter((token) => namedVisionViewer ? token.playerMovable : token.partyVision);
+  const assigned = publicTokens.filter((token) => token.controllerId);
+  return assigned.length ? assigned : publicTokens;
+}
+
+function tokensInView() {
+  const origins = visionOrigins();
+  const own = new Set(origins.map(({ id }) => id));
+  return state.tokens.filter((token) => !token.gmOnly && (own.has(token.id)
+    || visiblePoint(state.vision, state.grid.size, origins, token)));
+}
+
 function visibleTokens() {
-  return isGM ? state.tokens : state.tokens.filter((token) => !token.gmOnly);
+  return isGM ? state.tokens : tokensInView();
 }
 
 function canMoveToken(token) {
@@ -888,6 +1292,8 @@ function renderTokens() {
   $('token-actions').hidden = !state.selectedTokenId;
   $('open-token-sheet').hidden = !characters.has(selectedToken()?.characterId);
   $('token-health-form').hidden = !isGM || !selectedToken()?.maxHp;
+  conditionEditor?.render(selectedToken());
+  partyTools?.render();
 }
 
 function selectToken(id) {
@@ -935,6 +1341,12 @@ function renderInitiative() {
     name.textContent = token.name;
     score.textContent = token.initiative;
     row.append(name, score);
+    if (token.conditions?.length) {
+      const badges = document.createElement('div');
+      badges.className = 'initiative-conditions';
+      renderConditionBadges(badges, token.conditions);
+      row.append(badges);
+    }
     if (current?.id === token.id) row.setAttribute('aria-current', 'step');
     if (isGM) {
       const remove = document.createElement('button');
@@ -959,28 +1371,70 @@ function changeTokenFields(changes) {
   markChanged((table) => (table.sceneId ?? null) === sceneId ? { tokens: update(table.tokens ?? []) } : {});
 }
 
+async function changePartyPresets(update) {
+  if (!isGM || !activeCampaign || workspace.inert) return;
+  const saved = await markChanged((table) => ({ partyPresets: parsePartyPresets(update(table.partyPresets ?? [])) }));
+  state.partyPresets = saved.table.partyPresets;
+  partyTools.render();
+}
+
+async function placePartyInScene(preset) {
+  if (!isGM || !activeCampaign || workspace.inert) return 0;
+  const sceneId = state.sceneId;
+  const map = state.map;
+  const sourceTokens = partySourceTokens;
+  let added = 0;
+  const saved = await markChanged((table) => {
+    if ((table.sceneId ?? null) !== sceneId) throw new Error('The active scene changed. Choose the preset again.');
+    const latest = (table.partyPresets ?? []).find(({ id }) => id === preset.id);
+    if (!latest) throw new Error('This preset was removed.');
+    const result = placeParty(latest, table.tokens, { grid: table.grid, map, sourceTokens });
+    added = result.added;
+    return added ? { tokens: result.tokens } : null;
+  }, map);
+  if (added && state.sceneId === sceneId) {
+    state.tokens = saved.table.tokens;
+    render();
+  }
+  return added;
+}
+
 function advanceInitiative(end = false) {
   const order = initiativeOrder(state.tokens);
   if (!order.length) return;
   const index = order.findIndex((token) => token.turnRound);
   const nextIndex = (index + 1) % order.length;
   const round = index < 0 ? 1 : order[index].turnRound + Number(nextIndex === 0);
-  const changes = new Map(order.filter((token) => token.turnRound).map((token) => [token.id, { turnRound: null }]));
-  if (!end) changes.set(order[nextIndex].id, { turnRound: round });
+  const changes = !end && index >= 0 && nextIndex === 0 ? advanceConditionRound(state.tokens) : new Map();
+  if (index >= 0) {
+    const { id } = order[index];
+    changes.set(id, { ...changes.get(id), turnRound: null });
+  }
+  if (!end) {
+    const { id } = order[nextIndex];
+    changes.set(id, { ...changes.get(id), turnRound: round });
+  }
   changeTokenFields(changes);
 }
 
 function moveToken(id, x, y) {
   const original = state.tokens.find((token) => token.id === id);
   if (!canMoveToken(original) || !activeCampaign || (original.x === x && original.y === y)) return;
+  if (!isGM && crossesWall(state.vision, original, { x, y })) {
+    toast('A wall or barrier blocks that move.');
+    return;
+  }
   const mapVersion = state.map.version;
   const sceneId = state.sceneId;
   state.tokens = state.tokens.map((token) => token.id === id ? { ...token, x, y } : token);
-  renderBoard();
   if (onlineGuest) {
+    render();
     sendPlayerMove(id, x, y, original);
     return;
   }
+  renderBoard();
+  regions.refreshAudio();
+  announceRegions(original, { x, y });
   markChanged((table) => {
     const latest = table.tokens?.find((token) => token.id === id);
     if ((table.sceneId ?? null) !== sceneId || (table.mapVersion ?? null) !== mapVersion || !canMoveToken(latest)) return null;
@@ -1252,6 +1706,9 @@ async function prepareSceneMap(table, details = sceneMapDetails(table)) {
 function swapMap(map, blob) {
   pingMarker?.remove();
   stopGridTool();
+  if (mode === 'vision') setMode('select');
+  regions.resetDraft();
+  previewVision = false;
   if (state.mapFile) URL.revokeObjectURL(state.map.url);
   state.map = map;
   state.mapFile = blob;
@@ -1293,6 +1750,15 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
   state.scenePosition = scenePosition(table);
   if (sceneChanged) state.selectedTokenId = null;
   state.grid = table.grid ?? defaultGrid();
+  state.vision = table.vision ?? defaultVision;
+  state.jukebox = isGM ? table.jukebox ?? defaultJukebox : jukeboxForPlayer(table.jukebox);
+  state.annotations = table.annotations ?? defaultAnnotations;
+  state.regions = isGM ? table.regions ?? defaultRegions : regionsForPlayer(table.regions);
+  if (isGM) {
+    state.library = table.library ?? defaultLibrary;
+    state.partyPresets = table.partyPresets ?? [];
+  }
+  if (!onlineRoom && !onlineGuest) state.localChat = table.localChat ?? [];
   state.tokens = table.tokens ?? [];
   state.players = table.players ?? [];
   state.handouts = isGM ? table.handouts ?? [] : sharedHandouts(table.handouts);
@@ -1344,6 +1810,7 @@ function updateSceneControls() {
   $('scene-sort').disabled = scenes.length <= 1;
   $('scene-edit').disabled = index < 0;
   $('scene-delete').disabled = index < 0;
+  $('scene-party-field').hidden = index < 0 || selectedSceneId() === state.sceneId || $('scene-party').options.length < 2;
   closeSceneEditor();
 }
 
@@ -1352,6 +1819,8 @@ function renderScenes(selectId = state.sceneId) {
   select.replaceChildren(...listedScenes().map((scene) =>
     new Option(sceneMapDetails(scene).name + (scene.sceneId === state.sceneId ? ' (current)' : ''), scene.sceneId ?? '')));
   if (Array.from(select.options).some((option) => option.value === (selectId ?? ''))) select.value = selectId ?? '';
+  $('scene-party').replaceChildren(new Option('Leave tokens as placed', ''), ...state.partyPresets
+    .filter(({ kind }) => kind === 'party').map(({ id, name }) => new Option(name, id)));
   updateSceneControls();
 }
 
@@ -1393,6 +1862,9 @@ function sceneSnapshot(table) {
     mapName: name,
     mapKind: kind,
     grid: table.grid ?? defaultGrid(),
+    vision: table.vision ?? defaultVision,
+    annotations: table.annotations ?? defaultAnnotations,
+    regions: table.regions ?? defaultRegions,
     tokens: table.tokens ?? [],
   };
 }
@@ -1502,7 +1974,7 @@ async function addScene(event) {
   $('scene-message').textContent = 'Scene added. Open it to set up its map.';
 }
 
-async function openScene(selection, deleteCurrent = false) {
+async function openScene(selection, deleteCurrent = false, partyPresetId = '') {
   if (!canManageScenes()) return;
   if (selection === state.sceneId) {
     $('scenes-dialog').close();
@@ -1516,6 +1988,7 @@ async function openScene(selection, deleteCurrent = false) {
       if ((latest.sceneId ?? null) !== currentId) throw new Error('The active scene changed. Reopen Scenes and try again.');
     }
     checkCurrent(table);
+    const previousTokens = table.tokens ?? [];
     const replacement = deleteCurrent && selection === undefined;
     const target = replacement && !table.scenes?.length
       ? newScene(BLANK_MAP.name)
@@ -1536,13 +2009,20 @@ async function openScene(selection, deleteCurrent = false) {
         if (!selected || selected.mapVersion !== target.mapVersion || selected.mapKind !== target.mapKind) {
           throw new Error('The selected scene map changed. Reopen Scenes and try again.');
         }
+        const scene = sceneSnapshot(selected);
+        if (partyPresetId) {
+          const partyPreset = (latest.partyPresets ?? []).find(({ id, kind }) => id === partyPresetId && kind === 'party');
+          if (!partyPreset) throw new Error('This party preset was removed.');
+          scene.tokens = placeParty(partyPreset, scene.tokens, { grid: scene.grid, map, sourceTokens: latest.tokens }).tokens;
+        }
         return {
-          ...sceneSnapshot(selected),
+          ...scene,
           mapVersion: version,
           scenes: order.filter((scene) => scene.sceneId !== selection),
           scenePosition: position,
         };
       }, map);
+      partySourceTokens = previousTokens;
     } finally {
       if (map.kind === 'upload' && map.url !== state.map.url) URL.revokeObjectURL(map.url);
     }
@@ -1562,7 +2042,7 @@ $('scenes-dialog').addEventListener('cancel', (event) => {
 $('scene-add-form').addEventListener('submit', addScene);
 $('scene-switch-form').addEventListener('submit', (event) => {
   event.preventDefault();
-  void openScene(selectedSceneId());
+  void openScene(selectedSceneId(), false, $('scene-party-field').hidden ? '' : $('scene-party').value);
 });
 $('scene-choice').addEventListener('change', updateSceneControls);
 $('scene-up').addEventListener('click', () => moveScene(-1));
@@ -1756,6 +2236,19 @@ $('token-gm-only').addEventListener('change', () => {
 });
 
 $('adjust-grid').addEventListener('click', startGridAdjustment);
+for (const button of document.querySelectorAll('[data-vision-tool]')) {
+  button.addEventListener('click', () => startVisionTool(button.dataset.visionTool));
+}
+$('vision-done').addEventListener('click', () => selectTool('select'));
+$('vision-fog').addEventListener('change', () => updateVision({ fog: $('vision-fog').checked }));
+$('vision-ambient').addEventListener('change', () => updateVision({ ambient: $('vision-ambient').checked }));
+$('vision-sight').addEventListener('change', () => updateVision({ sight: $('vision-sight').valueAsNumber }));
+$('vision-preview').addEventListener('change', () => {
+  selectTool('select');
+  previewVision = $('vision-preview').checked;
+  renderBoard();
+  revealMap();
+});
 $('shape-grid').addEventListener('click', startGridShape);
 $('grid-brush-erase').addEventListener('click', () => setGridShapeBrush('erase'));
 $('grid-brush-restore').addEventListener('click', () => setGridShapeBrush('restore'));
@@ -1799,6 +2292,11 @@ document.addEventListener('keydown', (event) => {
   if (workspace.inert || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
   if (document.querySelector('dialog[open]')) return;
   const key = event.key.toLowerCase();
+  if (mode === 'vision' && key === 'escape') {
+    event.preventDefault();
+    selectTool('select');
+    return;
+  }
   if (mode === 'ruler' && key === 'escape') {
     event.preventDefault();
     selectTool('select');
@@ -1849,6 +2347,7 @@ async function refreshLibrary() {
 
 async function openCampaign(campaign) {
   activeCampaign = campaign;
+  updateLiveFeatures();
   document.body.dataset.view = role;
   document.title = `${campaign.name} · ${isGM ? 'GM' : 'Player'} · Tablewild`;
   $('table-mode').textContent = isGM ? 'GM mode' : 'Player mode';

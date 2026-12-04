@@ -1,0 +1,168 @@
+const HANDLE_RE = /^[a-zA-Z0-9_]{3,24}$/;
+
+function element(doc, tag, className, text) {
+  const node = doc.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+export function setupFriends({ dialog, openButton, api }) {
+  if (!dialog || !openButton || !api) throw new TypeError('Friends need a dialog, open button, and API.');
+  const doc = dialog.ownerDocument;
+  const form = element(doc, 'div', 'dialog-content friends-content');
+  const header = element(doc, 'div', 'section-heading first friends-header');
+  const title = element(doc, 'h2', '', 'Tablewild account'); title.id = 'friends-dialog-title';
+  const close = element(doc, 'button', 'icon-button', 'Close'); close.type = 'button'; close.setAttribute('aria-label', 'Close account dialog');
+  header.append(title, close);
+  const status = element(doc, 'p', 'friends-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
+  const error = element(doc, 'p', 'input-error friends-error'); error.setAttribute('role', 'alert'); error.hidden = true;
+  const content = element(doc, 'div', 'friends-content-body');
+  form.append(header, status, error, content); dialog.replaceChildren(form);
+  dialog.setAttribute('aria-labelledby', title.id);
+  let busy = false;
+  let generation = 0;
+
+  function setError(message = '') { error.textContent = message; error.hidden = !message; }
+  function setBusy(value) {
+    busy = value;
+    form.setAttribute('aria-busy', String(value));
+    content.querySelectorAll('button,input,select').forEach(control => { control.disabled = value; });
+  }
+  function button(text, callback, cls = 'button compact') {
+    const node = element(doc, 'button', cls, text); node.type = 'button'; node.addEventListener('click', callback); return node;
+  }
+  function field(labelText, type, name, { autocomplete = '', maxLength } = {}) {
+    const label = element(doc, 'label', '', labelText);
+    const input = doc.createElement('input'); input.type = type; input.name = name; input.required = true;
+    if (autocomplete) input.autocomplete = autocomplete;
+    if (maxLength) input.maxLength = maxLength;
+    label.append(input); return { label, input };
+  }
+  async function action(fn, success = '') {
+    if (busy) return;
+    const requestGeneration = generation;
+    setError(''); setBusy(true); status.textContent = '';
+    try {
+      const result = await fn();
+      if (requestGeneration !== generation || !dialog.open) return;
+      await load({ success: typeof success === 'function' ? success(result) : success });
+    }
+    catch (failure) {
+      if (requestGeneration === generation && dialog.open) setError(failure?.message || 'That request could not be completed.');
+    } finally {
+      setBusy(false);
+      if (requestGeneration !== generation && dialog.open) void refresh();
+    }
+  }
+  function signedOut() {
+    content.replaceChildren();
+    const tabs = element(doc, 'div', 'friends-auth-tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Account access');
+    const signIn = button('Sign in', () => renderAuth('signin'), 'button friends-tab'); signIn.setAttribute('role', 'tab'); signIn.setAttribute('aria-selected', 'true');
+    const register = button('Create account', () => renderAuth('register'), 'button friends-tab'); register.setAttribute('role', 'tab'); register.setAttribute('aria-selected', 'false');
+    tabs.append(signIn, register); content.append(tabs); renderAuth('signin');
+  }
+  function renderAuth(mode) {
+    const tabs = content.querySelector('.friends-auth-tabs');
+    if (tabs) Array.from(tabs.children).forEach((tab, index) => tab.setAttribute('aria-selected', String((mode === 'signin' ? 0 : 1) === index)));
+    content.querySelector('.friends-auth-form')?.remove();
+    const auth = element(doc, 'form', 'friends-auth-form');
+    const email = field('Email', 'email', 'email', { autocomplete: 'email', maxLength: 254 });
+    const password = field('Password', 'password', 'password', { autocomplete: mode === 'signin' ? 'current-password' : 'new-password', maxLength: 128 });
+    if (mode === 'register') password.input.minLength = 8;
+    const submit = element(doc, 'button', 'button primary', mode === 'signin' ? 'Sign in' : 'Create account'); submit.type = 'submit';
+    auth.append(email.label, password.label);
+    if (mode === 'register') {
+      const help = element(doc, 'p', 'field-help', 'Use at least eight characters. Check your inbox if your account requires email confirmation.');
+      auth.append(help);
+    }
+    auth.append(submit); auth.addEventListener('submit', event => {
+      event.preventDefault(); if (busy) return;
+      const method = mode === 'signin' ? api.signIn : api.signUp;
+      void action(() => method.call(api, email.input.value.trim(), password.input.value),
+        (session) => mode === 'register' && !session ? 'Check your email for a confirmation link.' : 'Signed in.');
+    });
+    content.append(auth);
+  }
+  function renderAccount(data) {
+    content.replaceChildren();
+    const identity = element(doc, 'div', 'friends-account-summary');
+    identity.append(element(doc, 'p', 'field-label', 'Signed in as'), element(doc, 'strong', '', data.email || 'Tablewild account'));
+    content.append(identity);
+    const signOut = button('Sign out', () => void action(() => api.signOut(), 'Signed out.'), 'button friends-signout');
+    if (!data.profile?.handle) {
+      const setup = element(doc, 'form', 'friends-handle-form');
+      setup.append(element(doc, 'h3', '', 'Choose your handle'), element(doc, 'p', 'field-help', 'Friends can find you using this exact handle. Use 3–24 letters, numbers, or underscores.'));
+      const handle = field('Handle', 'text', 'handle', { autocomplete: 'username', maxLength: 24 }); handle.input.pattern = '[A-Za-z0-9_]{3,24}'; handle.input.minLength = 3; setup.append(handle.label);
+      const submit = element(doc, 'button', 'button primary', 'Save handle'); submit.type = 'submit'; setup.append(submit);
+      setup.addEventListener('submit', event => { event.preventDefault(); const value = handle.input.value.trim(); if (!HANDLE_RE.test(value)) { setError('Use 3–24 letters, numbers, or underscores.'); return; } void action(() => api.setHandle(value), 'Handle saved.'); });
+      content.append(setup, signOut); return;
+    }
+    content.append(element(doc, 'p', 'friends-handle-display', '@' + data.profile.handle));
+    const addForm = element(doc, 'form', 'friends-add-form');
+    const handle = field('Add a friend by exact handle', 'text', 'friend-handle', { autocomplete: 'off', maxLength: 24 }); handle.input.pattern = '[A-Za-z0-9_]{3,24}'; handle.input.minLength = 3;
+    const submit = element(doc, 'button', 'button primary', 'Send request'); submit.type = 'submit'; addForm.append(handle.label, submit);
+    addForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const value = handle.input.value.trim();
+      if (!HANDLE_RE.test(value)) { setError('Enter an exact handle using 3–24 letters, numbers, or underscores.'); return; }
+      void action(() => api.requestFriend(value), (result) => {
+        if (result?.status === 'accepted') return 'You’re already friends.';
+        if (result?.existing && result.direction === 'incoming') return 'They already sent you a request.';
+        return result?.existing ? 'Your request is already pending.' : 'Friend request sent.';
+      });
+    });
+    content.append(addForm);
+    const groups = [
+      ['Incoming requests', (data.friends || []).filter(friend => friend.status === 'pending' && friend.direction === 'incoming')],
+      ['Sent requests', (data.friends || []).filter(friend => friend.status === 'pending' && friend.direction === 'outgoing')],
+      ['Friends', (data.friends || []).filter(friend => friend.status === 'accepted')],
+    ];
+    for (const [heading, friends] of groups) {
+      const section = element(doc, 'section', 'friends-group'); section.append(element(doc, 'h3', '', heading));
+      const list = element(doc, 'ul', 'friends-list');
+      if (!friends.length) list.append(element(doc, 'li', 'friends-empty', 'None yet.'));
+      for (const friend of friends) {
+        const row = element(doc, 'li', 'friends-row'); row.append(element(doc, 'span', 'friends-handle', '@' + String(friend.handle || 'Unknown')));
+        if (friend.status === 'pending' && friend.direction === 'incoming') {
+          row.append(button('Accept', () => void action(() => api.respondFriend(friend.id, 'accept'), 'Friend request accepted.'), 'button compact primary'));
+          row.append(button('Decline', () => void action(() => api.respondFriend(friend.id, 'remove'), 'Request declined.')));
+        } else if (friend.status === 'pending') row.append(button('Cancel', () => void action(() => api.respondFriend(friend.id, 'remove'), 'Request canceled.')));
+        else row.append(button('Remove', () => void action(() => api.respondFriend(friend.id, 'remove'), 'Friend removed.')));
+        list.append(row);
+      }
+      section.append(list); content.append(section);
+    }
+    content.append(signOut);
+  }
+  async function load({ success = '' } = {}) {
+    const requestGeneration = generation;
+    status.textContent = success || 'Loading account…';
+    try {
+      const session = await api.session();
+      if (requestGeneration !== generation || !dialog.open) return;
+      if (!session) { signedOut(); status.textContent = success; return; }
+      const data = await api.friends();
+      if (requestGeneration !== generation || !dialog.open) return;
+      renderAccount({ ...data, email: session.email }); status.textContent = success;
+    } catch (failure) {
+      if (requestGeneration !== generation || !dialog.open) return;
+      setError(failure?.message || 'Could not load account details.');
+    }
+  }
+  async function refresh() {
+    if (busy) return;
+    const requestGeneration = generation;
+    setError(''); setBusy(true);
+    try { await load(); }
+    finally {
+      setBusy(false);
+      if (requestGeneration !== generation && dialog.open) void refresh();
+    }
+  }
+  close.addEventListener('click', () => dialog.close());
+  openButton.addEventListener('click', async () => { if (!dialog.open) dialog.showModal(); generation++; await refresh(); });
+  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', () => { generation++; setError(''); status.textContent = ''; });
+  return { refresh, open: () => openButton.click(), close: () => dialog.close() };
+}
