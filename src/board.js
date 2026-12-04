@@ -591,18 +591,23 @@ export function createBoard({
     viewY = clamp(viewY, marginY - height, viewportHeight - marginY);
   }
 
+  function fittedScale(width, height) {
+    if (!state?.map?.width || !state?.map?.height || !width || !height) return 0;
+    const padding = Math.min(64, width * 0.11, height * 0.11);
+    return Math.min(
+      (width - padding * 2) / state.map.width,
+      (height - padding * 2) / state.map.height,
+      MAX_SCALE,
+    );
+  }
+
   function fit() {
     if (!state || !viewport.clientWidth || !viewport.clientHeight) return;
 
     fitView = true;
     viewportWidth = viewport.clientWidth;
     viewportHeight = viewport.clientHeight;
-    const padding = Math.min(64, viewportWidth * 0.11, viewportHeight * 0.11);
-    scale = Math.min(
-      (viewportWidth - padding * 2) / state.map.width,
-      (viewportHeight - padding * 2) / state.map.height,
-      MAX_SCALE,
-    );
+    scale = fittedScale(viewportWidth, viewportHeight);
     minimumScale = Math.min(MIN_SCALE, scale);
     viewX = (viewportWidth - state.map.width * scale) / 2;
     viewY = (viewportHeight - state.map.height * scale) / 2;
@@ -632,6 +637,37 @@ export function createBoard({
     viewY = viewportHeight / 2 - y * scale;
     constrainView();
     drawView();
+  }
+
+  // Zoom is relative to the local fit scale so saved views transfer across
+  // different viewport sizes while preserving the same framing intent.
+  function captureView() {
+    const baseScale = fittedScale(viewportWidth, viewportHeight);
+    if (!state || !baseScale || !scale) return null;
+    const focus = mapPoint({ x: viewportWidth / 2, y: viewportHeight / 2 });
+    return {
+      x: clamp(focus.x / state.map.width, 0, 1),
+      y: clamp(focus.y / state.map.height, 0, 1),
+      zoom: clamp(scale / baseScale, Number.EPSILON, 10000),
+    };
+  }
+
+  function applyView(view) {
+    if (!state || !view || !viewportWidth || !viewportHeight) return false;
+    const x = Number(view.x);
+    const y = Number(view.y);
+    const zoom = Number(view.zoom);
+    const baseScale = fittedScale(viewportWidth, viewportHeight);
+    if (![x, y, zoom, baseScale].every(Number.isFinite) || zoom <= 0 || !baseScale) return false;
+    fitView = false;
+    minimumScale = Math.min(MIN_SCALE, baseScale);
+    scale = clamp(baseScale * clamp(zoom, Number.EPSILON, 10000), minimumScale, MAX_SCALE);
+    viewX = viewportWidth / 2 - clamp(x, 0, 1) * state.map.width * scale;
+    viewY = viewportHeight / 2 - clamp(y, 0, 1) * state.map.height * scale;
+    constrainView();
+    drawView();
+    onZoom?.(scale);
+    return true;
   }
 
   function boundedTokenPoint(token, x, y, { grid, map } = state) {
@@ -1077,5 +1113,5 @@ export function createBoard({
   observer.observe(viewport);
   setMode('select');
 
-  return { render, fit, zoomBy, setMode, centerOn, setGridBrush, setRulerOptions, clearMeasurement, undoRoutePoint, positionWithinMap: boundedTokenPoint };
+  return { render, fit, zoomBy, setMode, centerOn, captureView, applyView, setGridBrush, setRulerOptions, clearMeasurement, undoRoutePoint, positionWithinMap: boundedTokenPoint };
 }

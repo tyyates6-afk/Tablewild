@@ -487,6 +487,9 @@ body[data-view="player"] [data-gm-only] { display: none !important; }
 .zoom-controls output { min-width: 3rem; text-align: center; font-size: .875rem; font-variant-numeric: tabular-nums; }
 .zoom-divider { height: 20px; width: 1px; margin: 0 4px; background: var(--line); }
 #show-shortcuts { justify-self: end; }
+.scene-view-actions { display: flex; align-items: center; gap: 4px; justify-self: end; }
+#follow-view[aria-pressed="true"] { color: var(--accent-strong); border-color: var(--accent); }
+#share-view, #follow-view { white-space: nowrap; }
 
 .sidebar {
   display: grid;
@@ -803,7 +806,7 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-brig
   .masthead { padding-inline: 17px; }
   .scene-bar, .scene-footer { padding-inline: 13px; }
   .panel { padding-inline: 14px; }
-  #show-shortcuts span { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+  .scene-view-actions .button span { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); }
 }
 
 @media (max-width: 800px) {

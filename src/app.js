@@ -5,12 +5,14 @@ import { evaluateRoll, setupDice } from './dice.js';
 import { setupChat } from './chat.js';
 import { setupMacros } from './macros.js';
 import { setupTableCall } from './table-call.js';
+import { parseUvtt } from './uvtt.js';
 import { setupFriends } from './friends.js';
 import { accountApi } from './account-api.js';
 import { advanceConditionRound, createConditionEditor, renderConditionBadges } from './token-conditions.js';
 import { parsePartyPresets, placeParty, setupPartyTools } from './party-tools.js';
 import { chatForViewer, chatLimit, makeChatEntry } from '../supabase/functions/tablewild-live/chat-data.js';
 import { crossesWall, defaultVision, parseVision, visiblePoint } from '../supabase/functions/tablewild-live/scene-vision.js';
+import { parseSceneView } from '../supabase/functions/tablewild-live/scene-view.js';
 import { visionObjectAt } from './vision.js';
 import { defaultJukebox, jukeboxForPlayer, parseJukebox } from '../supabase/functions/tablewild-live/jukebox-data.js';
 import { setupJukebox } from './jukebox.js';
@@ -64,6 +66,7 @@ const onlineGuest = role === 'player' ? readInvite() : null;
 const state = {
   map: BLANK_MAP,
   mapFile: null,
+  initialView: null,
   grid: defaultGrid(),
   vision: defaultVision,
   jukebox: defaultJukebox,
@@ -98,6 +101,10 @@ let previewVision = false;
 let namedVisionViewer = false;
 let onlinePlayerId = null;
 let partySourceTokens = [];
+let hasRestoredTable = false;
+let followSharedView = false;
+let latestSharedView = null;
+let lastSharedViewId = null;
 let chatRoomId = null;
 let chatRevision = 0;
 let roomMessages = [];
@@ -244,6 +251,7 @@ function snapshot() {
     sceneId: state.sceneId,
     scenes: state.scenes,
     scenePosition: state.scenePosition,
+    initialView: state.initialView,
     grid: state.grid,
     vision: state.vision,
     jukebox: state.jukebox,
@@ -408,6 +416,29 @@ async function pingMap(x, y) {
   }
 }
 
+function followMapView() {
+  const focus = latestSharedView;
+  if (!followSharedView || !focus || focus.id === lastSharedViewId || focus.sceneId !== state.sceneId
+    || focus.mapKind !== state.map.kind || focus.mapVersion !== state.map.version) return;
+  if (board.applyView(focus.view)) lastSharedViewId = focus.id;
+}
+
+async function shareMapView() {
+  if (!isGM || !activeCampaign || workspace.inert) return;
+  const view = board.captureView();
+  if (!view) return;
+  const focus = {
+    id: crypto.randomUUID(), view, sceneId: state.sceneId, mapKind: state.map.kind, mapVersion: state.map.version,
+  };
+  channel?.postMessage({ id: activeCampaign.id, cameraFocus: focus });
+  try {
+    if (onlineRoom) await liveApi.shareView(onlineRoom, focus);
+    toast('Map view shared.');
+  } catch (error) {
+    toast(error.status === 404 ? 'Live view sharing requires the updated room service.' : error.message);
+  }
+}
+
 function scheduleOnlinePull() {
   clearTimeout(onlineTimer);
   if (onlineRoom) onlineTimer = setTimeout(pullOnline, 1500);
@@ -429,6 +460,7 @@ async function receiveOnline(packet, stillCurrent) {
   const table = isGM
     ? {
       ...snapshot(), tokens, characters: remote.characters ?? state.characters,
+      initialView: remote.initialView === undefined ? state.initialView : remote.initialView,
       grid: { ...remote.grid, hiddenCells: remote.grid.hiddenCells ?? state.grid.hiddenCells ?? [] },
       vision: remote.vision ?? state.vision,
       jukebox: remote.jukebox ?? state.jukebox,
@@ -437,6 +469,7 @@ async function receiveOnline(packet, stillCurrent) {
     }
     : { ...remote, mapFile: remote.mapKind === 'upload' ? mapFile : null, [rollHistoryKey]: state[rollHistoryKey] };
   const previousTokens = isGM && (table.sceneId ?? null) === state.sceneId ? state.tokens : [];
+  if (!isGM) latestSharedView = remote.cameraFocus ?? null;
   if (!await restoreTable(table, stillCurrent)) return false;
   if (previousTokens.length) {
     const old = new Map(previousTokens.map((token) => [token.id, token]));
@@ -448,7 +481,7 @@ async function receiveOnline(packet, stillCurrent) {
   showMapPing(remote.ping);
   if (isGM) {
     writeQueue = writeQueue.then(() => stillCurrent() && patchCampaign(activeCampaign.id, {
-      tokens, grid: table.grid, characters: table.characters, vision: table.vision, jukebox: table.jukebox,
+      tokens, grid: table.grid, initialView: table.initialView, characters: table.characters, vision: table.vision, jukebox: table.jukebox,
       annotations: table.annotations, regions: table.regions,
     }))
       .catch(() => saveStatus('Save unavailable', 'error'));
@@ -648,6 +681,7 @@ function render() {
     : state.map.kind === 'demo' ? 'Starter battlemap' : 'Blank scene';
   $('map-detail').textContent = activeCampaign ? `${activeCampaign.name} · ${mapDetail}` : mapDetail;
   $('blank-map-message').hidden = state.map.kind !== 'blank' || visibleTokens().length > 0;
+  $('follow-view').hidden = role !== 'player';
   renderGridSettings();
   renderVisionSettings();
   jukebox.render(state.jukebox);
@@ -1716,20 +1750,56 @@ function swapMap(map, blob) {
   render();
 }
 
-async function uploadMap(file) {
-  const blob = imageBlob(file, MAP_LIMIT);
-  const name = file.name.replace(/\.[^.]+$/u, '').replace(/[_-]+/gu, ' ').trim() || 'Imported map';
-  const map = await makeUploadMap(blob, state.sceneId ? state.map.name : name, crypto.randomUUID());
-  swapMap(map, blob);
-  state.tokens = state.tokens.map((token) => ({ ...token, ...board.positionWithinMap(token, token.x, token.y) }));
-  render();
-  const mapUpdate = mapSnapshot();
-  const positions = new Map(state.tokens.map((token) => [token.id, { x: token.x, y: token.y }]));
-  markChanged((table) => ({
-    ...mapUpdate,
-    tokens: (table.tokens ?? []).map((token) => ({ ...token, ...positions.get(token.id) })),
+async function prepareMapImport(file, name) {
+  const bundle = /\.(uvtt|dd2vtt|df2vtt)$/i.test(file.name) ? await parseUvtt(file) : null;
+  const blob = bundle?.image ?? imageBlob(file, MAP_LIMIT);
+  const map = await makeUploadMap(blob, name, crypto.randomUUID());
+  if (bundle && (Math.abs(map.width - bundle.size.width) > 1 || Math.abs(map.height - bundle.size.height) > 1)) {
+    URL.revokeObjectURL(map.url);
+    throw new Error('The Universal VTT image and grid dimensions do not match.');
+  }
+  return { map, blob, bundle };
+}
+
+function confirmMapSetup(scene, bundle) {
+  if (!bundle) return true;
+  const { vision, grid } = scene;
+  if (!vision?.walls?.length && !vision?.lights?.length && !vision?.areas?.length && !grid?.hiddenCells?.length) return true;
+  return window.confirm('Replace this scene’s grid, walls, lights, and fog areas with the Universal VTT setup?');
+}
+
+function mapImportPatch(scene, { map, blob, bundle }) {
+  const grid = bundle?.grid ?? scene.grid ?? defaultGrid();
+  const tokens = (scene.tokens ?? []).map((token) => ({
+    ...token, ...board.positionWithinMap(token, token.x, token.y, { grid, map }),
   }));
-  toast(`Imported ${name}`);
+  const patch = { mapName: map.name, mapKind: 'upload', mapVersion: map.version, mapFile: blob, initialView: null, grid, tokens };
+  if (bundle) {
+    const { ambient, fog, sight } = scene.vision ?? defaultVision;
+    patch.vision = { ...bundle.vision, ambient, fog, sight };
+  }
+  return patch;
+}
+
+function mapImportStatus({ bundle }, ordinaryMessage) {
+  return bundle ? ['Universal VTT map imported.', ...bundle.warnings].join(' ') : ordinaryMessage;
+}
+
+async function uploadMap(file) {
+  const sceneId = state.sceneId;
+  const version = state.map.version;
+  const name = file.name.replace(/\.[^.]+$/u, '').replace(/[_-]+/gu, ' ').trim().slice(0, 160) || 'Imported map';
+  const imported = await prepareMapImport(file, sceneId ? state.map.name : name);
+  try {
+    if (!confirmMapSetup(state, imported.bundle)) return;
+    await saveScenePatch((table) => {
+      if ((table.sceneId ?? null) !== sceneId || (table.mapVersion ?? null) !== version) throw new Error('The active map changed. Import the file again.');
+      return mapImportPatch(table, imported);
+    }, imported.map);
+    toast(mapImportStatus(imported, `Imported ${name}`));
+  } finally {
+    if (imported.map.url !== state.map.url) URL.revokeObjectURL(imported.map.url);
+  }
 }
 
 async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
@@ -1739,6 +1809,7 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
   const sceneId = table.sceneId ?? null;
   const sceneChanged = state.sceneId !== sceneId;
   const mapChanged = sceneChanged || state.map.kind !== kind || state.map.version !== version;
+  const enterView = mapChanged || !hasRestoredTable;
   const map = mapChanged ? preparedMap ?? await prepareSceneMap(table, details) : null;
   if (!isCurrent()) {
     if (mapChanged && mapFile) URL.revokeObjectURL(map.url);
@@ -1748,6 +1819,7 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
   state.sceneId = sceneId;
   state.scenes = table.scenes ?? [];
   state.scenePosition = scenePosition(table);
+  state.initialView = parseSceneView(table.initialView);
   if (sceneChanged) state.selectedTokenId = null;
   state.grid = table.grid ?? defaultGrid();
   state.vision = table.vision ?? defaultVision;
@@ -1773,6 +1845,12 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
     if (name !== state.map.name) state.map = { ...state.map, name };
     render();
   }
+  if (enterView) {
+    if (!state.initialView || !board.applyView(state.initialView)) board.fit();
+    lastSharedViewId = null;
+  }
+  hasRestoredTable = true;
+  followMapView();
   return true;
 }
 
@@ -1810,6 +1888,9 @@ function updateSceneControls() {
   $('scene-sort').disabled = scenes.length <= 1;
   $('scene-edit').disabled = index < 0;
   $('scene-delete').disabled = index < 0;
+  const active = index >= 0 && selectedSceneId() === state.sceneId;
+  $('scene-view-save').disabled = !active;
+  $('scene-view-clear').disabled = !active || !state.initialView;
   $('scene-party-field').hidden = index < 0 || selectedSceneId() === state.sceneId || $('scene-party').options.length < 2;
   closeSceneEditor();
 }
@@ -1861,6 +1942,7 @@ function sceneSnapshot(table) {
     mapVersion: version,
     mapName: name,
     mapKind: kind,
+    initialView: table.initialView ?? null,
     grid: table.grid ?? defaultGrid(),
     vision: table.vision ?? defaultVision,
     annotations: table.annotations ?? defaultAnnotations,
@@ -1871,6 +1953,21 @@ function sceneSnapshot(table) {
 
 function newScene(name) {
   return { ...sceneSnapshot(emptyTable(BLANK_MAP)), mapName: name, sceneId: crypto.randomUUID() };
+}
+
+async function changeStartingView(save) {
+  if (!canManageScenes() || selectedSceneId() !== state.sceneId) return;
+  const initialView = save ? board.captureView() : null;
+  if (save && !initialView) return;
+  const sceneId = state.sceneId;
+  await runSceneOperation(async () => {
+    await saveScenePatch((table) => {
+      if ((table.sceneId ?? null) !== sceneId) throw new Error('The active scene changed.');
+      return { initialView };
+    });
+    $('scene-view-clear').disabled = !initialView;
+    $('scene-message').textContent = save ? 'Starting view saved.' : 'Starting view reset.';
+  });
 }
 
 function saveSceneOrder(scenes, selectedId, message) {
@@ -1903,29 +2000,23 @@ async function editScene(event) {
   const activeId = state.sceneId;
   const file = $('scene-edit-map').files[0];
   const saved = await runSceneOperation(async () => {
-    const blob = file && imageBlob(file, MAP_LIMIT);
-    const map = blob && await makeUploadMap(blob, name, crypto.randomUUID());
-    function changes(scene) {
-      if (!map) return { mapName: name };
-      const grid = scene.grid ?? defaultGrid();
-      const tokens = (scene.tokens ?? []).map((token) => ({
-        ...token,
-        ...board.positionWithinMap(token, token.x, token.y, { grid, map }),
-      }));
-      return { mapName: name, mapKind: 'upload', mapVersion: map.version, mapFile: blob, grid, tokens };
-    }
+    const imported = file ? await prepareMapImport(file, name) : null;
+    const changes = (scene) => imported ? mapImportPatch(scene, imported) : { mapName: name };
     try {
+      const current = id === activeId ? state : state.scenes.find(({ sceneId }) => sceneId === id);
+      if (!current) throw new Error('That scene is no longer available.');
+      if (!confirmMapSetup(current, imported?.bundle)) return;
       await saveScenePatch((table) => {
         if ((table.sceneId ?? null) !== activeId) throw new Error('The active scene changed. Reopen Scenes and try again.');
         if (id === activeId) return changes(table);
         const scenes = table.scenes ?? [];
         if (!scenes.some((scene) => scene.sceneId === id)) throw new Error('That scene is no longer available.');
         return { scenes: scenes.map((scene) => scene.sceneId === id ? { ...scene, ...changes(scene) } : scene) };
-      }, id === activeId ? map : null);
+      }, id === activeId ? imported?.map : null);
       renderScenes(id);
-      $('scene-message').textContent = 'Scene updated.';
+      $('scene-message').textContent = imported ? mapImportStatus(imported, 'Scene updated.') : 'Scene updated.';
     } finally {
-      if (map && map.url !== state.map.url) URL.revokeObjectURL(map.url);
+      if (imported && imported.map.url !== state.map.url) URL.revokeObjectURL(imported.map.url);
     }
   });
   if (saved) $('scene-edit').focus({ preventScroll: true });
@@ -2045,6 +2136,8 @@ $('scene-switch-form').addEventListener('submit', (event) => {
   void openScene(selectedSceneId(), false, $('scene-party-field').hidden ? '' : $('scene-party').value);
 });
 $('scene-choice').addEventListener('change', updateSceneControls);
+$('scene-view-save').addEventListener('click', () => void changeStartingView(true));
+$('scene-view-clear').addEventListener('click', () => void changeStartingView(false));
 $('scene-up').addEventListener('click', () => moveScene(-1));
 $('scene-down').addEventListener('click', () => moveScene(1));
 $('scene-sort').addEventListener('click', () => {
@@ -2094,6 +2187,7 @@ async function openBackup(file) {
   workspace.inert = true;
   try {
     await restoreTable({ ...table, mapVersion: table.mapFile ? crypto.randomUUID() : null });
+    if (!board.applyView(state.initialView)) board.fit();
   } finally {
     workspace.inert = false;
   }
@@ -2280,6 +2374,13 @@ for (const [id, key] of [['grid-size', 'size'], ['grid-x', 'offsetX'], ['grid-y'
 $('grid-opacity').addEventListener('input', () => updateGrid({ opacity: $('grid-opacity').valueAsNumber / 100 }));
 
 $('upload-map').addEventListener('click', () => $('map-file').click());
+$('share-view').addEventListener('click', shareMapView);
+$('follow-view').addEventListener('click', () => {
+  followSharedView = !followSharedView;
+  $('follow-view').setAttribute('aria-pressed', String(followSharedView));
+  lastSharedViewId = null;
+  followMapView();
+});
 $('import-table').addEventListener('click', () => $('table-file').click());
 $('export-table').addEventListener('click', downloadBackup);
 $('map-file').addEventListener('change', () => handleTableFiles($('map-file'), uploadMap));
@@ -2377,7 +2478,13 @@ $('campaign-home-link').addEventListener('click', async (event) => {
 
 channel?.addEventListener('message', (event) => {
   if (!activeCampaign) void refreshLibrary();
-  else if (activeCampaign.id === event.data?.id) void synchronizeCampaign();
+  else if (activeCampaign.id === event.data?.id) {
+    if (!event.data.cameraFocus) void synchronizeCampaign();
+    else if (!isGM && !onlineGuest) {
+      latestSharedView = event.data.cameraFocus;
+      followMapView();
+    }
+  }
 });
 window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;

@@ -7,6 +7,7 @@ import { parseAnnotations } from '../supabase/functions/tablewild-live/annotatio
 import { parseRegions } from '../supabase/functions/tablewild-live/regions-data.js';
 import { defaultLibrary, parseLibrary } from '../supabase/functions/tablewild-live/library-data.js';
 import { parseConditions } from '../supabase/functions/tablewild-live/conditions-data.js';
+import { parseSceneView } from '../supabase/functions/tablewild-live/scene-view.js';
 import { parsePartyPresets } from './party-tools.js';
 
 const DATABASE_NAME = 'ultimate-vtt';
@@ -360,6 +361,7 @@ function parseContents(contents) {
   }
 
   const result = { mapName, mapKind };
+  if (contents.initialView !== undefined) result.initialView = parseSceneView(contents.initialView);
   if (contents.annotations !== undefined) result.annotations = parseAnnotations(contents.annotations);
   if (contents.regions !== undefined) result.regions = parseRegions(contents.regions);
   if (contents.vision !== undefined) result.vision = parseVision(contents.vision);

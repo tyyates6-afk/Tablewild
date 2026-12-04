@@ -167,6 +167,74 @@ async function main() {
     await text('.party-tools-status', 'This party is already in the scene.');
     assert.equal(await query("document.querySelectorAll('.token-row').length"), 1);
     console.log('Repeated generic placement, party placement on arrival, ownership and duplicate prevention passed.');
+
+    await js(`(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320;
+      canvas.height = 240;
+      canvas.getContext('2d').fillRect(0, 0, canvas.width, canvas.height);
+      const image = canvas.toDataURL('image/png').split(',')[1];
+      window.fixtureMap = {
+        format: 0.3, image,
+        resolution: { map_origin: {x: 2.25, y: 1}, map_size: {x: 8, y: 6}, pixels_per_grid: 40 },
+        line_of_sight: [[{x: 2, y: 2}, {x: 4.25, y: 2}]],
+        portals: [{closed: true, bounds: [{x: 4.25, y: 2}, {x: 5.25, y: 2}]}],
+        lights: [{position: {x: 5.25, y: 3}, range: 2}],
+      };
+      window.uploadFixture = (name, value, type) => {
+        const input = document.querySelector('#map-file');
+        const transfer = new DataTransfer();
+        transfer.items.add(new File([value], name, {type}));
+        input.files = transfer.files;
+        input.dispatchEvent(new Event('change', {bubbles:true}));
+      };
+      uploadFixture('fixture.dd2vtt', JSON.stringify(fixtureMap), 'application/json');
+    })()`);
+    await see("document.querySelector('#map-image')?.naturalWidth === 320 && document.querySelector('#grid-size')?.value === '40'", 'Universal VTT image and grid did not load');
+    await click('#vision-tab');
+    await text('#vision-count', '2 walls and barriers · 1 lights');
+    await js(`fixtureMap.resolution.map_size.x = 7; uploadFixture('bad.uvtt', JSON.stringify(fixtureMap), 'application/json')`);
+    await text('#toast', 'image and grid dimensions do not match');
+    assert.equal(await query("document.querySelector('#map-image').naturalWidth"), 320);
+    await text('#vision-count', '2 walls and barriers · 1 lights');
+    console.log('Universal VTT imported the image, grid, wall, door and light. A mismatched image left the scene intact.');
+
+    await click('#zoom-fit');
+    const fittedZoom = Number.parseInt(await query("document.querySelector('#zoom-level').textContent"));
+    await click('#zoom-in');
+    const savedZoom = Number.parseInt(await query("document.querySelector('#zoom-level').textContent"));
+    assert.ok(savedZoom > fittedZoom);
+    await click('#scenes-open');
+    await click('#scene-view-save');
+    await text('#scene-message', 'Starting view saved.');
+    await cdp('Page.reload', {}, sessionId);
+    await see(`!document.querySelector('.workspace')?.inert && parseInt(document.querySelector('#zoom-level').textContent, 10) === ${savedZoom}`, 'Saved camera framing did not return after reload');
+    await click('#scenes-open');
+    await click('#scene-view-clear');
+    await text('#scene-message', 'Starting view reset.');
+    await cdp('Page.reload', {}, sessionId);
+    await see(`!document.querySelector('.workspace')?.inert && parseInt(document.querySelector('#zoom-level').textContent, 10) === ${fittedZoom}`, 'Reset camera did not return to fit after reload');
+    console.log('Saving and resetting the scene camera both survived a full reload.');
+
+    const playerUrl = await query("document.querySelector('#player-window').href");
+    const playerTarget = await cdp('Target.createTarget', { url: 'about:blank' });
+    const { result: { sessionId: playerSession } } = await cdp('Target.attachToTarget', { targetId: playerTarget.result.targetId, flatten: true });
+    await cdp('Network.enable', {}, playerSession);
+    await cdp('Network.setBlockedURLs', { urls: ['*supabase.co*'] }, playerSession);
+    await cdp('Emulation.setDeviceMetricsOverride', { width: 720, height: 900, deviceScaleFactor: 1, mobile: false }, playerSession);
+    await cdp('Page.navigate', { url: playerUrl }, playerSession);
+    const playerQuery = async (expression) => (await cdp('Runtime.evaluate', { expression, returnByValue: true }, playerSession)).result?.result?.value;
+    const playerZoom = () => playerQuery("parseInt(document.querySelector('#zoom-level').textContent, 10)");
+    await until(() => playerQuery("!document.querySelector('.workspace')?.inert && document.querySelector('#map-image')?.naturalWidth === 320"), 'Player tabletop did not open the imported map');
+    const playerFit = await playerZoom();
+    await click('#zoom-in');
+    await click('#share-view');
+    await text('#toast', 'Map view shared.');
+    await delay(500);
+    assert.equal(await playerZoom(), playerFit);
+    await playerQuery("document.querySelector('#follow-view').click()");
+    await until(async () => (await playerZoom()) > playerFit, 'The opted-in player did not follow the shared view');
+    console.log('The GM shared a view across different viewport sizes. The player camera stayed put until Follow GM was enabled.');
   } finally {
     socket?.close();
     chrome?.kill();

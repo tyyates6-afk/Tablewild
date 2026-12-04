@@ -122,7 +122,7 @@
         <div class="scene-actions" data-gm-only>
           <button id="scenes-open" class="button" type="button" aria-haspopup="dialog">Scenes</button>
           <button id="live-open" class="button" type="button" aria-haspopup="dialog">Go live</button>
-          <button id="upload-map" class="button" type="button"><svg class="icon"><use href="#icon-upload"/></svg><span>Import map</span></button>
+          <button id="upload-map" class="button" type="button" title="Import an image or Universal VTT file"><svg class="icon"><use href="#icon-upload"/></svg><span>Import map</span></button>
           <button id="new-token" class="button primary" type="button"><svg class="icon"><use href="#icon-plus"/></svg><span>Add token</span></button>
         </div>
       </header>
@@ -237,7 +237,11 @@
           <span class="zoom-divider"></span>
           <button id="zoom-fit" type="button" class="icon-button" aria-label="Fit to view (F)" title="Fit to view (F)"><svg class="icon"><use href="#icon-fit"/></svg></button>
         </div>
-        <button id="show-shortcuts" type="button" class="button quiet"><svg class="icon"><use href="#icon-keyboard"/></svg><span>Shortcuts</span></button>
+        <div class="scene-view-actions">
+          <button id="share-view" type="button" class="button quiet compact" title="Share current map view" aria-label="Share current map view" data-gm-only><svg class="icon"><use href="#icon-crosshair"/></svg><span>Share view</span></button>
+          <button id="follow-view" type="button" class="button quiet compact" title="Follow views shared by the GM" aria-pressed="false" hidden><svg class="icon"><use href="#icon-crosshair"/></svg><span>Follow GM</span></button>
+          <button id="show-shortcuts" type="button" class="button quiet"><svg class="icon"><use href="#icon-keyboard"/></svg><span>Shortcuts</span></button>
+        </div>
       </footer>
     </section>
 
@@ -523,7 +527,7 @@
     </form>
   </dialog>
 
-  <input type="file" id="map-file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden>
+  <input type="file" id="map-file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,.uvtt,.dd2vtt,.df2vtt" hidden>
   <input type="file" id="table-file" accept=".vtt,application/json" hidden>
 
   <dialog id="scenes-dialog" class="dialog" aria-labelledby="scenes-title" data-gm-only>
@@ -538,9 +542,13 @@
         <button id="scene-edit" class="button compact" type="button" aria-controls="scene-edit-form" aria-expanded="false">Edit scene</button>
         <button id="scene-delete" class="button compact danger" type="button">Delete scene</button>
       </div>
+      <div class="scene-management" role="group" aria-label="Starting view for the active scene">
+        <button id="scene-view-save" class="button compact" type="button">Save starting view</button>
+        <button id="scene-view-clear" class="button compact quiet" type="button" disabled>Reset starting view</button>
+      </div>
       <form id="scene-edit-form" class="scene-editor" hidden>
         <label for="scene-edit-name">Scene name<input id="scene-edit-name" maxlength="80" required></label>
-        <label for="scene-edit-map">Replacement map <span class="secondary">(optional)</span><input id="scene-edit-map" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label>
+        <label for="scene-edit-map">Replacement map <span class="secondary">(image or Universal VTT)</span><input id="scene-edit-map" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,.uvtt,.dd2vtt,.df2vtt"></label>
         <div class="dialog-actions">
           <button id="scene-edit-cancel" class="button compact" type="button">Cancel edit</button>
           <button class="button compact primary" type="submit">Save scene</button>

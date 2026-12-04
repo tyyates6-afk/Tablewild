@@ -71,6 +71,7 @@ export const liveApi = {
   map: (room) => request(room, 'map'),
   write: (room, revision, state) => request(room, 'write', { method: 'POST', data: { revision, state } }),
   ping: (room, data) => request(room, 'ping', { method: 'POST', data }),
+  shareView: (room, data) => request(room, 'share-view', { method: 'POST', data }),
   move: (room, tokenId, x, y, mapVersion, sceneId) => request(room, 'move', { method: 'POST', data: { tokenId, x, y, mapVersion, sceneId } }),
   editCharacter: (room, id, field, value) => request(room, 'edit-character', { method: 'POST', data: { id, field, value } }),
   end: (room) => request(room, 'end', { method: 'DELETE' }),
@@ -79,7 +80,7 @@ export const liveApi = {
 export function toLiveState(table, { width, height }) {
   const { mapName, mapKind, mapVersion, sceneId, grid, tokens } = table;
   return {
-    mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens,
+    mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens, initialView: table.initialView ?? null,
     vision: table.vision ?? defaultVision, jukebox: table.jukebox ?? defaultJukebox,
     annotations: table.annotations ?? defaultAnnotations, regions: table.regions ?? defaultRegions,
     handouts: sharedHandouts(table.handouts), characters: table.characters ?? [],
@@ -144,6 +145,9 @@ export function liveDelta(before, after, dimensions) {
     if (Object.keys(patch).length) changed.set(id, { patch });
   }
   const properties = {};
+  if (JSON.stringify(before.initialView ?? null) !== JSON.stringify(after.initialView ?? null)) {
+    properties.initialView = after.initialView ?? null;
+  }
   if (JSON.stringify(before.grid) !== JSON.stringify(after.grid)) properties.grid = after.grid;
   if (JSON.stringify(before.vision ?? defaultVision) !== JSON.stringify(after.vision ?? defaultVision)) {
     properties.vision = after.vision ?? defaultVision;

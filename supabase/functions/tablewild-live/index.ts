@@ -7,6 +7,7 @@ import { annotationsForPlayer, parseAnnotations } from './annotations-data.js';
 import { parseRegions, regionsForPlayer } from './regions-data.js';
 import { callSessionId, callView, changeCall } from './call-data.js';
 import { parseConditions } from './conditions-data.js';
+import { parseSceneView } from './scene-view.js';
 
 const project = Deno.env.get('SUPABASE_URL');
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -207,6 +208,7 @@ function sanitizeState(input) {
       opacity: grid.opacity, visible: grid.visible, snap: grid.snap,
       ...(grid.hiddenCells !== undefined && { hiddenCells: sanitizeGridShape(grid.hiddenCells) }) },
     tokens: safeTokens,
+    ...(input.initialView !== undefined && { initialView: sanitizeSceneObjects(parseSceneView, input.initialView) }),
     ...(input.vision !== undefined && { vision: sanitizeVision(input.vision) }),
     ...(input.jukebox !== undefined && { jukebox: sanitizeJukebox(input.jukebox) }),
     ...(input.annotations !== undefined && { annotations: sanitizeSceneObjects(parseAnnotations, input.annotations) }),
@@ -454,6 +456,22 @@ async function handle(request) {
     return new Response(response.body, { headers: { ...headers, 'Content-Type': mime, 'X-Content-Type-Options': 'nosniff' } });
   }
   if (room.role !== 'gm') throw new RequestError(403, 'This action is available to the GM.');
+  if (action === 'share-view' && request.method === 'POST') {
+    const input = await readJson(request, 4096);
+    const view = sanitizeSceneObjects(parseSceneView, input?.view);
+    if (!view || typeof input.id !== 'string' || !uuid.test(input.id)) throw new RequestError(400, 'Choose a valid map view.');
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const { state, revision } = await stateRow(id);
+      if (input.mapKind !== state.mapKind || input.mapVersion !== state.mapVersion || (input.sceneId ?? null) !== (state.sceneId ?? null)) {
+        throw new RequestError(409, 'The map changed. Share the view again after the room syncs.');
+      }
+      if (state.cameraFocus?.id === input.id) return json({ revision });
+      const cameraFocus = { id: input.id, view, sceneId: state.sceneId ?? null, mapKind: state.mapKind, mapVersion: state.mapVersion };
+      const updated = await update(id, revision, { ...state, cameraFocus });
+      if (updated) return json({ revision: updated });
+    }
+    throw new RequestError(409, 'The table is busy. Share the view again.');
+  }
   if (action === 'invite' && request.method === 'POST') return registerInvite(request, room, rawKey);
   if (action === 'map' && request.method === 'PUT') {
     const version = params.get('version');
@@ -479,6 +497,7 @@ async function handle(request) {
     const next = sanitizeState({
       ...state,
       grid,
+      initialView: state?.initialView === undefined && sameMap ? saved.state.initialView : state?.initialView,
       vision: state?.vision === undefined && sameMap ? saved.state.vision : state?.vision,
       annotations: state?.annotations === undefined && sameMap ? saved.state.annotations : state?.annotations,
       regions: state?.regions === undefined && sameMap ? saved.state.regions : state?.regions,
@@ -488,6 +507,7 @@ async function handle(request) {
     });
     if (saved.state.chat !== undefined) next.chat = saved.state.chat;
     if (saved.state.tableCall !== undefined) next.tableCall = saved.state.tableCall;
+    if (sameMap && saved.state.cameraFocus !== undefined) next.cameraFocus = saved.state.cameraFocus;
     if (saved.state.ping?.mapVersion === next.mapVersion && saved.state.mapKind === next.mapKind && (saved.state.sceneId ?? null) === next.sceneId) next.ping = saved.state.ping;
     const accepted = await update(id, revision, next);
     if (!accepted) throw new RequestError(409, 'The room changed. Retrying the update may help.');

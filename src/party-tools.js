@@ -100,23 +100,28 @@ export function createPlayerPartyPreset(name, tokens, options) {
 export function placeParty(preset, sceneTokens = [], options = {}) {
   if (!preset || !Array.isArray(preset.members)) throw new Error('This preset is invalid.');
   const tokens = Array.isArray(sceneTokens) ? [...sceneTokens] : [];
-  const existingKeys = new Set(tokens.filter((t) => t.partyMemberId).map((t) => `member:${t.partyMemberId}`));
-  for (const t of tokens) if (t.id) existingKeys.add(`member:${t.id}`);
+  const namedTokens = tokens.filter((token) => token.controllerId && !token.gmOnly);
+  const tokenIds = new Set(tokens.map(({ id }) => id));
+  const memberIds = new Set(namedTokens.map(({ partyMemberId }) => partyMemberId));
   const characterCounts = new Map();
   for (const m of preset.members) if (m.characterId) characterCounts.set(m.characterId, (characterCounts.get(m.characterId) ?? 0) + 1);
-  for (const t of tokens) if (t.characterId && characterCounts.get(t.characterId) === 1) existingKeys.add(`character:${t.characterId}`);
-  const bySourceId = new Map((options.sourceTokens ?? []).map((t) => [t.partyMemberId ?? t.id, t]));
+  const characterIds = new Set(namedTokens.filter(({ characterId }) => characterCounts.get(characterId) === 1).map(({ characterId }) => characterId));
+  const namedSources = (options.sourceTokens ?? []).filter((token) => token.controllerId && !token.gmOnly);
+  const bySourceId = new Map(namedSources.map((token) => [token.partyMemberId ?? token.id, token]));
   const missing = preset.kind === 'token' ? preset.members : preset.members.filter((m) =>
-    !existingKeys.has(`member:${m.partyMemberId}`) && !existingKeys.has(`character:${m.characterId}`));
+    !tokenIds.has(m.partyMemberId) && !memberIds.has(m.partyMemberId) && !characterIds.has(m.characterId));
   if (missing.length && tokens.length + missing.length > 500) throw new Error('A scene can hold up to 500 live tokens.');
   const occupied = tokens.map(({ x, y, size }) => ({ x, y, half: (options.grid?.size ?? 64) * size / 2 }));
   const makeId = options.idFactory ?? uid;
   for (const member of missing) {
     const source = bySourceId.get(member.partyMemberId) ?? (characterCounts.get(member.characterId) === 1
-      ? (options.sourceTokens ?? []).find((token) => token.characterId === member.characterId) : null);
-    const placed = cleanMember(preset.kind === 'party' && source && !source.gmOnly ? source : member,
+      ? namedSources.find((token) => token.characterId === member.characterId) : null);
+    const placed = cleanMember(preset.kind === 'party' && source ? source : member,
       member.partyMemberId, preset.kind === 'party');
-    if (preset.kind === 'token') placed.controllerId = null;
+    if (preset.kind === 'token') {
+      placed.controllerId = null;
+      delete placed.partyMemberId;
+    }
     const point = nextOpenPoint(placed, occupied, options);
     tokens.push({ ...placed, ...point, id: makeId() });
   }
