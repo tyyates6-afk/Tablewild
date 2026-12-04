@@ -926,6 +926,23 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-brig
 .friends-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .friends-handle { flex: 1; min-width: min(90px, 100%); }
 .friends-empty { color: var(--muted); font-size: .8125rem; }
+.policy-links { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.125rem; }
+.policy-links a { color: var(--accent-strong); text-underline-offset: .2em; }
+.policy-links a[aria-current="page"] { color: var(--text); font-weight: 700; }
+.campaign-policy-footer { margin-top: 1.75rem; font-size: .875rem; }
+.friends-policy-links { font-size: .875rem; }
+.friends-content > .friends-policy-links { margin-top: 1rem; }
+.friends-consent { display: grid; gap: .625rem; }
+.friends-consent .friends-consent-label { display: flex; align-items: flex-start; gap: .55rem; }
+.friends-consent input { flex: none; width: 1rem; height: 1rem; margin: .2em 0 0; accent-color: var(--accent); }
+.policy-page { display: block; height: auto; overflow: auto; }
+.policy-brand { color: var(--text); font-size: 1.225rem; font-weight: 750; text-decoration: none; }
+.policy-page .masthead { flex-wrap: wrap; padding-block: .75rem; }
+.policy-document { width: min(100% - 2rem, 45rem); margin: clamp(2rem, 6vw, 4.5rem) auto; }
+.policy-document h1 { font-size: clamp(1.8rem, 5vw, 2.7rem); line-height: 1.1; }
+.policy-document h2 { margin-top: 1.6rem; font-size: 1.15rem; }
+.policy-document p { margin: .5rem 0 1rem; line-height: 1.65; }
+.policy-date { color: var(--muted); font-size: .9rem; }
 @media (max-width: 560px) {
   .masthead { flex-wrap: wrap; padding-block: 7px; }
   .mast-actions { flex-wrap: wrap; }

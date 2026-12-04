@@ -41,4 +41,6 @@ Open **Call** in a live room to join voice and video as the GM or a named player
 
 Open **Friends** on the home page or at the table to register, choose a handle, and send or accept friend requests. Share your exact handle to be found. Account sign-in and friendships are independent of live room invites.
 
+The signup form links to the [Terms of Service](./terms.html) and [Privacy Policy](./privacy.html). The accounts function checks the accepted version and records it with the registration time. Publish the frontend and accounts function together when changing the Terms version.
+
 For hosted friends lists, apply the accounts migration and deploy `tablewild-accounts` alongside the updated `tablewild-live` function. Enable email sign-up in the Supabase project's Auth settings, set the Site URL to the published Tablewild site, and configure email delivery for confirmations.

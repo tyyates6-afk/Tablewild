@@ -18,7 +18,16 @@ export function setupFriends({ dialog, openButton, api }) {
   const status = element(doc, 'p', 'friends-status'); status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
   const error = element(doc, 'p', 'input-error friends-error'); error.setAttribute('role', 'alert'); error.hidden = true;
   const content = element(doc, 'div', 'friends-content-body');
-  form.append(header, status, error, content); dialog.replaceChildren(form);
+  const policies = element(doc, 'nav', 'policy-links friends-policy-links');
+  policies.setAttribute('aria-label', 'Tablewild policies');
+  for (const [title, url] of [['Terms of Service', './terms.html'], ['Privacy Policy', './privacy.html']]) {
+    const link = element(doc, 'a', '', title);
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    policies.append(link);
+  }
+  form.append(header, status, error, content, policies); dialog.replaceChildren(form);
   dialog.setAttribute('aria-labelledby', title.id);
   let busy = false;
   let generation = 0;
@@ -69,23 +78,38 @@ export function setupFriends({ dialog, openButton, api }) {
     const auth = element(doc, 'form', 'friends-auth-form');
     const email = field('Email', 'email', 'email', { autocomplete: 'email', maxLength: 254 });
     const password = field('Password', 'password', 'password', { autocomplete: mode === 'signin' ? 'current-password' : 'new-password', maxLength: 128 });
-    if (mode === 'register') password.input.minLength = 8;
-    const submit = element(doc, 'button', 'button primary', mode === 'signin' ? 'Sign in' : 'Create account'); submit.type = 'submit';
+    const registering = mode === 'register';
+    const submit = element(doc, 'button', 'button primary', registering ? 'Create account' : 'Sign in'); submit.type = 'submit';
     auth.append(email.label, password.label);
-    if (mode === 'register') {
+    let agree;
+    if (registering) {
+      password.input.minLength = 8;
       const help = element(doc, 'p', 'field-help', 'Use at least eight characters. Check your inbox if your account requires email confirmation.');
-      auth.append(help);
+      const consent = element(doc, 'div', 'friends-consent');
+      const label = element(doc, 'label', 'friends-consent-label');
+      agree = element(doc, 'input');
+      agree.type = 'checkbox';
+      agree.name = 'terms';
+      agree.required = true;
+      label.append(agree, element(doc, 'span', '', 'I agree to the Tablewild Terms of Service.'));
+      consent.append(policies, label);
+      auth.append(help, consent);
+    } else {
+      form.append(policies);
     }
     auth.append(submit); auth.addEventListener('submit', event => {
       event.preventDefault(); if (busy) return;
-      const method = mode === 'signin' ? api.signIn : api.signUp;
-      void action(() => method.call(api, email.input.value.trim(), password.input.value),
-        (session) => mode === 'register' && !session ? 'Check your email for a confirmation link.' : 'Signed in.');
+      const address = email.input.value.trim();
+      const secret = password.input.value;
+      if (registering && !agree.checked) return;
+      void action(() => registering ? api.signUp(address, secret, agree.checked) : api.signIn(address, secret),
+        (session) => registering && !session ? 'Check your email for a confirmation link.' : 'Signed in.');
     });
     content.append(auth);
   }
   function renderAccount(data) {
     content.replaceChildren();
+    form.append(policies);
     const identity = element(doc, 'div', 'friends-account-summary');
     identity.append(element(doc, 'p', 'field-label', 'Signed in as'), element(doc, 'strong', '', data.email || 'Tablewild account'));
     content.append(identity);

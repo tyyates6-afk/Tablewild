@@ -19,6 +19,7 @@ function listen(server) {
 }
 
 async function main() {
+  const { TERMS_VERSION } = await import('./supabase/functions/tablewild-accounts/terms-version.js');
   const root = resolve('.');
   const profile = await mkdtemp(join(root, '.campaign-qa-profile-ui-'));
   const temp = createServer();
@@ -27,6 +28,7 @@ async function main() {
   const preview = spawn(process.execPath, ['server.js'], { env: { ...process.env, PORT: String(mainPort) }, stdio: 'ignore' });
   let chrome, socket;
   let email = null, handle = null, accepted = false;
+  let signupVersion;
   const proxy = createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://127.0.0.1');
@@ -34,7 +36,11 @@ async function main() {
         const action = url.searchParams.get('action');
         const input = request.method === 'POST' ? JSON.parse(await new Response(request).text()) : {};
         let data;
-        if (action === 'sign-in') {
+        if (action === 'sign-up') {
+          signupVersion = input.termsVersion;
+          assert.equal(signupVersion, TERMS_VERSION);
+          data = { session: null };
+        } else if (action === 'sign-in') {
           email = input.email;
           data = { session: { email, accessToken: 'fixture-only-access', refreshToken: 'fixture-only-refresh', expiresAt: Date.now() / 1000 + 3600 } };
         } else {
@@ -91,8 +97,30 @@ async function main() {
     const see = (expr, message) => until(() => query(expr), message);
     const text = (selector, words) => see('document.querySelector(' + JSON.stringify(selector) + ')?.innerText.includes(' + JSON.stringify(words) + ')', selector + ' did not show ' + words);
     await see("document.querySelector('[data-campaign-mode=gm]')?.href", 'Campaign did not boot');
+    for (const [path, title] of [['/terms.html', 'Terms of Service'], ['/privacy.html', 'Privacy Policy']]) {
+      const response = await fetch(origin + path);
+      assert.equal(response.status, 200);
+      assert.ok((await response.text()).includes(`<h1>${title}</h1>`));
+    }
     await click('#friends-open');
     await text('#friends-dialog', 'Sign in');
+    await click('.friends-auth-tabs button:nth-child(2)');
+    assert.equal(await query("document.querySelector('.friends-consent a[href$=\"terms.html\"]').target"), '_blank');
+    assert.equal(await query("document.querySelector('.friends-consent a[href$=\"privacy.html\"]').target"), '_blank');
+    assert.equal(await js(`(() => {
+      const signup = document.querySelector('.friends-auth-form');
+      signup.email.value = 'register@example.test';
+      signup.password.value = 'fictional-qa-password';
+      signup.requestSubmit();
+      return signup.checkValidity();
+    })()`), false);
+    await delay(150);
+    assert.equal(signupVersion, undefined);
+    await js("document.querySelector('.friends-consent input').click(); document.querySelector('.friends-auth-form').requestSubmit()");
+    await text('#friends-status, .friends-status', 'Check your email for a confirmation link.');
+    assert.equal(signupVersion, TERMS_VERSION);
+    console.log('Both policy pages loaded. Registration required explicit Terms agreement and submitted the current version.');
+
     await js("form = document.querySelector('.friends-auth-form'); form.email.value='fixture@example.test'; form.password.value='fictional-qa-password'; form.requestSubmit()");
     await text('#friends-dialog', 'Choose your handle');
     await js("form = document.querySelector('.friends-handle-form'); form.handle.value='fixture_name'; form.requestSubmit()");

@@ -1,3 +1,5 @@
+import { TERMS_VERSION } from './terms-version.js';
+
 const project = Deno.env.get('SUPABASE_URL') ?? '';
 const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY') ?? '';
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
@@ -178,8 +180,16 @@ Deno.serve(async (request) => {
     const action = new URL(request.url).searchParams.get('action') ?? '';
     if (action === 'sign-up' && request.method === 'POST') {
       const input = await body(request);
+      if (input.termsVersion !== TERMS_VERSION) {
+        throw new ApiError(428, 'Review and accept the current Tablewild Terms of Service before creating an account.');
+      }
       if (typeof input.email !== 'string' || input.email.length > 254 || typeof input.password !== 'string' || input.password.length < 8 || input.password.length > 128) throw new ApiError(400, 'Enter a valid email and a password of at least 8 characters.');
-      return json(normalizedSession(await authFetch('signup', { method: 'POST', body: JSON.stringify({ email: input.email.trim(), password: input.password }) })));
+      const signup = {
+        email: input.email.trim(),
+        password: input.password,
+        data: { tablewild_terms: { version: TERMS_VERSION, accepted_at: new Date().toISOString() } },
+      };
+      return json(normalizedSession(await authFetch('signup', { method: 'POST', body: JSON.stringify(signup) })));
     }
     if (action === 'sign-in' && request.method === 'POST') {
       const input = await body(request);

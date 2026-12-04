@@ -1,3 +1,5 @@
+import { TERMS_VERSION } from '../supabase/functions/tablewild-accounts/terms-version.js';
+
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-accounts';
 const sessionKey = 'tablewild-account-session';
 let cachedSession = null;
@@ -63,8 +65,8 @@ async function activeSession() {
   return refreshInProgress;
 }
 
-async function authenticate(action, email, password) {
-  const { session } = await request(action, { email, password });
+async function authenticate(action, credentials) {
+  const { session } = await request(action, credentials);
   setSession(session ?? null);
   return session ? { email: session.email } : null;
 }
@@ -92,8 +94,11 @@ export const accountApi = {
       return null;
     }
   },
-  signIn: (email, password) => authenticate('sign-in', email, password),
-  signUp: (email, password) => authenticate('sign-up', email, password),
+  signIn: (email, password) => authenticate('sign-in', { email, password }),
+  async signUp(email, password, acceptedTerms) {
+    if (acceptedTerms !== true) throw new Error('Accept the Terms of Service to create an account.');
+    return authenticate('sign-up', { email, password, termsVersion: TERMS_VERSION });
+  },
   async signOut() {
     const session = readSession();
     setSession(null);
