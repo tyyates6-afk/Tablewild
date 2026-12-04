@@ -166,14 +166,14 @@ function saveStatus(text, status, title = '') {
   $('save-status').title = title;
 }
 
-function markChanged(change) {
+function markChanged(change, map = state.map) {
   if (!activeCampaign || onlineGuest) return;
   const { id } = activeCampaign;
   const ticket = ++changeCount;
   saveStatus('Saving…', 'saving');
   const room = isGM ? onlineRoom : null;
-  const dimensions = { width: state.map.width, height: state.map.height };
-  writeQueue = writeQueue.then(async () => {
+  const dimensions = { width: map.width, height: map.height };
+  const savedChange = writeQueue.then(async () => {
     const previous = room && room === onlineRoom ? await loadCampaign(id) : null;
     const saved = await patchCampaign(id, change);
     if (previous && room === onlineRoom) {
@@ -188,9 +188,12 @@ function markChanged(change) {
       saveStatus('Saved locally', 'saved');
       void synchronizeCampaign();
     }
-  }).catch((error) => {
+    return saved;
+  });
+  writeQueue = savedChange.catch((error) => {
     if (ticket === changeCount) saveStatus('Save unavailable', 'error', error.message);
   });
+  return savedChange;
 }
 
 async function synchronizeCampaign() {
@@ -1236,6 +1239,16 @@ async function makeUploadMap(blob, name, version) {
   }
 }
 
+function sceneMapDetails(table) {
+  const kind = table.mapFile ? 'upload' : table.mapKind === 'blank' ? 'blank' : 'demo';
+  const base = kind === 'blank' ? BLANK_MAP : STARTER_MAP;
+  return { ...base, kind, version: table.mapVersion ?? null, name: table.mapName || (table.mapFile ? 'Imported map' : base.name) };
+}
+
+async function prepareSceneMap(table, details = sceneMapDetails(table)) {
+  return table.mapFile ? makeUploadMap(table.mapFile, details.name, details.version) : details;
+}
+
 function swapMap(map, blob) {
   pingMarker?.remove();
   stopGridTool();
@@ -1262,16 +1275,14 @@ async function uploadMap(file) {
   toast(`Imported ${name}`);
 }
 
-async function restoreTable(table, isCurrent = () => true) {
+async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
   const mapFile = table.mapFile || null;
-  const kind = mapFile ? 'upload' : table.mapKind === 'blank' ? 'blank' : 'demo';
-  const version = table.mapVersion ?? null;
-  const base = kind === 'blank' ? BLANK_MAP : STARTER_MAP;
-  const name = table.mapName || (mapFile ? 'Imported map' : base.name);
+  const details = sceneMapDetails(table);
+  const { kind, version, name } = details;
   const sceneId = table.sceneId ?? null;
   const sceneChanged = state.sceneId !== sceneId;
-  const mapChanged = sceneChanged || state.map.kind !== kind || state.map.version !== version || state.map.name !== name;
-  const map = mapChanged && mapFile ? await makeUploadMap(mapFile, name, version) : { ...base, name };
+  const mapChanged = sceneChanged || state.map.kind !== kind || state.map.version !== version;
+  const map = mapChanged ? preparedMap ?? await prepareSceneMap(table, details) : null;
   if (!isCurrent()) {
     if (mapChanged && mapFile) URL.revokeObjectURL(map.url);
     return false;
@@ -1290,8 +1301,12 @@ async function restoreTable(table, isCurrent = () => true) {
   state.playerDiceHistory = table.playerDiceHistory ?? [];
   if (!selectedToken()) state.selectedTokenId = null;
   if (previousHistory !== JSON.stringify(state[rollHistoryKey])) dice.setHistory(state[rollHistoryKey]);
-  if (mapChanged) swapMap(map, mapFile);
-  else render();
+  if (mapChanged) {
+    swapMap({ ...map, name }, mapFile);
+  } else {
+    if (name !== state.map.name) state.map = { ...state.map, name };
+    render();
+  }
   return true;
 }
 
@@ -1315,6 +1330,12 @@ function selectedSceneId() {
   return $('scene-choice').value || null;
 }
 
+function closeSceneEditor() {
+  $('scene-edit-form').reset();
+  $('scene-edit-form').hidden = true;
+  $('scene-edit').setAttribute('aria-expanded', 'false');
+}
+
 function updateSceneControls() {
   const scenes = listedScenes();
   const index = scenes.findIndex((scene) => scene.sceneId === selectedSceneId());
@@ -1322,21 +1343,62 @@ function updateSceneControls() {
   $('scene-down').disabled = index < 0 || index >= scenes.length - 1;
   $('scene-sort').disabled = scenes.length <= 1;
   $('scene-edit').disabled = index < 0;
-  $('scene-delete').disabled = index < 0 || scenes.length <= 1;
-  $('scene-edit-form').hidden = true;
-  $('scene-edit').setAttribute('aria-expanded', 'false');
+  $('scene-delete').disabled = index < 0;
+  closeSceneEditor();
 }
 
 function renderScenes(selectId = state.sceneId) {
   const select = $('scene-choice');
   select.replaceChildren(...listedScenes().map((scene) =>
-    new Option(scene.mapName + (scene.sceneId === state.sceneId ? ' (current)' : ''), scene.sceneId ?? '')));
+    new Option(sceneMapDetails(scene).name + (scene.sceneId === state.sceneId ? ' (current)' : ''), scene.sceneId ?? '')));
   if (Array.from(select.options).some((option) => option.value === (selectId ?? ''))) select.value = selectId ?? '';
   updateSceneControls();
 }
 
 function canManageScenes() {
   return isGM && activeCampaign && !workspace.inert && !tableFileBusy;
+}
+
+async function runSceneOperation(operation) {
+  if (!canManageScenes()) return false;
+  const dialog = $('scenes-dialog');
+  $('scene-message').textContent = '';
+  workspace.inert = true;
+  dialog.inert = true;
+  try {
+    await operation(dialog);
+    return true;
+  } catch (error) {
+    $('scene-message').textContent = error.message;
+    return false;
+  } finally {
+    workspace.inert = false;
+    dialog.inert = false;
+    void synchronizeCampaign();
+  }
+}
+
+async function saveScenePatch(update, preparedMap) {
+  const saved = await markChanged(update, preparedMap ?? state.map);
+  await restoreTable(saved.table, undefined, preparedMap);
+  lastAppliedAt = Math.max(lastAppliedAt, saved.updatedAt);
+}
+
+function sceneSnapshot(table) {
+  const { kind, version, name } = sceneMapDetails(table);
+  return {
+    sceneId: table.sceneId ?? null,
+    mapFile: table.mapFile ?? null,
+    mapVersion: version,
+    mapName: name,
+    mapKind: kind,
+    grid: table.grid ?? defaultGrid(),
+    tokens: table.tokens ?? [],
+  };
+}
+
+function newScene(name) {
+  return { ...sceneSnapshot(emptyTable(BLANK_MAP)), mapName: name, sceneId: crypto.randomUUID() };
 }
 
 function saveSceneOrder(scenes, selectedId, message) {
@@ -1358,22 +1420,43 @@ function moveScene(direction) {
   saveSceneOrder(scenes, id, 'Scene moved.');
 }
 
-function editSceneName(event) {
+async function editScene(event) {
   event.preventDefault();
   const name = $('scene-edit-name').value.trim();
-  if (!canManageScenes() || !name) return;
-  const id = selectedSceneId();
-  if (id === state.sceneId) {
-    state.map = { ...state.map, name };
-    markChanged({ mapName: name });
-    render();
-  } else {
-    state.scenes = state.scenes.map((scene) => scene.sceneId === id ? { ...scene, mapName: name } : scene);
-    markChanged({ scenes: state.scenes });
+  if (!name || name.length > 80) {
+    $('scene-message').textContent = 'Enter a scene name of up to 80 characters.';
+    return;
   }
-  renderScenes(id);
-  $('scene-edit').focus();
-  $('scene-message').textContent = 'Scene renamed.';
+  const id = selectedSceneId();
+  const activeId = state.sceneId;
+  const file = $('scene-edit-map').files[0];
+  const saved = await runSceneOperation(async () => {
+    const blob = file && imageBlob(file, MAP_LIMIT);
+    const map = blob && await makeUploadMap(blob, name, crypto.randomUUID());
+    function changes(scene) {
+      if (!map) return { mapName: name };
+      const grid = scene.grid ?? defaultGrid();
+      const tokens = (scene.tokens ?? []).map((token) => ({
+        ...token,
+        ...board.positionWithinMap(token, token.x, token.y, { grid, map }),
+      }));
+      return { mapName: name, mapKind: 'upload', mapVersion: map.version, mapFile: blob, grid, tokens };
+    }
+    try {
+      await saveScenePatch((table) => {
+        if ((table.sceneId ?? null) !== activeId) throw new Error('The active scene changed. Reopen Scenes and try again.');
+        if (id === activeId) return changes(table);
+        const scenes = table.scenes ?? [];
+        if (!scenes.some((scene) => scene.sceneId === id)) throw new Error('That scene is no longer available.');
+        return { scenes: scenes.map((scene) => scene.sceneId === id ? { ...scene, ...changes(scene) } : scene) };
+      }, id === activeId ? map : null);
+      renderScenes(id);
+      $('scene-message').textContent = 'Scene updated.';
+    } finally {
+      if (map && map.url !== state.map.url) URL.revokeObjectURL(map.url);
+    }
+  });
+  if (saved) $('scene-edit').focus({ preventScroll: true });
 }
 
 async function deleteScene() {
@@ -1381,24 +1464,37 @@ async function deleteScene() {
   const scenes = listedScenes();
   const index = scenes.findIndex((scene) => scene.sceneId === selectedSceneId());
   const scene = scenes[index];
-  if (!scene || scenes.length < 2 || !window.confirm(`Delete “${scene.mapName}” and its map and tokens?`)) return;
+  if (!scene) return;
+  const message = `Delete “${sceneMapDetails(scene).name}” and its map, grid, and tokens?`;
+  const fallback = scenes.length === 1 ? ' A new blank scene will open.' : '';
+  if (!window.confirm(message + fallback)) return;
   const next = scenes[index + 1] ?? scenes[index - 1];
   if (scene.sceneId === state.sceneId) {
-    await openScene(next.sceneId, true);
+    await openScene(next?.sceneId, true);
     return;
   }
-  if (index < state.scenePosition) state.scenePosition--;
-  state.scenes = state.scenes.filter((item) => item.sceneId !== scene.sceneId);
-  markChanged({ scenes: state.scenes, scenePosition: state.scenePosition });
-  renderScenes(next.sceneId);
-  $('scene-message').textContent = 'Scene deleted.';
+  const deleted = await runSceneOperation(async () => {
+    await saveScenePatch((table) => {
+      const stored = table.scenes ?? [];
+      const index = stored.findIndex((item) => item.sceneId === scene.sceneId);
+      if (index === -1) throw new Error('The selected scene changed. Reopen Scenes and try again.');
+      const position = scenePosition(table);
+      return {
+        scenes: stored.filter((item) => item.sceneId !== scene.sceneId),
+        scenePosition: position - Number(index < position),
+      };
+    });
+    renderScenes(next.sceneId);
+    $('scene-message').textContent = 'Scene deleted.';
+  });
+  if (deleted) $('scene-choice').focus({ preventScroll: true });
 }
 
 async function addScene(event) {
   event.preventDefault();
   const name = $('scene-name').value.trim();
   if (!name || !canManageScenes()) return;
-  const scene = { ...emptyTable(BLANK_MAP), mapName: name, sceneId: crypto.randomUUID() };
+  const scene = newScene(name);
   state.scenes = [...state.scenes, scene];
   markChanged({ scenes: state.scenes });
   event.target.reset();
@@ -1413,40 +1509,55 @@ async function openScene(selection, deleteCurrent = false) {
     return;
   }
   const currentId = state.sceneId;
-  workspace.inert = true;
-  const dialog = $('scenes-dialog');
-  dialog.inert = true;
-  try {
+  await runSceneOperation(async (dialog) => {
     await writeQueue;
-    const campaign = await loadCampaign(activeCampaign.id);
-    const table = campaign.table;
-    if (deleteCurrent && (table.sceneId ?? null) !== currentId) throw new Error('The current scene changed. Reopen Scenes and try again.');
-    const target = (table.scenes ?? []).find((scene) => scene.sceneId === selection);
+    const { table } = await loadCampaign(activeCampaign.id);
+    function checkCurrent(latest) {
+      if ((latest.sceneId ?? null) !== currentId) throw new Error('The active scene changed. Reopen Scenes and try again.');
+    }
+    checkCurrent(table);
+    const replacement = deleteCurrent && selection === undefined;
+    const target = replacement && !table.scenes?.length
+      ? newScene(BLANK_MAP.name)
+      : (table.scenes ?? []).find((scene) => scene.sceneId === selection);
     if (!target) throw new Error('That scene could not be opened.');
-    const { mapFile, mapVersion, mapName, mapKind, grid, tokens } = table;
-    const current = { mapFile, mapVersion, mapName, mapKind, grid, tokens, sceneId: table.sceneId ?? null };
-    const ordered = deleteCurrent ? table.scenes : orderedScenes(table, current);
-    const position = ordered.findIndex((scene) => scene.sceneId === selection);
-    const scenes = ordered.filter((scene) => scene.sceneId !== selection);
-    const mapVersionForScene = target.mapVersion ?? (target.mapFile ? crypto.randomUUID() : null);
-    const next = { ...table, ...target, mapVersion: mapVersionForScene, players: table.players, diceHistory: table.diceHistory,
-      playerDiceHistory: table.playerDiceHistory, scenes, scenePosition: position };
-    await restoreTable(next);
-    markChanged(snapshot());
+    const version = target.mapVersion ?? (target.mapFile ? crypto.randomUUID() : null);
+    const map = await prepareSceneMap({ ...target, mapVersion: version });
+    try {
+      await saveScenePatch((latest) => {
+        checkCurrent(latest);
+        if (replacement) {
+          if (latest.scenes?.length) throw new Error('A scene was added. Reopen Scenes and try again.');
+          return { ...sceneSnapshot(target), scenes: [], scenePosition: 0 };
+        }
+        const order = deleteCurrent ? latest.scenes ?? [] : orderedScenes(latest, sceneSnapshot(latest));
+        const position = order.findIndex((scene) => scene.sceneId === selection);
+        const selected = order[position];
+        if (!selected || selected.mapVersion !== target.mapVersion || selected.mapKind !== target.mapKind) {
+          throw new Error('The selected scene map changed. Reopen Scenes and try again.');
+        }
+        return {
+          ...sceneSnapshot(selected),
+          mapVersion: version,
+          scenes: order.filter((scene) => scene.sceneId !== selection),
+          scenePosition: position,
+        };
+      }, map);
+    } finally {
+      if (map.kind === 'upload' && map.url !== state.map.url) URL.revokeObjectURL(map.url);
+    }
     dialog.close();
     toast(deleteCurrent ? 'Scene deleted. Opened ' + state.map.name : 'Opened ' + state.map.name);
-  } catch (error) {
-    $('scene-message').textContent = error.message;
-  } finally {
-    workspace.inert = false;
-    dialog.inert = false;
-  }
+  });
 }
 
 $('scenes-open').addEventListener('click', () => {
   renderScenes();
   $('scene-message').textContent = '';
   $('scenes-dialog').showModal();
+});
+$('scenes-dialog').addEventListener('cancel', (event) => {
+  if ($('scenes-dialog').inert) event.preventDefault();
 });
 $('scene-add-form').addEventListener('submit', addScene);
 $('scene-switch-form').addEventListener('submit', (event) => {
@@ -1459,18 +1570,22 @@ $('scene-down').addEventListener('click', () => moveScene(1));
 $('scene-sort').addEventListener('click', () => {
   if (!canManageScenes()) return;
   const scenes = listedScenes().sort((a, b) =>
-    a.mapName.localeCompare(b.mapName, undefined, { numeric: true, sensitivity: 'base' }));
+    sceneMapDetails(a).name.localeCompare(sceneMapDetails(b).name, undefined, { numeric: true, sensitivity: 'base' }));
   saveSceneOrder(scenes, selectedSceneId(), 'Scenes sorted by name.');
 });
 $('scene-edit').addEventListener('click', () => {
   const scene = listedScenes().find((item) => item.sceneId === selectedSceneId());
   if (!scene || !canManageScenes()) return;
-  $('scene-edit-name').value = scene.mapName;
+  $('scene-edit-name').value = sceneMapDetails(scene).name;
   $('scene-edit-form').hidden = false;
   $('scene-edit').setAttribute('aria-expanded', 'true');
   $('scene-edit-name').focus();
 });
-$('scene-edit-form').addEventListener('submit', editSceneName);
+$('scene-edit-cancel').addEventListener('click', () => {
+  closeSceneEditor();
+  $('scene-edit').focus({ preventScroll: true });
+});
+$('scene-edit-form').addEventListener('submit', editScene);
 $('scene-delete').addEventListener('click', deleteScene);
 
 async function handleTableFiles(input, callback) {

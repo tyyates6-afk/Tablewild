@@ -816,6 +816,8 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-brig
   .table-mode { padding-inline: 5px; font-size: .75rem; }
 }
 .scene-management { display: flex; flex-wrap: wrap; gap: 6px; }
+.scene-editor { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line-bright); border-radius: 8px; }
+.scene-editor input[type="file"] { width: 100%; }
 .initiative-list { display: grid; gap: 6px; padding: 0; list-style: none; }
 .initiative-list li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; }
 .initiative-list li[aria-current="step"] { background: #433553; }

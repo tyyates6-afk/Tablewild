@@ -618,8 +618,7 @@ export function createBoard({
     drawView();
   }
 
-  function boundedTokenPoint(token, x, y) {
-    const { grid, map } = state;
+  function boundedTokenPoint(token, x, y, { grid, map } = state) {
     const radius = token.size * grid.size / 2;
     const minX = Math.min(radius, map.width / 2);
     const minY = Math.min(radius, map.height / 2);

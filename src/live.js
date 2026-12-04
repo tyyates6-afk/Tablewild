@@ -137,7 +137,7 @@ export function liveDelta(before, after, dimensions) {
   if (newMap) {
     const { mapName, mapVersion, mapKind, width, height } = toLiveState(after, dimensions);
     Object.assign(properties, { mapName, mapVersion, mapKind, width, height });
-  }
+  } else if (before.mapName !== after.mapName) properties.mapName = after.mapName;
   if (!changed.size && !deleted.length && !Object.keys(properties).length && !updateCharacters) return null;
   return {
     image: newMap ? after.mapFile : null,
