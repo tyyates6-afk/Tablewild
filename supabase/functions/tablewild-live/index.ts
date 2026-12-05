@@ -27,7 +27,7 @@ const jsonLimit = 4 * 1024 * 1024 + handoutLimit + characterByteLimit + hiddenGr
 const mapLimit = 32 * 1024 * 1024;
 
 class RequestError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, code = undefined) { super(message); this.status = status; this.code = code; }
 }
 
 function json(value, status = 200) {
@@ -37,6 +37,23 @@ function json(value, status = 200) {
 async function digest(value) {
   const bytes = new TextEncoder().encode(value);
   return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function roomUpdateTopic(room) {
+  return 'tablewild-room-' + await digest('tablewild-updates:' + room.owner_hash);
+}
+
+function signalTokenMove(room) {
+  if (!authKey) return;
+  const task = (async () => {
+    const topic = await roomUpdateTopic(room);
+    const response = await fetch(`${project}/realtime/v1/api/broadcast/${topic}/events/token-moved`, {
+      method: 'POST', headers: { apikey: serviceKey, 'Content-Type': 'application/json' }, body: '{}',
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!response.ok) console.warn('Tablewild realtime notification failed', response.status);
+  })().catch(() => console.warn('Tablewild realtime notification unavailable.'));
+  globalThis.EdgeRuntime?.waitUntil(task);
 }
 
 async function call(path, options = {}) {
@@ -442,7 +459,7 @@ async function friendInvitations(accountId) {
 }
 
 async function update(id, revision, fields) {
-  const response = await call(roomPath(id, '&revision=eq.' + revision), {
+  const response = await call(roomPath(id, '&revision=eq.' + revision + '&select=revision'), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
     body: JSON.stringify({ ...fields, revision: revision + 1 }),
@@ -495,7 +512,8 @@ async function handle(request) {
     }
     const { state, revision, room: actor } = await currentState(room, authorize);
     return json({ name: actor.name, playerName: actor.player?.name ?? null, playerId: actor.player?.id ?? null,
-      canLinkAccount: Boolean(actor.player && !actor.player.accountId), revision, state: projected(state, actor) });
+      canLinkAccount: Boolean(actor.player && !actor.player.accountId), revision, state: projected(state, actor),
+      ...(authKey && { realtime: { topic: await roomUpdateTopic(actor), apiKey: authKey } }) });
   }
   if (action === 'ping' && request.method === 'POST') {
     const ping = await readJson(request) ?? {};
@@ -511,8 +529,8 @@ async function handle(request) {
     }
     throw new RequestError(409, 'The table is busy. Try pinging again.');
   }
-  if (action === 'move' && request.method === 'POST' && room.role === 'player') {
-    const { tokenId, x, y, mapVersion, sceneId } = await readJson(request) ?? {};
+  if (action === 'move' && request.method === 'POST') {
+    const { tokenId, x, y, mapVersion, sceneId } = await readJson(request, 4096) ?? {};
     let actor = room;
     for (let retry = 0; retry < 5; retry += 1) {
       const { state, revision } = await stateRow(id);
@@ -521,20 +539,26 @@ async function handle(request) {
         if (actor.revision !== revision) continue;
       }
       const token = state.tokens.find(({ id }) => id === tokenId);
-      if (!actor.player || tokenControllerId(token, state.characters) !== actor.player.id) {
+      if (actor.role === 'player' && (!actor.player || tokenControllerId(token, state.characters) !== actor.player.id)) {
         throw new RequestError(403, 'You can move only your assigned tokens.');
       }
-      if (state.mapVersion !== mapVersion || (state.sceneId ?? null) !== (sceneId ?? null)) throw new RequestError(409, 'The map changed. Try moving the token again.');
+      if (state.mapVersion !== mapVersion || (state.sceneId ?? null) !== (sceneId ?? null)) {
+        throw new RequestError(409, 'The map changed. Try moving the token again.', 'stale_move');
+      }
+      if (!token) throw new RequestError(409, 'That token is no longer on this map.', 'stale_move');
       if (!finite(x, 0, state.width) || !finite(y, 0, state.height)) {
         throw new RequestError(400, 'That position is outside the map.');
       }
-      if (crossesWall(state.vision ?? defaultVision, token, { x, y })) {
+      if (actor.role === 'player' && crossesWall(state.vision ?? defaultVision, token, { x, y })) {
         throw new RequestError(400, 'A wall or barrier blocks that move.');
       }
       token.x = x;
       token.y = y;
       const updated = await update(id, revision, { state });
-      if (updated) return json({ revision: updated });
+      if (updated) {
+        if (!token.gmOnly) signalTokenMove(actor);
+        return json({ revision: updated });
+      }
     }
     throw new RequestError(409, 'The table is busy. Try moving the token again.');
   }
@@ -642,7 +666,7 @@ async function handle(request) {
 Deno.serve(async (request) => {
   try { return await handle(request); }
   catch (error) {
-    if (error instanceof RequestError) return json({ error: error.message }, error.status);
+    if (error instanceof RequestError) return json({ error: error.message, code: error.code }, error.status);
     console.error('Unexpected Tablewild function error', error?.name ?? 'Error');
     return json({ error: 'The live room is temporarily unavailable.' }, 500);
   }

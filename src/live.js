@@ -55,9 +55,85 @@ async function request(room, action, { method = 'GET', data, image, query = {}, 
     const result = await response.json().catch(() => ({}));
     const failure = new Error(result.error || 'The live room could not be reached.');
     failure.status = response.status;
+    failure.code = result.code;
     throw failure;
   }
   return action === 'map' && method === 'GET' ? response.blob() : response.json();
+}
+
+export function subscribeToMoves(config, onChange) {
+  if (typeof WebSocket !== 'function' || !/^tablewild-room-[\da-f]{64}$/.test(config?.topic)
+    || typeof config.apiKey !== 'string' || !config.apiKey) return null;
+  const url = new URL('/realtime/v1/websocket', endpoint);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  url.search = new URLSearchParams({ apikey: config.apiKey, vsn: '1.0.0' });
+  const topic = 'realtime:' + config.topic;
+  let socket, reconnect, notification;
+  let retryDelay = 1000;
+  let stopped = false;
+
+  function notify() {
+    notification ??= setTimeout(() => {
+      notification = null;
+      if (!stopped) onChange();
+    }, 40);
+  }
+
+  function retry() {
+    if (stopped) return;
+    reconnect = setTimeout(connect, retryDelay);
+    retryDelay = Math.min(retryDelay * 2, 30000);
+  }
+
+  function connect() {
+    let connection;
+    try { connection = new WebSocket(url); }
+    catch { retry(); return; }
+    socket = connection;
+    let heartbeat;
+    let heartbeatPending = null;
+    let joined = false;
+    let ref = 1;
+    const joinTimeout = setTimeout(() => connection.close(), 8000);
+    connection.addEventListener('open', () => {
+      connection.send(JSON.stringify({ topic, event: 'phx_join', ref: '1', join_ref: '1',
+        payload: { config: { broadcast: { ack: false, self: false }, presence: { enabled: false }, private: false } } }));
+    });
+    connection.addEventListener('message', ({ data }) => {
+      let message;
+      try { message = JSON.parse(data); } catch { return; }
+      if (!message) return;
+      if (message.topic === 'phoenix' && message.event === 'phx_reply' && message.ref === heartbeatPending) heartbeatPending = null;
+      if (message.topic !== topic) return;
+      if (message.event === 'phx_close' || message.event === 'phx_error') { connection.close(); return; }
+      if (message.event === 'phx_reply' && message.ref === '1' && !joined) {
+        if (message.payload?.status !== 'ok') { connection.close(); return; }
+        clearTimeout(joinTimeout);
+        joined = true;
+        retryDelay = 1000;
+        heartbeat = setInterval(() => {
+          if (heartbeatPending) { connection.close(); return; }
+          heartbeatPending = String(++ref);
+          connection.send(JSON.stringify({ topic: 'phoenix', event: 'heartbeat', ref: heartbeatPending, payload: {} }));
+        }, 20000);
+        notify();
+      }
+      if (joined && message.event === 'broadcast' && message.payload?.event === 'token-moved') notify();
+    });
+    connection.addEventListener('close', () => {
+      clearTimeout(joinTimeout);
+      clearInterval(heartbeat);
+      retry();
+    });
+  }
+
+  connect();
+  return () => {
+    stopped = true;
+    clearTimeout(notification);
+    clearTimeout(reconnect);
+    if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+  };
 }
 
 export const liveApi = {

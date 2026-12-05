@@ -26,7 +26,7 @@ import { setupFloatingWindows } from './floating-windows.js';
 import { setupCampaignHome } from './home.js';
 import { HANDOUT_IMAGE_LENGTH, parseHandouts, sharedHandouts } from './handout-data.js';
 import { setupHandouts } from './handouts.js';
-import { inviteLink, liveApi, liveDelta, makePlayerInviteKey, makeRoom, readInvite, toLiveState } from './live.js';
+import { inviteLink, liveApi, liveDelta, makePlayerInviteKey, makeRoom, readInvite, subscribeToMoves, toLiveState } from './live.js';
 import { createCampaign, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, patchCampaign } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -120,10 +120,13 @@ let onlineRoom = null;
 let onlineRevision = 0;
 let onlineTimer;
 let onlinePulling = false;
+let onlinePullRequested = false;
+let realtimeUpdates = null;
 let onlineStarting = false;
 let namedInvite = null;
 let onlinePlayerWrites = Promise.resolve();
 let pendingCharacterWrites = 0;
+let pendingPlayerMoves = 0;
 const onlineChanges = [];
 let tableFileBusy = false;
 let toastTimeout;
@@ -283,7 +286,7 @@ function saveStatus(text, status, title = '') {
   $('save-status').title = title;
 }
 
-function markChanged(change, map = state.map) {
+function markChanged(change, map = state.map, move = null) {
   if (!activeCampaign || onlineGuest) return;
   const { id } = activeCampaign;
   const ticket = ++changeCount;
@@ -291,13 +294,18 @@ function markChanged(change, map = state.map) {
   const room = isGM ? onlineRoom : null;
   const dimensions = { width: map.width, height: map.height };
   const savedChange = writeQueue.then(async () => {
-    const previous = room && room === onlineRoom ? await loadCampaign(id) : null;
-    const saved = await patchCampaign(id, change);
-    if (previous && room === onlineRoom) {
-      const delta = liveDelta(previous.table, saved.table, dimensions);
+    const previous = !move && room && room === onlineRoom ? await loadCampaign(id) : null;
+    let savedMove = null;
+    const saved = await patchCampaign(id, move ? (table) => {
+      const patch = change(table);
+      if (patch) savedMove = move;
+      return patch;
+    } : change);
+    if (room && room === onlineRoom) {
+      const delta = savedMove ? { move: savedMove } : previous && liveDelta(previous.table, saved.table, dimensions);
       if (delta) {
         onlineChanges.push(delta);
-        if (!onlinePulling) void pullOnline();
+        requestOnlinePull();
       }
     }
     channel?.postMessage({ id });
@@ -410,6 +418,10 @@ function updateOnlineControls() {
 }
 
 function updateLiveFeatures() {
+  if (realtimeUpdates && realtimeUpdates.room !== onlineRoom) {
+    realtimeUpdates.close();
+    realtimeUpdates = null;
+  }
   tableCall.setRoom(onlineRoom, isGM || namedVisionViewer);
   macros.refresh();
 }
@@ -482,6 +494,18 @@ function scheduleOnlinePull() {
   if (onlineRoom) onlineTimer = setTimeout(pullOnline, 1500);
 }
 
+function requestOnlinePull() {
+  if (!onlineRoom) return;
+  if (onlinePulling) onlinePullRequested = true;
+  else void pullOnline();
+}
+
+function watchMoves(room, config) {
+  if (!config || realtimeUpdates?.room === room) return;
+  const close = subscribeToMoves(config, () => { if (onlineRoom === room) requestOnlinePull(); });
+  if (close) realtimeUpdates = { room, close };
+}
+
 async function receiveOnline(packet, stillCurrent) {
   const remote = packet.state;
   const changedMap = onlineGuest && (state.map.kind !== remote.mapKind || state.map.version !== remote.mapVersion);
@@ -532,6 +556,29 @@ async function receiveOnline(packet, stillCurrent) {
 async function flushOnline(room) {
   while (onlineChanges.length && onlineRoom === room) {
     const delta = onlineChanges[0];
+    if (delta.move) {
+      const { id, x, y, mapVersion, sceneId } = delta.move;
+      try {
+        await liveApi.move(room, id, x, y, mapVersion, sceneId);
+        if (onlineRoom !== room) return;
+        onlineChanges.shift();
+        continue;
+      } catch (error) {
+        if (onlineRoom !== room) return;
+        if (error.code === 'stale_move') {
+          onlineChanges.shift();
+          toast(error.message);
+          continue;
+        }
+        if (error.status !== 404 || error.message !== 'Unknown live room action.') throw error;
+      }
+      // Earlier servers use a full room write for GM movement.
+      delta.apply = (current) => {
+        if ((current.sceneId ?? null) !== sceneId || current.mapVersion !== mapVersion) return current;
+        return { ...current, tokens: current.tokens.map((token) => token.id === id ? { ...token, x, y } : token) };
+      };
+      delete delta.move;
+    }
     if (delta.image) {
       await liveApi.uploadMap(room, delta.version, delta.image);
       delta.image = null;
@@ -561,7 +608,9 @@ async function pullOnline() {
     await flushOnline(room);
     const localChange = changeCount;
     const packet = await liveApi.state(room, onlineRevision, onlineGuest ? onlinePlayerId ?? '' : undefined);
-    const stillCurrent = () => room === onlineRoom && !workspace.inert && !onlineChanges.length && !pendingCharacterWrites && localChange === changeCount;
+    const stillCurrent = () => room === onlineRoom && !workspace.inert && !onlineChanges.length
+      && !pendingCharacterWrites && !pendingPlayerMoves && localChange === changeCount;
+    if (room === onlineRoom) watchMoves(room, packet.realtime);
     if (!packet.unchanged && stillCurrent() && await receiveOnline(packet, stillCurrent)) onlineRevision = packet.revision;
     if (room === onlineRoom) showOnline('Live');
   } catch (error) {
@@ -592,7 +641,10 @@ async function pullOnline() {
     }
   } finally {
     onlinePulling = false;
-    scheduleOnlinePull();
+    if (onlinePullRequested) {
+      onlinePullRequested = false;
+      requestOnlinePull();
+    } else scheduleOnlinePull();
   }
 }
 
@@ -676,6 +728,7 @@ async function joinOnline(room) {
     onlineRevision = packet.revision;
     showOnline('Live');
     workspace.inert = false;
+    watchMoves(room, packet.realtime);
     scheduleOnlinePull();
   } catch (error) {
     onlineRoom = null;
@@ -688,6 +741,7 @@ function sendPlayerMove(id, x, y, previous) {
   const room = onlineRoom;
   const mapVersion = state.map.version;
   const sceneId = state.sceneId;
+  pendingPlayerMoves += 1;
   onlinePlayerWrites = onlinePlayerWrites.then(async () => {
     if (onlineRoom !== room) return;
     try {
@@ -702,7 +756,9 @@ function sendPlayerMove(id, x, y, previous) {
       toast(error.message);
       onlineRevision = 0;
     }
-    scheduleOnlinePull();
+  }).finally(() => {
+    pendingPlayerMoves -= 1;
+    if (onlineRoom === room && !pendingPlayerMoves) requestOnlinePull();
   });
 }
 
@@ -1518,7 +1574,7 @@ function moveToken(id, x, y) {
     const latest = table.tokens?.find((token) => token.id === id);
     if ((table.sceneId ?? null) !== sceneId || (table.mapVersion ?? null) !== mapVersion || !canMoveToken(latest)) return null;
     return { tokens: table.tokens.map((token) => token.id === id ? { ...token, x, y } : token) };
-  });
+  }, state.map, onlineRoom ? { id, x, y, mapVersion, sceneId } : null);
 }
 
 function colorForInput(color) {
@@ -2576,6 +2632,9 @@ window.addEventListener('pageshow', (event) => {
 });
 window.addEventListener('hashchange', () => {
   if (role === 'player') location.reload();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) requestOnlinePull();
 });
 
 try {
