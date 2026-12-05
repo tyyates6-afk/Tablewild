@@ -139,6 +139,12 @@ const home = setupCampaignHome({
 const friends = setupFriends({
   dialog: $('friends-dialog'), openButton: $('friends-open'), api: accountApi,
   onSessionChange: () => { if (onlineGuest) location.reload(); },
+  roomInvites: {
+    list: liveApi.friendInvitations,
+    link: (id) => inviteLink({ id }),
+    room: () => isGM && onlineRoom ? { id: onlineRoom.id, players: state.players } : null,
+    send: inviteRoomFriend,
+  },
 });
 
 const board = createBoard({
@@ -350,6 +356,23 @@ function addCampaignPlayer(event) {
   renderInvitePlayers(player.id);
   updateInvite();
   $('live-panel-status').textContent = name + ' added.';
+}
+
+async function inviteRoomFriend(roomId, friendId, playerId) {
+  const room = onlineRoom;
+  if (!isGM || !room || room.id !== roomId) throw new Error('Start a live room to invite a friend.');
+  const selected = state.players.find(({ id }) => id === playerId) ?? null;
+  if (playerId && !selected) throw new Error('Choose an existing player slot or create a new one.');
+  const { player } = await liveApi.inviteFriend(room, friendId, selected);
+  if (onlineRoom === room && !state.players.some(({ id }) => id === player.id)) {
+    state.players = [...state.players, player];
+    renderInvitePlayers(player.id);
+    updateInvite();
+    render();
+    await markChanged((table) => ({ players: (table.players ?? []).some(({ id }) => id === player.id)
+      ? table.players : [...(table.players ?? []), player] }));
+  }
+  return player;
 }
 
 function updateInvite() {

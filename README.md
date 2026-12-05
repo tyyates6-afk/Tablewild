@@ -37,6 +37,8 @@ In **GM mode**, open **Go live** and add each player by name. Assign each charac
 
 To secure a player slot with a Tablewild account, open the named invite, sign in through **Friends**, and choose **Link my account**. For the rest of that live room, the player can sign in and return through the personal or general room link. The personal invite requires the linked account after claiming it.
 
+To invite an accepted friend directly, start a live room and open **Friends → Invite to room** next to their name. Choose the player slot that already owns their character sheet or create a new slot. They can open **Friends → Room invitations → Join room** on their account. Room invitations expire when the GM ends the room.
+
 The frontend can be served by GitHub Pages. When hosting the GM view on localhost, enter the published Tablewild URL in the invite dialog so the link opens from another device. The hosted room syncs the current scene, grid, token movement, and shared handouts. Dice histories remain local to each view.
 
 Open **Call** in a live room to join voice and video as the GM or a named player. Your mic and camera start off. Turn either on with its button, or leave the call while staying in the room. The call uses a direct connection and supports up to eight participants. Restrictive networks may prevent direct connections.

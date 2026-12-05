@@ -7,7 +7,7 @@ function element(doc, tag, className, text) {
   return node;
 }
 
-export function setupFriends({ dialog, openButton, api, onSessionChange }) {
+export function setupFriends({ dialog, openButton, api, onSessionChange, roomInvites }) {
   if (!dialog || !openButton || !api) throw new TypeError('Friends need a dialog, open button, and API.');
   const doc = dialog.ownerDocument;
   const form = element(doc, 'div', 'dialog-content friends-content');
@@ -110,12 +110,81 @@ export function setupFriends({ dialog, openButton, api, onSessionChange }) {
     });
     content.append(auth);
   }
+  function openRoomInvite(row, friend) {
+    const room = roomInvites.room();
+    if (!room) return setError('Start a live room to invite a friend.');
+    setError();
+    content.querySelector('.friends-room-send')?.remove();
+    const inviteForm = element(doc, 'form', 'friends-room-send');
+    const label = element(doc, 'label', '', 'Player slot');
+    const select = element(doc, 'select');
+    select.append(new Option(`New player slot for @${friend.handle}`, ''),
+      ...room.players.map(({ id, name }) => new Option(name, id)));
+    label.append(select);
+    const controls = element(doc, 'div', 'friends-room-actions');
+    const submit = element(doc, 'button', 'button compact primary', 'Send invite');
+    submit.type = 'submit';
+    controls.append(submit, button('Cancel', () => {
+      inviteForm.remove();
+      row.querySelector('.friends-room-open')?.focus();
+    }));
+    inviteForm.append(label, controls);
+    inviteForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const playerId = select.value;
+      void action(() => roomInvites.send(room.id, friend.id, playerId), () => `Room invite sent to @${friend.handle}.`);
+    });
+    row.append(inviteForm);
+    select.focus();
+  }
+  function roomInvitationList() {
+    const section = element(doc, 'section', 'friends-group');
+    const heading = element(doc, 'h3', '', 'Room invitations');
+    const list = element(doc, 'ul', 'friends-list');
+    list.setAttribute('aria-live', 'polite');
+    let loading = false;
+    async function loadInvites() {
+      if (loading) return;
+      loading = true;
+      refreshButton.disabled = true;
+      list.replaceChildren(element(doc, 'li', 'friends-empty', 'Loading room invitations…'));
+      try {
+        const { invitations } = await roomInvites.list();
+        if (!section.isConnected || !dialog.open) return;
+        list.replaceChildren(...invitations.map(({ id, name, inviter, playerName }) => {
+          const row = element(doc, 'li', 'friends-row');
+          const detail = element(doc, 'div', 'friends-handle');
+          detail.append(element(doc, 'strong', '', name),
+            element(doc, 'div', 'friends-empty', `From @${inviter} · Join as ${playerName}`));
+          const join = element(doc, 'a', 'button compact primary', 'Join room');
+          join.href = roomInvites.link(id);
+          join.addEventListener('click', () => dialog.close());
+          row.append(detail, join);
+          return row;
+        }));
+        if (!invitations.length) list.append(element(doc, 'li', 'friends-empty', 'No room invitations.'));
+      } catch {
+        list.replaceChildren(element(doc, 'li', 'friends-empty', 'Room invitations are unavailable. Try refreshing.'));
+      } finally {
+        loading = false;
+        refreshButton.disabled = false;
+      }
+    }
+    const refreshButton = button('Refresh invites', () => void loadInvites());
+    const header = element(doc, 'div', 'friends-row');
+    heading.classList.add('friends-handle');
+    header.append(heading, refreshButton);
+    section.append(header, list);
+    content.append(section);
+    void loadInvites();
+  }
   function renderAccount(data) {
     content.replaceChildren();
     form.append(policies);
     const identity = element(doc, 'div', 'friends-account-summary');
     identity.append(element(doc, 'p', 'field-label', 'Signed in as'), element(doc, 'strong', '', data.email || 'Tablewild account'));
     content.append(identity);
+    if (roomInvites) roomInvitationList();
     const signOut = button('Sign out', () => void action(async () => {
       await api.signOut();
       onSessionChange?.();
@@ -158,7 +227,12 @@ export function setupFriends({ dialog, openButton, api, onSessionChange }) {
           row.append(button('Accept', () => void action(() => api.respondFriend(friend.id, 'accept'), 'Friend request accepted.'), 'button compact primary'));
           row.append(button('Decline', () => void action(() => api.respondFriend(friend.id, 'remove'), 'Request declined.')));
         } else if (friend.status === 'pending') row.append(button('Cancel', () => void action(() => api.respondFriend(friend.id, 'remove'), 'Request canceled.')));
-        else row.append(button('Remove', () => void action(() => api.respondFriend(friend.id, 'remove'), 'Friend removed.')));
+        else {
+          if (roomInvites?.room()) {
+            row.append(button('Invite to room', () => openRoomInvite(row, friend), 'button compact friends-room-open'));
+          }
+          row.append(button('Remove', () => void action(() => api.respondFriend(friend.id, 'remove'), 'Friend removed.')));
+        }
         list.append(row);
       }
       section.append(list); content.append(section);

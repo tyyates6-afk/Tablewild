@@ -66,12 +66,19 @@ async function verifiedAccountId(authorization) {
 }
 
 async function authorizedRoom(id, rawKey, accountId = () => null) {
-  if (!uuid.test(id ?? '') || !keyFormat.test(rawKey ?? '')) throw new RequestError(403, 'This invite is invalid.');
+  if (!uuid.test(id ?? '') || (rawKey !== null && !keyFormat.test(rawKey))) throw new RequestError(403, 'This invite is invalid.');
+  const roomAccount = rawKey === null ? await accountId() : null;
+  if (rawKey === null && !roomAccount) throw new RequestError(401, 'Sign in to the Tablewild account that received this room invite.');
   const [rows, hash] = await Promise.all([
     call(roomPath(id, '&select=id,name,owner_hash,invite_hash,player_invites,revision')).then((response) => response.json()),
-    digest(rawKey),
+    rawKey === null ? null : digest(rawKey),
   ]);
   const room = rows[0];
+  if (roomAccount) {
+    const player = room?.player_invites.find((invite) => invite.accountId === roomAccount && invite.friendInvite === true);
+    if (!player) throw new RequestError(404, 'This room invite is unavailable or the room has ended.');
+    return { ...room, role: 'player', player };
+  }
   if (!room) throw new RequestError(404, 'This live room has ended.');
   if (hash === room.owner_hash) return { ...room, role: 'gm', player: null };
   const invited = room.player_invites.find((invite) => invite.hash === hash);
@@ -381,6 +388,59 @@ async function claimPlayer(room, authorize, accountId) {
   throw new RequestError(409, 'The room is busy. Try linking your account again.');
 }
 
+async function sendFriendInvite(request, room, authorize, accountId) {
+  const sender = await accountId();
+  if (!sender) throw new RequestError(401, 'Sign in to invite a friend.');
+  const { friendId, player } = await readJson(request, 4096) ?? {};
+  if (typeof friendId !== 'string' || !uuid.test(friendId)
+    || (player !== null && (typeof player?.id !== 'string' || !uuid.test(player.id)
+      || typeof player.name !== 'string' || !player.name.trim() || player.name.trim().length > 60))) {
+    throw new RequestError(400, 'Choose a friend and a valid player slot.');
+  }
+  const friendshipQuery = new URLSearchParams({ id: 'eq.' + friendId, accepted: 'eq.true',
+    or: `(user_low.eq.${sender},user_high.eq.${sender})`, select: 'user_low,user_high', limit: '1' });
+  const [friendship] = await call('/rest/v1/tablewild_friendships?' + friendshipQuery).then((response) => response.json());
+  if (!friendship) throw new RequestError(404, 'This friend connection is unavailable.');
+  const recipient = friendship.user_low === sender ? friendship.user_high : friendship.user_low;
+  const profileQuery = new URLSearchParams({ user_id: `in.(${sender},${recipient})`, select: 'user_id,handle' });
+  const profiles = await call('/rest/v1/tablewild_profiles?' + profileQuery).then((response) => response.json());
+  const handles = new Map(profiles.map(({ user_id, handle }) => [user_id, handle]));
+  if (!handles.has(sender) || !handles.has(recipient)) throw new RequestError(404, 'This friend connection is unavailable.');
+  const slotId = player?.id.toLowerCase() ?? crypto.randomUUID();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) room = await authorize();
+    const invites = room.player_invites;
+    const linked = invites.find((invite) => invite.accountId === recipient);
+    if (player && linked && linked.id !== slotId) {
+      throw new RequestError(409, 'This friend already has a different player slot in this room.');
+    }
+    const previous = linked ?? invites.find((invite) => invite.id === slotId);
+    if (previous?.accountId && previous.accountId !== recipient) {
+      throw new RequestError(409, 'That player slot is linked to another account.');
+    }
+    const slot = { id: previous?.id ?? slotId, name: player?.name.trim() ?? previous?.name ?? handles.get(recipient) };
+    if (previous?.friendInvite && previous.name === slot.name) return json({ player: slot });
+    const next = { ...previous, ...slot, accountId: recipient, friendInvite: true, inviter: handles.get(sender) };
+    if (await update(room.id, room.revision, { player_invites: [...invites.filter(({ id }) => id !== slot.id), next] })) {
+      return json({ player: slot });
+    }
+  }
+  throw new RequestError(409, 'The room is busy. Try sending the invite again.');
+}
+
+async function friendInvitations(accountId) {
+  const recipient = await accountId();
+  if (!recipient) throw new RequestError(401, 'Sign in to see your room invitations.');
+  const query = new URLSearchParams({ select: 'id,name,player_invites',
+    player_invites: 'cs.' + JSON.stringify([{ accountId: recipient, friendInvite: true }]), order: 'created_at.desc,id.asc', limit: '100' });
+  const rooms = await call('/rest/v1/tablewild_rooms?' + query).then((response) => response.json());
+  const invitations = rooms.flatMap(({ id, name, player_invites }) => {
+    const player = player_invites.find((invite) => invite.accountId === recipient && invite.friendInvite === true);
+    return player ? [{ id, name, playerName: player.name, inviter: player.inviter }] : [];
+  });
+  return json({ invitations });
+}
+
 async function update(id, revision, fields) {
   const response = await call(roomPath(id, '&revision=eq.' + revision), {
     method: 'PATCH',
@@ -422,6 +482,7 @@ async function handle(request) {
   if (action === 'create' && request.method === 'POST') return create(request, id, rawKey);
   let verifiedAccount;
   const accountId = () => verifiedAccount ??= verifiedAccountId(request.headers.get('authorization'));
+  if (action === 'friend-invitations' && request.method === 'GET') return friendInvitations(accountId);
   const authorize = () => authorizedRoom(id, rawKey, accountId);
   const room = await authorize();
   if (action === 'claim-player' && request.method === 'POST') return claimPlayer(room, authorize, accountId);
@@ -519,6 +580,7 @@ async function handle(request) {
     throw new RequestError(409, 'The table is busy. Share the view again.');
   }
   if (action === 'invite' && request.method === 'POST') return registerInvite(request, room, authorize);
+  if (action === 'invite-friend' && request.method === 'POST') return sendFriendInvite(request, room, authorize, accountId);
   if (action === 'map' && request.method === 'PUT') {
     const version = params.get('version');
     const type = request.headers.get('content-type');

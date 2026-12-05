@@ -926,6 +926,8 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-brig
 .friends-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .friends-handle { flex: 1; min-width: min(90px, 100%); }
 .friends-empty { color: var(--muted); font-size: .8125rem; }
+.friends-room-send { flex-basis: 100%; display: grid; gap: 8px; }
+.friends-room-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .policy-links { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem 1.125rem; }
 .policy-links a { color: var(--accent-strong); text-underline-offset: .2em; }
 .policy-links a[aria-current="page"] { color: var(--text); font-weight: 700; }

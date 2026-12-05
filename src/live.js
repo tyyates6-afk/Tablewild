@@ -26,22 +26,24 @@ export function readInvite() {
   const params = new URLSearchParams(location.hash.slice(1));
   const id = params.get('room');
   const key = params.get('invite');
-  return /^[\da-f-]{36}$/i.test(id ?? '') && /^[\da-f]{64}$/i.test(key ?? '') ? { id, key, isGuest: true } : null;
+  return /^[\da-f-]{36}$/i.test(id ?? '') && (key === null || /^[\da-f]{64}$/i.test(key)) ? { id, key, isGuest: true } : null;
 }
 
 export function inviteLink(room, publicSite = location.href) {
   const url = new URL(publicSite.trim());
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Enter the Tablewild site URL.');
   url.search = 'mode=player';
-  url.hash = new URLSearchParams({ room: room.id, invite: room.inviteKey });
+  url.hash = new URLSearchParams({ room: room.id, ...(room.inviteKey && { invite: room.inviteKey }) });
   return url.href;
 }
 
-async function request(room, action, { method = 'GET', data, image, query = {}, keepalive = false, accessToken } = {}) {
+async function request(room, action, { method = 'GET', data, image, query = {}, keepalive = false, accessToken, signedIn = false } = {}) {
   const url = new URL(endpoint);
-  url.search = new URLSearchParams({ action, room: room.id, ...query });
-  const headers = { 'X-Tablewild-Key': room.key };
-  const token = accessToken ?? (room.isGuest ? await accountApi.accessToken() : null);
+  url.search = new URLSearchParams({ action, ...(room && { room: room.id }), ...query });
+  const headers = {};
+  if (room?.key) headers['X-Tablewild-Key'] = room.key;
+  const token = accessToken ?? ((signedIn || room?.isGuest) ? await accountApi.accessToken() : null);
+  if (signedIn && !token) throw new Error('Sign in to your Tablewild account.');
   if (token) headers.Authorization = 'Bearer ' + token;
   if (image) headers['Content-Type'] = image.type;
   else if (data) headers['Content-Type'] = 'application/json';
@@ -63,6 +65,10 @@ export const liveApi = {
   invite: (room, player, inviteKey) => request(room, 'invite', {
     method: 'POST', data: { playerId: player.id, name: player.name, inviteKey },
   }),
+  inviteFriend: (room, friendId, player) => request(room, 'invite-friend', {
+    method: 'POST', signedIn: true, data: { friendId, player },
+  }),
+  friendInvitations: () => request(null, 'friend-invitations', { signedIn: true }),
   state: (room, after = 0, viewer = undefined) => request(room, 'state', { query: viewer === undefined ? { after } : { after, viewer } }),
   claimPlayer: (room, accessToken) => request(room, 'claim-player', { method: 'POST', accessToken }),
   chat: (room) => request(room, 'chat'),
