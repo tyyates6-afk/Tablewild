@@ -59,10 +59,16 @@ async function authFetch(path, init = {}, token) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const message = response.status === 429 ? 'Too many account attempts. Try again shortly.'
-      : response.status >= 500 ? 'Account service is temporarily unavailable.'
-      : data.msg || data.message || data.error_description || 'The account request could not be completed.';
-    throw new ApiError(response.status === 429 ? 429 : response.status >= 500 ? 502 : response.status, String(message).slice(0, 220));
+    const upstreamMessage = data.msg || data.message || data.error_description;
+    if (response.status === 429) {
+      const emailLimit = (data.error_code ?? data.code) === 'over_email_send_rate_limit'
+        || /email rate limit exceeded/i.test(String(upstreamMessage));
+      throw new ApiError(429, emailLimit
+        ? 'Tablewild reached its confirmation email limit. Try creating your account again after the email limit resets.'
+        : 'Too many account attempts. Try again shortly.');
+    }
+    if (response.status >= 500) throw new ApiError(502, 'Account service is temporarily unavailable.');
+    throw new ApiError(response.status, String(upstreamMessage || 'The account request could not be completed.').slice(0, 220));
   }
   return data;
 }

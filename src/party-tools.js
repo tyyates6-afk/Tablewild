@@ -1,3 +1,5 @@
+import { tokenControllerId } from '../supabase/functions/tablewild-live/character-data.js';
+
 const DEFAULT_COLOR = '#77d7be';
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 
@@ -87,12 +89,14 @@ function nextOpenPoint(token, occupied, { grid, map }) {
 /** Save a selected token as a reusable, stat-free generic preset. */
 export function createTokenPreset(name, token, options) {
   if (!token) throw new Error('Select a token first.');
-  return createPartyPreset(name, [{ ...token, controllerId: null }], { ...options, keepStats: false, kind: 'token' });
+  return createPartyPreset(name, [{ ...token, characterId: null, controllerId: null }], { ...options, keepStats: false, kind: 'token' });
 }
 
 /** Save a named player's roster, preserving ownership and current HP/initiative. */
 export function createPlayerPartyPreset(name, tokens, options) {
-  if (!Array.isArray(tokens) || !tokens.length || tokens.some((t) => !t.controllerId || t.gmOnly)) throw new Error('Choose tokens assigned to named players.');
+  if (!Array.isArray(tokens) || !tokens.length || tokens.some((token) => !tokenControllerId(token, options?.characters))) {
+    throw new Error('Choose tokens assigned to named players.');
+  }
   return createPartyPreset(name, tokens, { ...options, keepStats: true, kind: 'party' });
 }
 
@@ -100,13 +104,14 @@ export function createPlayerPartyPreset(name, tokens, options) {
 export function placeParty(preset, sceneTokens = [], options = {}) {
   if (!preset || !Array.isArray(preset.members)) throw new Error('This preset is invalid.');
   const tokens = Array.isArray(sceneTokens) ? [...sceneTokens] : [];
-  const namedTokens = tokens.filter((token) => token.controllerId && !token.gmOnly);
+  const isPlayerToken = (token) => Boolean(tokenControllerId(token, options.characters));
+  const namedTokens = tokens.filter(isPlayerToken);
   const tokenIds = new Set(tokens.map(({ id }) => id));
   const memberIds = new Set(namedTokens.map(({ partyMemberId }) => partyMemberId));
   const characterCounts = new Map();
   for (const m of preset.members) if (m.characterId) characterCounts.set(m.characterId, (characterCounts.get(m.characterId) ?? 0) + 1);
   const characterIds = new Set(namedTokens.filter(({ characterId }) => characterCounts.get(characterId) === 1).map(({ characterId }) => characterId));
-  const namedSources = (options.sourceTokens ?? []).filter((token) => token.controllerId && !token.gmOnly);
+  const namedSources = (options.sourceTokens ?? []).filter(isPlayerToken);
   const bySourceId = new Map(namedSources.map((token) => [token.partyMemberId ?? token.id, token]));
   const missing = preset.kind === 'token' ? preset.members : preset.members.filter((m) =>
     !tokenIds.has(m.partyMemberId) && !memberIds.has(m.partyMemberId) && !characterIds.has(m.characterId));
@@ -120,6 +125,7 @@ export function placeParty(preset, sceneTokens = [], options = {}) {
       member.partyMemberId, preset.kind === 'party');
     if (preset.kind === 'token') {
       placed.controllerId = null;
+      delete placed.characterId;
       delete placed.partyMemberId;
     }
     const point = nextOpenPoint(placed, occupied, options);
@@ -160,8 +166,9 @@ export function setupPartyTools(mount, { getState, onSave, onPlace, onRemove } =
     return 'Token preset saved.';
   }));
   buttons['Save player roster'].addEventListener('click', () => perform(async () => {
-    const state = getState?.() ?? {}, roster = (state.tokens ?? []).filter((t) => t.controllerId && !t.gmOnly);
-    await onSave?.(createPlayerPartyPreset(name.value, roster));
+    const { tokens = [], characters } = getState?.() ?? {};
+    const roster = tokens.filter((token) => tokenControllerId(token, characters));
+    await onSave?.(createPlayerPartyPreset(name.value, roster, { characters }));
     name.value = '';
     return 'Party preset saved.';
   }));
@@ -184,7 +191,7 @@ export function setupPartyTools(mount, { getState, onSave, onPlace, onRemove } =
     select.replaceChildren(...options);
     if (presets.some((p) => p.id === selected)) select.value = selected;
     buttons['Save selected token'].disabled = busy || !(state.tokens ?? []).some((t) => t.id === state.selectedTokenId);
-    buttons['Save player roster'].disabled = busy || !(state.tokens ?? []).some((t) => t.controllerId && !t.gmOnly);
+    buttons['Save player roster'].disabled = busy || !(state.tokens ?? []).some((token) => tokenControllerId(token, state.characters));
     buttons['Place preset'].disabled = busy || !select.value;
     if (buttons['Remove preset']) buttons['Remove preset'].disabled = busy || !select.value;
   };

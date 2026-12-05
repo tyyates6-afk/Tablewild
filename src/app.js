@@ -1,5 +1,5 @@
 import { createBoard } from './board.js';
-import { normalizeField, parseCharacter, parseCharacters } from '../supabase/functions/tablewild-live/character-data.js';
+import { normalizeField, parseCharacter, parseCharacters, tokenControllerId } from '../supabase/functions/tablewild-live/character-data.js';
 import { setupCharacters } from './characters.js';
 import { evaluateRoll, setupDice } from './dice.js';
 import { setupChat } from './chat.js';
@@ -136,7 +136,10 @@ const home = setupCampaignHome({
     return { ...campaign, mapKind: campaign.table.mapKind, mapName: campaign.table.mapName };
   },
 });
-setupFriends({ dialog: $('friends-dialog'), openButton: $('friends-open'), api: accountApi });
+const friends = setupFriends({
+  dialog: $('friends-dialog'), openButton: $('friends-open'), api: accountApi,
+  onSessionChange: () => { if (onlineGuest) location.reload(); },
+});
 
 const board = createBoard({
   viewport: $('viewport'),
@@ -197,7 +200,7 @@ const conditionEditor = isGM ? createConditionEditor($('token-condition-editor')
 const partyTools = isGM ? setupPartyTools($('party-tools'), {
   getState: () => ({
     isGM: Boolean(activeCampaign), selectedTokenId: state.selectedTokenId, tokens: state.tokens,
-    presets: state.partyPresets,
+    presets: state.partyPresets, characters: state.characters,
   }),
   onSave: (preset) => changePartyPresets((presets) => [...presets, preset]),
   onRemove: (id) => changePartyPresets((presets) => presets.filter((preset) => preset.id !== id)),
@@ -388,6 +391,18 @@ function updateLiveFeatures() {
   macros.refresh();
 }
 
+function updateRoomPlayer(packet) {
+  const previousPlayer = onlinePlayerId;
+  namedVisionViewer = Boolean(packet.playerName);
+  onlinePlayerId = namedVisionViewer ? packet.playerId ?? onlinePlayerId : null;
+  if (previousPlayer !== onlinePlayerId) roomMessages = [];
+  $('table-mode').textContent = packet.playerName || 'Spectator';
+  $('table-mode').title = packet.playerName ? 'Playing as ' + packet.playerName : 'Spectator mode';
+  $('token-list-hint').textContent = packet.playerName ? 'You can move the tokens assigned to you.' : 'Spectator view. Select a token to locate it.';
+  $('link-room-account').hidden = !packet.canLinkAccount;
+  updateLiveFeatures();
+}
+
 let lastPingId;
 let pingMarker;
 
@@ -449,13 +464,14 @@ async function receiveOnline(packet, stillCurrent) {
   const changedMap = onlineGuest && (state.map.kind !== remote.mapKind || state.map.version !== remote.mapVersion);
   const mapFile = changedMap && remote.mapKind === 'upload' ? await liveApi.map(onlineRoom) : state.mapFile;
   if (!stillCurrent()) return false;
+  if (onlineGuest) updateRoomPlayer(packet);
   const localTokens = isGM ? new Map(state.tokens.map((token) => [token.id, token])) : null;
-  // Older live-room deployments omit combat fields. Keep the GM's saved values in that case.
+  // Older live-room deployments can omit fields the GM already saved locally.
   const tokens = localTokens ? remote.tokens.map((token) => {
     const local = localTokens.get(token.id);
     if (!local) return token;
-    const { hp, maxHp, initiative, turnRound, conditions, partyMemberId } = local;
-    return { hp, maxHp, initiative, turnRound, conditions, partyMemberId, ...token };
+    const { hp, maxHp, initiative, turnRound, conditions, partyMemberId, characterId } = local;
+    return { hp, maxHp, initiative, turnRound, conditions, partyMemberId, characterId, ...token };
   }) : remote.tokens;
   const table = isGM
     ? {
@@ -521,24 +537,33 @@ async function pullOnline() {
     if (room !== onlineRoom) return;
     await flushOnline(room);
     const localChange = changeCount;
-    const packet = await liveApi.state(room, onlineRevision);
+    const packet = await liveApi.state(room, onlineRevision, onlineGuest ? onlinePlayerId ?? '' : undefined);
     const stillCurrent = () => room === onlineRoom && !workspace.inert && !onlineChanges.length && !pendingCharacterWrites && localChange === changeCount;
     if (!packet.unchanged && stillCurrent() && await receiveOnline(packet, stillCurrent)) onlineRevision = packet.revision;
     if (room === onlineRoom) showOnline('Live');
   } catch (error) {
     if (room !== onlineRoom) return;
-    if (error.status === 404 || error.status === 403) {
+    if (error.status === 404 || error.status === 403 || error.status === 401) {
       onlineRoom = null;
       onlineChanges.length = 0;
       updateOnlineControls();
-      showOnline('Room ended', true);
-      renderTableChat();
+      showOnline(error.status === 401 ? error.message : 'Room ended', true);
       if (isGM) markChanged({ onlineRoom: null });
       else {
+        $('link-room-account').hidden = true;
+        if (error.status === 401) {
+          state.characters = [];
+          state.tokens = [];
+          roomMessages = [];
+          namedVisionViewer = false;
+          onlinePlayerId = null;
+          $('table-mode').textContent = 'Signed out of room';
+        }
         state.jukebox = defaultJukebox;
         state.regions = defaultRegions;
         render();
       }
+      renderTableChat();
     } else {
       showOnline('Live sync interrupted. Reconnecting…', true);
     }
@@ -607,13 +632,12 @@ async function endOnline() {
 
 async function joinOnline(room) {
   const packet = await liveApi.state(room);
-  namedVisionViewer = Boolean(packet.playerName);
-  if (namedVisionViewer) {
+  if (packet.playerName && !packet.playerId) {
     const fingerprint = async () => {
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(room.key));
       return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
     };
-    onlinePlayerId = packet.playerId ?? await fingerprint();
+    onlinePlayerId = await fingerprint();
   }
   onlineRoom = room;
   activeCampaign = { id: room.id, name: packet.name };
@@ -627,9 +651,6 @@ async function joinOnline(room) {
   try {
     await receiveOnline(packet, () => onlineRoom === room);
     onlineRevision = packet.revision;
-    $('table-mode').textContent = packet.playerName || 'Spectator';
-    $('table-mode').title = packet.playerName ? 'Playing as ' + packet.playerName : 'Spectator mode';
-    $('token-list-hint').textContent = packet.playerName ? 'You can move the tokens assigned to you.' : 'Spectator view. Select a token to locate it.';
     showOnline('Live');
     workspace.inert = false;
     scheduleOnlinePull();
@@ -1257,7 +1278,7 @@ function makeTokenRow(id) {
 function visionOrigins() {
   const publicTokens = state.tokens.filter((token) => !token.gmOnly);
   if (onlineGuest) return publicTokens.filter((token) => namedVisionViewer ? token.playerMovable : token.partyVision);
-  const assigned = publicTokens.filter((token) => token.controllerId);
+  const assigned = publicTokens.filter((token) => tokenControllerId(token, state.characters));
   return assigned.length ? assigned : publicTokens;
 }
 
@@ -1303,7 +1324,8 @@ function renderTokens() {
     row.avatar.style.setProperty('--token-color', token.color);
     row.name.textContent = token.name;
     const size = token.size === 1 ? '1 square' : `${token.size === 0.5 ? '½' : token.size} squares`;
-    const controller = state.players.find(({ id }) => id === token.controllerId);
+    const controllerId = tokenControllerId(token, state.characters);
+    const controller = state.players.find(({ id }) => id === controllerId);
     const access = isGM
       ? token.gmOnly ? 'GM only' : controller?.name ?? 'GM'
       : canMoveToken(token) ? 'Your token' : 'View only';
@@ -1422,7 +1444,7 @@ async function placePartyInScene(preset) {
     if ((table.sceneId ?? null) !== sceneId) throw new Error('The active scene changed. Choose the preset again.');
     const latest = (table.partyPresets ?? []).find(({ id }) => id === preset.id);
     if (!latest) throw new Error('This preset was removed.');
-    const result = placeParty(latest, table.tokens, { grid: table.grid, map, sourceTokens });
+    const result = placeParty(latest, table.tokens, { grid: table.grid, map, sourceTokens, characters: table.characters });
     added = result.added;
     return added ? { tokens: result.tokens } : null;
   }, map);
@@ -1481,6 +1503,20 @@ function colorForInput(color) {
   return color.slice(0, 7);
 }
 
+function updateTokenAccess() {
+  const characterId = $('token-character').value;
+  const gmOnly = $('token-gm-only').checked;
+  const help = $('token-character-control');
+  $('token-controller-field').hidden = Boolean(characterId);
+  $('token-controller').disabled = gmOnly || Boolean(characterId);
+  help.hidden = !characterId || gmOnly;
+  if (help.hidden) return;
+  const character = state.characters.find(({ id }) => id === characterId);
+  const player = state.players.find(({ id }) => id === character?.ownerId);
+  help.textContent = player ? `${player.name} controls this token through the character sheet.`
+    : 'The GM controls this token until a room player is assigned to the character sheet.';
+}
+
 function openTokenDialog(token) {
   if (!isGM || !activeCampaign) return;
   stopGridTool();
@@ -1508,10 +1544,13 @@ function openTokenDialog(token) {
   const controller = $('token-controller');
   controller.replaceChildren(new Option('GM', ''), ...state.players.map(({ id, name }) => new Option(name, id)));
   controller.value = state.players.some(({ id }) => id === token?.controllerId) ? token.controllerId : '';
-  controller.disabled = $('token-gm-only').checked;
   const character = $('token-character');
   character.replaceChildren(new Option('None', ''), ...state.characters.map(({ id, fields }) => new Option(fields.name, id)));
-  character.value = state.characters.some(({ id }) => id === token?.characterId) ? token.characterId : '';
+  if (token?.characterId && !state.characters.some(({ id }) => id === token.characterId)) {
+    character.add(new Option('Missing character sheet', token.characterId));
+  }
+  character.value = token?.characterId ?? '';
+  updateTokenAccess();
   setError('token-error');
   $('token-dialog').showModal();
   $('token-name').focus();
@@ -2104,7 +2143,9 @@ async function openScene(selection, deleteCurrent = false, partyPresetId = '') {
         if (partyPresetId) {
           const partyPreset = (latest.partyPresets ?? []).find(({ id, kind }) => id === partyPresetId && kind === 'party');
           if (!partyPreset) throw new Error('This party preset was removed.');
-          scene.tokens = placeParty(partyPreset, scene.tokens, { grid: scene.grid, map, sourceTokens: latest.tokens }).tokens;
+          scene.tokens = placeParty(partyPreset, scene.tokens, {
+            grid: scene.grid, map, sourceTokens: latest.tokens, characters: latest.characters,
+          }).tokens;
         }
         return {
           ...scene,
@@ -2325,8 +2366,27 @@ $('initiative-form').addEventListener('submit', (event) => {
 $('initiative-next').addEventListener('click', () => advanceInitiative());
 $('initiative-end').addEventListener('click', () => advanceInitiative(true));
 $('delete-token').addEventListener('click', deleteToken);
-$('token-gm-only').addEventListener('change', () => {
-  $('token-controller').disabled = $('token-gm-only').checked;
+$('token-gm-only').addEventListener('change', updateTokenAccess);
+$('token-character').addEventListener('change', updateTokenAccess);
+$('link-room-account').addEventListener('click', async ({ currentTarget: button }) => {
+  const room = onlineRoom;
+  if (!room || !onlineGuest) return;
+  button.disabled = true;
+  try {
+    const token = await accountApi.accessToken();
+    if (!token) {
+      friends.open();
+      return;
+    }
+    await liveApi.claimPlayer(room, token);
+    button.hidden = true;
+    void pullOnline();
+    toast('Your Tablewild account is linked to this room player.');
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    button.disabled = false;
+  }
 });
 
 $('adjust-grid').addEventListener('click', startGridAdjustment);
@@ -2490,6 +2550,9 @@ window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;
   if (activeCampaign) void synchronizeCampaign();
   else void refreshLibrary();
+});
+window.addEventListener('hashchange', () => {
+  if (role === 'player') location.reload();
 });
 
 try {

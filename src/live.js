@@ -3,6 +3,7 @@ import { defaultVision } from '../supabase/functions/tablewild-live/scene-vision
 import { defaultJukebox } from '../supabase/functions/tablewild-live/jukebox-data.js';
 import { defaultAnnotations } from '../supabase/functions/tablewild-live/annotations-data.js';
 import { defaultRegions } from '../supabase/functions/tablewild-live/regions-data.js';
+import { accountApi } from './account-api.js';
 
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-live';
 const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'characterId', 'hp', 'maxHp', 'initiative', 'turnRound', 'partyMemberId'];
@@ -25,7 +26,7 @@ export function readInvite() {
   const params = new URLSearchParams(location.hash.slice(1));
   const id = params.get('room');
   const key = params.get('invite');
-  return /^[\da-f-]{36}$/i.test(id ?? '') && /^[\da-f]{64}$/i.test(key ?? '') ? { id, key } : null;
+  return /^[\da-f-]{36}$/i.test(id ?? '') && /^[\da-f]{64}$/i.test(key ?? '') ? { id, key, isGuest: true } : null;
 }
 
 export function inviteLink(room, publicSite = location.href) {
@@ -36,10 +37,12 @@ export function inviteLink(room, publicSite = location.href) {
   return url.href;
 }
 
-async function request(room, action, { method = 'GET', data, image, query = {}, keepalive = false } = {}) {
+async function request(room, action, { method = 'GET', data, image, query = {}, keepalive = false, accessToken } = {}) {
   const url = new URL(endpoint);
   url.search = new URLSearchParams({ action, room: room.id, ...query });
   const headers = { 'X-Tablewild-Key': room.key };
+  const token = accessToken ?? (room.isGuest ? await accountApi.accessToken() : null);
+  if (token) headers.Authorization = 'Bearer ' + token;
   if (image) headers['Content-Type'] = image.type;
   else if (data) headers['Content-Type'] = 'application/json';
   const response = await fetch(url, {
@@ -60,7 +63,8 @@ export const liveApi = {
   invite: (room, player, inviteKey) => request(room, 'invite', {
     method: 'POST', data: { playerId: player.id, name: player.name, inviteKey },
   }),
-  state: (room, after = 0) => request(room, 'state', { query: { after } }),
+  state: (room, after = 0, viewer = undefined) => request(room, 'state', { query: viewer === undefined ? { after } : { after, viewer } }),
+  claimPlayer: (room, accessToken) => request(room, 'claim-player', { method: 'POST', accessToken }),
   chat: (room) => request(room, 'chat'),
   postChat: (room, entry) => request(room, 'chat', { method: 'POST', data: entry }),
   call: (room, session) => request(room, 'call', { query: { session } }),

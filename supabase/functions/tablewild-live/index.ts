@@ -1,4 +1,4 @@
-import { characterByteLimit, parseCharacters } from './character-data.js';
+import { characterByteLimit, parseCharacters, tokenControllerId } from './character-data.js';
 import { hiddenGridCellLimit, parseHiddenGridCells } from './grid-shape.js';
 import { crossesWall, defaultVision, parseVision, visiblePoint } from './scene-vision.js';
 import { jukeboxForPlayer, parseJukebox } from './jukebox-data.js';
@@ -11,10 +11,11 @@ import { parseSceneView } from './scene-view.js';
 
 const project = Deno.env.get('SUPABASE_URL');
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+const authKey = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY');
 const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'content-type, x-tablewild-key',
+  'Access-Control-Allow-Headers': 'authorization, content-type, x-tablewild-key',
   'Access-Control-Max-Age': '600',
   'Cache-Control': 'no-store',
 };
@@ -54,7 +55,17 @@ function roomPath(id, extra = '') {
   return '/rest/v1/tablewild_rooms?id=eq.' + id + extra;
 }
 
-async function authorizedRoom(id, rawKey) {
+async function verifiedAccountId(authorization) {
+  if (!/^Bearer [\w.-]+$/i.test(authorization ?? '')) return null;
+  if (!authKey) throw new RequestError(503, 'Room account access is unavailable.');
+  const response = await fetch(project + '/auth/v1/user', { headers: { apikey: authKey, Authorization: authorization } });
+  if ([400, 401, 403].includes(response.status)) return null;
+  if (!response.ok) throw new RequestError(502, 'Could not verify your Tablewild account.');
+  const user = await response.json();
+  return !user.is_anonymous && typeof user.id === 'string' && uuid.test(user.id) ? user.id.toLowerCase() : null;
+}
+
+async function authorizedRoom(id, rawKey, accountId = () => null) {
   if (!uuid.test(id ?? '') || !keyFormat.test(rawKey ?? '')) throw new RequestError(403, 'This invite is invalid.');
   const [rows, hash] = await Promise.all([
     call(roomPath(id, '&select=id,name,owner_hash,invite_hash,player_invites,revision')).then((response) => response.json()),
@@ -62,10 +73,18 @@ async function authorizedRoom(id, rawKey) {
   ]);
   const room = rows[0];
   if (!room) throw new RequestError(404, 'This live room has ended.');
-  const player = room.player_invites.find((invite) => invite.hash === hash);
-  const role = hash === room.owner_hash ? 'gm' : hash === room.invite_hash || player ? 'player' : null;
-  if (!role) throw new RequestError(403, 'This invite is invalid.');
-  return { ...room, role, player };
+  if (hash === room.owner_hash) return { ...room, role: 'gm', player: null };
+  const invited = room.player_invites.find((invite) => invite.hash === hash);
+  if (invited) {
+    if (invited.accountId && invited.accountId !== await accountId()) {
+      throw new RequestError(401, 'This player invite is linked to an account. Sign in to that Tablewild account and reopen the invite.');
+    }
+    return { ...room, role: 'player', player: invited };
+  }
+  if (hash !== room.invite_hash) throw new RequestError(403, 'This invite is invalid.');
+  const linkedId = room.player_invites.some((invite) => invite.accountId) ? await accountId() : null;
+  const player = linkedId ? room.player_invites.find((invite) => invite.accountId === linkedId) : null;
+  return { ...room, role: 'player', player };
 }
 
 async function readBytes(request, limit) {
@@ -224,8 +243,13 @@ async function stateRow(id) {
   return data[0];
 }
 
-function controlsToken(room, token) {
-  return Boolean(room.player && token && !token.gmOnly && token.controllerId === room.player.id);
+async function currentState(room, authorize) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const saved = await stateRow(room.id);
+    if (saved.revision === room.revision) return { ...saved, room };
+    room = await authorize();
+  }
+  throw new RequestError(409, 'The room is busy. Try again.');
 }
 
 function projected(state, room) {
@@ -235,12 +259,14 @@ function projected(state, room) {
   const characters = room.player ? (state.characters ?? []).filter((entry) => entry.ownerId === room.player.id) : [];
   const characterIds = new Set(characters.map(({ id }) => id));
   const publicTokens = state.tokens.filter((token) => !token.gmOnly);
-  const origins = publicTokens.filter((token) => room.player ? controlsToken(room, token) : Boolean(token.controllerId));
+  const controllers = new Map(publicTokens.map((token) => [token.id, tokenControllerId(token, state.characters)]));
+  const origins = publicTokens.filter(({ id }) => room.player ? controllers.get(id) === room.player.id : Boolean(controllers.get(id)));
   const visibleIds = new Set(origins.map(({ id }) => id));
   const vision = state.vision ?? defaultVision;
   const tokens = publicTokens.filter((token) => visibleIds.has(token.id) || visiblePoint(vision, state.grid.size, origins, token)).map((token) => {
     const { controllerId, characterId, partyMemberId, ...visible } = token;
-    return { ...visible, partyVision: Boolean(controllerId), playerMovable: controlsToken(room, token),
+    const activeController = controllers.get(token.id);
+    return { ...visible, partyVision: Boolean(activeController), playerMovable: Boolean(room.player && activeController === room.player.id),
       ...(characterIds.has(characterId) && { characterId }) };
   });
   const handouts = (state.handouts ?? []).filter((entry) => entry.shared === true);
@@ -255,7 +281,7 @@ function chatViewer(room) {
   return room.role === 'gm' ? 'gm' : room.player?.id ?? null;
 }
 
-async function roomCall(request, room, rawKey, session) {
+async function roomCall(request, room, authorize, session) {
   const viewer = chatViewer(room);
   if (!viewer) throw new RequestError(403, 'Use a named player invite to join the table call.');
   if (!callSessionId(session)) throw new RequestError(400, 'Invalid call session.');
@@ -264,7 +290,7 @@ async function roomCall(request, room, rawKey, session) {
   let current = room;
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const { state, revision } = await stateRow(room.id);
-    if (current.revision !== revision) current = await authorizedRoom(room.id, rawKey);
+    if (current.revision !== revision) current = await authorize();
     if (current.revision !== revision) continue;
     if (chatViewer(current) !== viewer) throw new RequestError(403, 'This invite can no longer join the table call.');
     const actor = { id: viewer, name: current.player?.name ?? 'GM' };
@@ -276,26 +302,26 @@ async function roomCall(request, room, rawKey, session) {
     const { call: next, error, status } = changeCall(state.tableCall, actor, input);
     if (error) throw new RequestError(status, error);
     if (!next) return json({ left: true });
-    if (await update(room.id, revision, { ...state, tableCall: next })) {
+    if (await update(room.id, revision, { state: { ...state, tableCall: next } })) {
       return json(input.kind === 'leave' ? { left: true } : callView(next, actor, session));
     }
   }
   throw new RequestError(409, 'The room is busy. Try the call action again.');
 }
 
-async function roomChat(request, room, rawKey) {
-  const viewer = chatViewer(room);
+async function roomChat(request, room, authorize) {
   if (request.method === 'GET') {
-    const { state, revision } = await stateRow(room.id);
-    return json({ messages: chatForViewer(state.chat, viewer), revision });
+    const { state, revision, room: actor } = await currentState(room, authorize);
+    return json({ messages: chatForViewer(state.chat, chatViewer(actor)), revision });
   }
+  const viewer = chatViewer(room);
   if (!viewer) throw new RequestError(403, 'Spectators can read chat. Use a named player invite to send a message.');
   const input = await readJson(request, 16 * 1024);
   let actor = room;
   let entry;
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const { state, revision } = await stateRow(room.id);
-    if (actor.revision !== revision) actor = await authorizedRoom(room.id, rawKey);
+    if (actor.revision !== revision) actor = await authorize();
     if (actor.revision !== revision) continue;
     if (chatViewer(actor) !== viewer) throw new RequestError(403, 'This invite can no longer post to chat.');
     const log = state.chat ?? [];
@@ -310,13 +336,13 @@ async function roomChat(request, room, rawKey) {
     } catch (error) {
       throw new RequestError(400, error.message);
     }
-    const accepted = await update(room.id, revision, { ...state, chat: [...log, entry].slice(-chatLimit) });
+    const accepted = await update(room.id, revision, { state: { ...state, chat: [...log, entry].slice(-chatLimit) } });
     if (accepted) return json({ entry: chatForViewer([entry], viewer)[0], revision: accepted });
   }
   throw new RequestError(409, 'The room is busy. Try sending the message again.');
 }
 
-async function registerInvite(request, room, rawKey) {
+async function registerInvite(request, room, authorize) {
   const { playerId, name, inviteKey } = await readJson(request) ?? {};
   if (typeof playerId !== 'string' || !uuid.test(playerId) || typeof name !== 'string'
     || !name.trim() || name.trim().length > 60 || !keyFormat.test(inviteKey ?? '')) {
@@ -326,29 +352,40 @@ async function registerInvite(request, room, rawKey) {
   const playerName = name.trim();
   const hash = await digest(inviteKey);
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const record = attempt === 0 ? room : await authorizedRoom(room.id, rawKey);
+    const record = attempt === 0 ? room : await authorize();
     const invites = record.player_invites;
     if (hash === record.owner_hash || hash === record.invite_hash || invites.some((invite) => invite.id !== id && invite.hash === hash)) {
       throw new RequestError(400, 'Use a distinct invite for this player.');
     }
     const previous = invites.find((invite) => invite.id === id);
     if (previous?.hash === hash && previous.name === playerName) return json({ ready: true });
-    const next = [...invites.filter((invite) => invite.id !== id), { id, name: playerName, hash }];
-    const result = await call(roomPath(room.id, '&revision=eq.' + record.revision), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
-      body: JSON.stringify({ player_invites: next, revision: record.revision + 1 }),
-    }).then((response) => response.json());
-    if (result.length) return json({ ready: true });
+    const next = [...invites.filter((invite) => invite.id !== id), { ...previous, id, name: playerName, hash }];
+    if (await update(room.id, record.revision, { player_invites: next })) return json({ ready: true });
   }
   throw new RequestError(409, 'The room is busy. Try copying the invite again.');
 }
 
-async function update(id, revision, state) {
+async function claimPlayer(room, authorize, accountId) {
+  const userId = await accountId();
+  if (!userId) throw new RequestError(401, 'Sign in to link your Tablewild account.');
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) room = await authorize();
+    if (!room.player) throw new RequestError(403, 'Open your named player invite to link it to your account.');
+    if (room.player.accountId === userId) return json({ linked: true });
+    if (room.player_invites.some((invite) => invite.accountId === userId)) {
+      throw new RequestError(409, 'Your account already has a player in this room.');
+    }
+    const invites = room.player_invites.map((invite) => invite.id === room.player.id ? { ...invite, accountId: userId } : invite);
+    if (await update(room.id, room.revision, { player_invites: invites })) return json({ linked: true });
+  }
+  throw new RequestError(409, 'The room is busy. Try linking your account again.');
+}
+
+async function update(id, revision, fields) {
   const response = await call(roomPath(id, '&revision=eq.' + revision), {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
-    body: JSON.stringify({ state, revision: revision + 1 }),
+    body: JSON.stringify({ ...fields, revision: revision + 1 }),
   });
   const [saved] = await response.json();
   return saved?.revision ?? null;
@@ -383,25 +420,32 @@ async function handle(request) {
   const id = params.get('room');
   const rawKey = request.headers.get('x-tablewild-key');
   if (action === 'create' && request.method === 'POST') return create(request, id, rawKey);
-  const room = await authorizedRoom(id, rawKey);
-  if (action === 'chat' && ['GET', 'POST'].includes(request.method)) return roomChat(request, room, rawKey);
-  if (action === 'call' && ['GET', 'POST'].includes(request.method)) return roomCall(request, room, rawKey, params.get('session'));
+  let verifiedAccount;
+  const accountId = () => verifiedAccount ??= verifiedAccountId(request.headers.get('authorization'));
+  const authorize = () => authorizedRoom(id, rawKey, accountId);
+  const room = await authorize();
+  if (action === 'claim-player' && request.method === 'POST') return claimPlayer(room, authorize, accountId);
+  if (action === 'chat' && ['GET', 'POST'].includes(request.method)) return roomChat(request, room, authorize);
+  if (action === 'call' && ['GET', 'POST'].includes(request.method)) return roomCall(request, room, authorize, params.get('session'));
   if (action === 'state' && request.method === 'GET') {
-    if (Number(params.get('after')) === room.revision) return json({ unchanged: true, revision: room.revision });
-    const saved = await stateRow(id);
-    return json({ name: room.name, playerName: room.player?.name ?? null, playerId: room.player?.id ?? null,
-      revision: saved.revision, state: projected(saved.state, room) });
+    const viewer = params.get('viewer');
+    if (Number(params.get('after')) === room.revision && (viewer === null || viewer === (room.player?.id ?? ''))) {
+      return json({ unchanged: true, revision: room.revision });
+    }
+    const { state, revision, room: actor } = await currentState(room, authorize);
+    return json({ name: actor.name, playerName: actor.player?.name ?? null, playerId: actor.player?.id ?? null,
+      canLinkAccount: Boolean(actor.player && !actor.player.accountId), revision, state: projected(state, actor) });
   }
   if (action === 'ping' && request.method === 'POST') {
     const ping = await readJson(request) ?? {};
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const { state, revision } = await stateRow(id);
+      const { state, revision } = await currentState(room, authorize);
       if (!uuid.test(ping.id ?? '') || ping.mapVersion !== state.mapVersion || (ping.sceneId ?? null) !== (state.sceneId ?? null)
         || !finite(ping.x, 0, state.width) || !finite(ping.y, 0, state.height)) {
         throw new RequestError(400, 'Choose a spot on the current map.');
       }
       const latest = { id: ping.id, x: ping.x, y: ping.y, mapVersion: state.mapVersion, sceneId: state.sceneId ?? null, at: Date.now() };
-      const updated = await update(id, revision, { ...state, ping: latest });
+      const updated = await update(id, revision, { state: { ...state, ping: latest } });
       if (updated) return json({ revision: updated });
     }
     throw new RequestError(409, 'The table is busy. Try pinging again.');
@@ -412,11 +456,13 @@ async function handle(request) {
     for (let retry = 0; retry < 5; retry += 1) {
       const { state, revision } = await stateRow(id);
       if (revision !== actor.revision) {
-        actor = await authorizedRoom(id, rawKey);
+        actor = await authorize();
         if (actor.revision !== revision) continue;
       }
       const token = state.tokens.find(({ id }) => id === tokenId);
-      if (!controlsToken(actor, token)) throw new RequestError(403, 'You can move only your assigned tokens.');
+      if (!actor.player || tokenControllerId(token, state.characters) !== actor.player.id) {
+        throw new RequestError(403, 'You can move only your assigned tokens.');
+      }
       if (state.mapVersion !== mapVersion || (state.sceneId ?? null) !== (sceneId ?? null)) throw new RequestError(409, 'The map changed. Try moving the token again.');
       if (!finite(x, 0, state.width) || !finite(y, 0, state.height)) {
         throw new RequestError(400, 'That position is outside the map.');
@@ -426,7 +472,7 @@ async function handle(request) {
       }
       token.x = x;
       token.y = y;
-      const updated = await update(id, revision, state);
+      const updated = await update(id, revision, { state });
       if (updated) return json({ revision: updated });
     }
     throw new RequestError(409, 'The table is busy. Try moving the token again.');
@@ -437,18 +483,18 @@ async function handle(request) {
       throw new RequestError(400, 'Choose a valid character sheet field.');
     }
     for (let retry = 0; retry < 5; retry += 1) {
-      const { state, revision } = await stateRow(id);
+      const { state, revision, room: actor } = await currentState(room, authorize);
       const character = state.characters?.find((entry) => entry.id === characterId);
-      if (!room.player || character?.ownerId !== room.player.id) throw new RequestError(403, 'You can edit only your assigned character sheets.');
+      if (!actor.player || character?.ownerId !== actor.player.id) throw new RequestError(403, 'You can edit only your assigned character sheets.');
       character.fields = { ...character.fields, [field]: value };
       state.characters = sanitizeCharacters(state.characters);
-      const updated = await update(id, revision, state);
+      const updated = await update(id, revision, { state });
       if (updated) return json({ revision: updated });
     }
     throw new RequestError(409, 'The table is busy. Try editing the sheet again.');
   }
   if (action === 'map' && request.method === 'GET') {
-    const { state } = await stateRow(id);
+    const { state } = await currentState(room, authorize);
     if (state.mapKind !== 'upload') throw new RequestError(404, 'This room does not have an uploaded map.');
     const response = await call(objectPath(id, state.mapVersion));
     const mime = response.headers.get('content-type');
@@ -467,12 +513,12 @@ async function handle(request) {
       }
       if (state.cameraFocus?.id === input.id) return json({ revision });
       const cameraFocus = { id: input.id, view, sceneId: state.sceneId ?? null, mapKind: state.mapKind, mapVersion: state.mapVersion };
-      const updated = await update(id, revision, { ...state, cameraFocus });
+      const updated = await update(id, revision, { state: { ...state, cameraFocus } });
       if (updated) return json({ revision: updated });
     }
     throw new RequestError(409, 'The table is busy. Share the view again.');
   }
-  if (action === 'invite' && request.method === 'POST') return registerInvite(request, room, rawKey);
+  if (action === 'invite' && request.method === 'POST') return registerInvite(request, room, authorize);
   if (action === 'map' && request.method === 'PUT') {
     const version = params.get('version');
     const type = request.headers.get('content-type');
@@ -509,7 +555,7 @@ async function handle(request) {
     if (saved.state.tableCall !== undefined) next.tableCall = saved.state.tableCall;
     if (sameMap && saved.state.cameraFocus !== undefined) next.cameraFocus = saved.state.cameraFocus;
     if (saved.state.ping?.mapVersion === next.mapVersion && saved.state.mapKind === next.mapKind && (saved.state.sceneId ?? null) === next.sceneId) next.ping = saved.state.ping;
-    const accepted = await update(id, revision, next);
+    const accepted = await update(id, revision, { state: next });
     if (!accepted) throw new RequestError(409, 'The room changed. Retrying the update may help.');
     return json({ revision: accepted });
   }

@@ -7,7 +7,7 @@ function element(doc, tag, className, text) {
   return node;
 }
 
-export function setupFriends({ dialog, openButton, api }) {
+export function setupFriends({ dialog, openButton, api, onSessionChange }) {
   if (!dialog || !openButton || !api) throw new TypeError('Friends need a dialog, open button, and API.');
   const doc = dialog.ownerDocument;
   const form = element(doc, 'div', 'dialog-content friends-content');
@@ -102,8 +102,11 @@ export function setupFriends({ dialog, openButton, api }) {
       const address = email.input.value.trim();
       const secret = password.input.value;
       if (registering && !agree.checked) return;
-      void action(() => registering ? api.signUp(address, secret, agree.checked) : api.signIn(address, secret),
-        (session) => registering && !session ? 'Check your email for a confirmation link.' : 'Signed in.');
+      void action(async () => {
+        const session = registering ? await api.signUp(address, secret, agree.checked) : await api.signIn(address, secret);
+        if (session) onSessionChange?.();
+        return session;
+      }, (session) => registering && !session ? 'Check your email for a confirmation link.' : 'Signed in.');
     });
     content.append(auth);
   }
@@ -113,7 +116,10 @@ export function setupFriends({ dialog, openButton, api }) {
     const identity = element(doc, 'div', 'friends-account-summary');
     identity.append(element(doc, 'p', 'field-label', 'Signed in as'), element(doc, 'strong', '', data.email || 'Tablewild account'));
     content.append(identity);
-    const signOut = button('Sign out', () => void action(() => api.signOut(), 'Signed out.'), 'button friends-signout');
+    const signOut = button('Sign out', () => void action(async () => {
+      await api.signOut();
+      onSessionChange?.();
+    }, 'Signed out.'), 'button friends-signout');
     if (!data.profile?.handle) {
       const setup = element(doc, 'form', 'friends-handle-form');
       setup.append(element(doc, 'h3', '', 'Choose your handle'), element(doc, 'p', 'field-help', 'Friends can find you using this exact handle. Use 3–24 letters, numbers, or underscores.'));

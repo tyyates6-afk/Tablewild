@@ -90,6 +90,12 @@ export function parseCharacters(entries) {
   return characters;
 }
 
+export function tokenControllerId(token, characters = []) {
+  if (!token || token.gmOnly) return null;
+  if (token.characterId) return characters.find(({ id }) => id === token.characterId)?.ownerId ?? null;
+  return token.controllerId ?? null;
+}
+
 export function modifier(fields, ability) {
   return fields[ability] ? Math.floor((Number(fields[ability]) - 10) / 2) : 0;
 }

@@ -83,6 +83,7 @@ async function authorized(action, body) {
 }
 
 export const accountApi = {
+  accessToken: async () => (await activeSession())?.accessToken ?? null,
   async session() {
     const session = await activeSession();
     if (!session) return null;
