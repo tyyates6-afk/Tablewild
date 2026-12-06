@@ -932,6 +932,35 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-brig
   .table-mode { padding-inline: 5px; font-size: .75rem; }
 }
 .scene-management { display: flex; flex-wrap: wrap; gap: 6px; }
+.scene-actions .scene-next {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 2px;
+  color: var(--accent-strong);
+  border-color: #655180;
+}
+.scene-next small { max-width: 105px; overflow: hidden; text-overflow: ellipsis; font-size: .6875rem; }
+.scene-sequence { padding: 10px; border: 1px solid var(--line-bright); border-radius: 8px; }
+.scene-sequence summary { cursor: pointer; font-weight: 680; }
+.scene-sequence[open] summary { margin-bottom: 8px; }
+.scene-sequence-list { max-height: 16rem; margin: 8px 0; padding: 0 0 0 26px; overflow: auto; }
+.scene-sequence-list:empty { display: none; }
+.scene-sequence-list li { padding: 5px 0; border-bottom: 1px solid var(--line); }
+.scene-sequence-list li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.scene-sequence-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.scene-sequence-row > div:first-child { display: grid; overflow-wrap: anywhere; }
+.scene-sequence-list small { color: var(--muted); }
+.scene-sequence-list [aria-current="step"] small { color: var(--accent-strong); }
+.scene-sequence-entry-actions { display: flex; gap: 3px; }
+.scene-sequence-entry-actions .icon-button { width: 33px; min-width: 33px; height: 34px; }
+@media (max-width: 620px) {
+  .scene-bar:has(.scene-next:not([hidden])) { flex-wrap: wrap; padding-block: 6px; }
+  .scene-bar:has(.scene-next:not([hidden])) .scene-title { flex-basis: 100%; }
+  .scene-bar:has(.scene-next:not([hidden])) .scene-actions { justify-content: flex-start; }
+  .scene-next small { max-width: 83px; }
+  .scene-sequence-entry-actions .icon-button { width: 44px; min-width: 44px; height: 44px; }
+}
 .scene-editor { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line-bright); border-radius: 8px; }
 .scene-editor input[type="file"] { width: 100%; }
 .initiative-list { display: grid; gap: 6px; padding: 0; list-style: none; }

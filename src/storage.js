@@ -425,6 +425,17 @@ function parseSceneId(value) {
   return value;
 }
 
+export function readSceneSequence(table) {
+  const { entries, next } = table.sceneSequence ?? {};
+  if (!Array.isArray(entries)) return { entries: [], next: 0 };
+  const sceneIds = new Set([table.sceneId ?? null, ...(table.scenes ?? []).map(({ sceneId }) => sceneId)]);
+  const visited = Number.isInteger(next) ? Math.max(0, Math.min(entries.length, next)) : 0;
+  return {
+    entries: entries.filter((id) => sceneIds.has(id)),
+    next: entries.slice(0, visited).filter((id) => sceneIds.has(id)).length,
+  };
+}
+
 async function encodeScene(scene) {
   const mapData = scene.mapFile ? await readDataUrl(scene.mapFile) : null;
   return { ...parseContents(scene), sceneId: parseSceneId(scene.sceneId), mapData };
@@ -450,6 +461,7 @@ export async function exportTable(snapshot) {
     sceneId: parseSceneId(snapshot.sceneId),
     scenePosition: snapshot.scenePosition,
     sceneFolders: parseSceneFolders(snapshot.sceneFolders),
+    sceneSequence: readSceneSequence(snapshot),
     scenes: await Promise.all((snapshot.scenes ?? []).map(encodeScene)),
   })], { type: 'application/json' });
 }
@@ -486,6 +498,7 @@ export async function importTable(file) {
   const library = parseLibrary(backup.library ?? defaultLibrary);
   const assets = parseAssets(backup.assets);
   const partyPresets = parsePartyPresets(backup.partyPresets);
+  const sceneSequence = readSceneSequence({ sceneId, scenes, sceneSequence: backup.sceneSequence });
   return { ...contents, handouts, characters, jukebox, library, assets, partyPresets, movementPaused: backup.movementPaused === true, sceneId, scenePosition, scenes,
-    sceneFolders: parseSceneFolders(backup.sceneFolders), mapFile: restoreMap(backup.mapData) };
+    sceneFolders: parseSceneFolders(backup.sceneFolders), sceneSequence, mapFile: restoreMap(backup.mapData) };
 }

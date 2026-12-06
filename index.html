@@ -137,6 +137,7 @@
         </div>
         <div class="scene-actions" data-gm-only>
           <button id="scenes-open" class="button" type="button" aria-haspopup="dialog">Scenes</button>
+          <button id="scene-next" class="button scene-next" type="button" hidden><span>Next scene</span><small id="scene-next-name"></small></button>
           <button id="live-open" class="button" type="button" aria-haspopup="dialog">Go live</button>
           <button id="upload-map" class="button" type="button" title="Import an image or Universal VTT file"><svg class="icon"><use href="#icon-upload"/></svg><span>Import map</span></button>
           <button id="new-token" class="button primary" type="button"><svg class="icon"><use href="#icon-plus"/></svg><span>Add token</span></button>
@@ -644,6 +645,17 @@
         <button id="scene-preload" class="button compact" type="button">Preload scene</button>
         <button id="scene-delete" class="button compact danger" type="button">Delete scene</button>
       </div>
+      <details id="scene-sequence" class="scene-sequence">
+        <summary>Session sequence</summary>
+        <p id="scene-sequence-status" class="field-help" role="status"></p>
+        <ol id="scene-sequence-list" class="scene-sequence-list"></ol>
+        <div class="scene-management">
+          <button id="scene-sequence-add" class="button compact" type="button">Queue selected scene</button>
+          <button id="scene-sequence-next" class="button compact primary" type="button">Next scene</button>
+          <button id="scene-sequence-restart" class="button compact quiet" type="button">Restart sequence</button>
+          <button id="scene-sequence-clear" class="button compact quiet danger" type="button">Clear sequence</button>
+        </div>
+      </details>
       <div class="scene-management" role="group" aria-label="Starting view for the active scene">
         <button id="scene-view-save" class="button compact" type="button">Save starting view</button>
         <button id="scene-view-clear" class="button compact quiet" type="button" disabled>Reset starting view</button>
@@ -678,6 +690,19 @@
       <p id="scene-message" class="field-help" role="status"></p>
     </div>
   </dialog>
+
+  <template id="scene-sequence-entry">
+    <li>
+      <div class="scene-sequence-row">
+        <div><span data-scene-name></span><small data-scene-status></small></div>
+        <div class="scene-sequence-entry-actions">
+          <button class="icon-button" type="button" data-sequence-action="up">↑</button>
+          <button class="icon-button" type="button" data-sequence-action="down">↓</button>
+          <button class="icon-button" type="button" data-sequence-action="remove"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+        </div>
+      </div>
+    </li>
+  </template>
 
   <dialog id="live-dialog" class="dialog" aria-labelledby="live-title" data-gm-only>
     <div class="dialog-content">

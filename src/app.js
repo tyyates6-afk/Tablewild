@@ -29,7 +29,7 @@ import { setupCampaignHome } from './home.js';
 import { HANDOUT_IMAGE_LENGTH, parseHandouts, sharedHandouts } from './handout-data.js';
 import { setupHandouts } from './handouts.js';
 import { inviteLink, liveApi, liveDelta, makePlayerInviteKey, makeRoom, readInvite, subscribeToMoves, toLiveState } from './live.js';
-import { archiveCampaign, copyCampaign, createCampaign, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, parseSceneFolder, patchCampaign } from './storage.js';
+import { archiveCampaign, copyCampaign, createCampaign, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, parseSceneFolder, patchCampaign, readSceneSequence } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
 const STARTER_MAP = {
@@ -85,6 +85,7 @@ const state = {
   scenePosition: 0,
   sceneFolder: '',
   sceneFolders: [],
+  sceneSequence: { entries: [], next: 0 },
   sceneScale: defaultSceneScale,
   players: [],
   handouts: [],
@@ -111,6 +112,7 @@ let onlinePlayerColor = null;
 let onlineColorRevision = 0;
 let partySourceTokens = [];
 let preloadedScene = null;
+let lastSceneSequenceView;
 const uploadedSceneMaps = new Set();
 let hasRestoredTable = false;
 let followSharedView = false;
@@ -302,6 +304,7 @@ function snapshot() {
     scenePosition: state.scenePosition,
     sceneFolder: state.sceneFolder,
     sceneFolders: state.sceneFolders,
+    ...(isGM && { sceneSequence: state.sceneSequence }),
     sceneScale: state.sceneScale,
     initialView: state.initialView,
     grid: state.grid,
@@ -2143,6 +2146,7 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
   state.annotations = table.annotations ?? defaultAnnotations;
   state.regions = isGM ? table.regions ?? defaultRegions : regionsForPlayer(table.regions);
   if (isGM) {
+    state.sceneSequence = readSceneSequence(table);
     state.library = table.library ?? defaultLibrary;
     state.assets = table.assets ?? [];
     state.partyPresets = table.partyPresets ?? [];
@@ -2162,6 +2166,7 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
     if (name !== state.map.name) state.map = { ...state.map, name };
     render();
   }
+  if (isGM) renderSceneSequence();
   if (enterView) {
     if (!state.initialView || !board.applyView(state.initialView)) board.fit();
     lastSharedViewId = null;
@@ -2226,6 +2231,7 @@ function updateSceneControls() {
   $('scene-preload').disabled = index < 0 || selectedSceneId() === state.sceneId;
   $('scene-switch-form').querySelector('button[type="submit"]').disabled = index < 0;
   $('scene-delete').disabled = index < 0;
+  $('scene-sequence-add').disabled = index < 0;
   const active = index >= 0 && selectedSceneId() === state.sceneId;
   $('scene-view-save').disabled = !active;
   $('scene-view-clear').disabled = !active || !state.initialView;
@@ -2254,6 +2260,58 @@ function renderScenes(selectId = state.sceneId, folder = $('scene-folder-filter'
   $('scene-party').replaceChildren(new Option('Leave tokens as placed', ''), ...state.partyPresets
     .filter(({ kind }) => kind === 'party').map(({ id, name }) => new Option(name, id)));
   updateSceneControls();
+  renderSceneSequence();
+}
+
+function renderSceneSequence() {
+  const { entries, next } = state.sceneSequence;
+  const names = new Map(listedScenes().map((scene) => [scene.sceneId, sceneMapDetails(scene).name]));
+  const titles = entries.map((id) => names.get(id));
+  const view = JSON.stringify([titles, next]);
+  if (lastSceneSequenceView === view) return;
+  lastSceneSequenceView = view;
+
+  const nextName = titles[next] ?? '';
+  $('scene-next').hidden = !nextName;
+  $('scene-next').title = nextName ? `Next scene: ${nextName}` : '';
+  $('scene-next-name').textContent = nextName;
+  $('scene-sequence-next').disabled = !nextName;
+  $('scene-sequence-restart').disabled = next === 0;
+  $('scene-sequence-clear').disabled = entries.length === 0;
+  $('scene-sequence-status').textContent = nextName ? `Up next: ${nextName}`
+    : entries.length ? 'Sequence complete.' : 'Choose a scene above to start planning your session.';
+
+  const template = $('scene-sequence-entry').content.firstElementChild;
+  $('scene-sequence-list').replaceChildren(...titles.map((title, index) => {
+    const row = template.cloneNode(true);
+    row.dataset.sequenceIndex = index;
+    row.querySelector('[data-scene-name]').textContent = title;
+    row.querySelector('[data-scene-status]').textContent = index < next ? 'Opened' : index === next ? 'Next' : '';
+    if (index === next) row.setAttribute('aria-current', 'step');
+    const [up, down, remove] = row.querySelectorAll('[data-sequence-action]');
+    up.disabled = index <= next;
+    down.disabled = index < next || index === entries.length - 1;
+    up.setAttribute('aria-label', `Move ${title} up`);
+    down.setAttribute('aria-label', `Move ${title} down`);
+    remove.setAttribute('aria-label', `Remove ${title} from sequence`);
+    return row;
+  }));
+}
+
+function checkSceneSequence(table, expected) {
+  const sequence = readSceneSequence(table);
+  if (sequence.next !== expected.next || sequence.entries.length !== expected.entries.length
+    || sequence.entries.some((id, index) => id !== expected.entries[index])) {
+    throw new Error('The session sequence changed. Try again.');
+  }
+  return sequence;
+}
+
+async function changeSceneSequence(update) {
+  const expected = state.sceneSequence;
+  return runSceneOperation(() => saveScenePatch((table) => ({
+    sceneSequence: update(checkSceneSequence(table, expected), table),
+  })));
 }
 
 function canManageScenes() {
@@ -2270,7 +2328,8 @@ async function runSceneOperation(operation) {
     await operation(dialog);
     return true;
   } catch (error) {
-    $('scene-message').textContent = error.message;
+    if (dialog.open) $('scene-message').textContent = error.message;
+    else toast(error.message);
     return false;
   } finally {
     workspace.inert = false;
@@ -2390,7 +2449,7 @@ async function deleteScene() {
   if (!window.confirm(message + fallback)) return;
   const next = scenes[index + 1] ?? scenes[index - 1];
   if (scene.sceneId === state.sceneId) {
-    await openScene(next?.sceneId, true);
+    await openScene(next?.sceneId, { deleteCurrent: true });
     return;
   }
   const deleted = await runSceneOperation(async () => {
@@ -2399,10 +2458,11 @@ async function deleteScene() {
       const index = stored.findIndex((item) => item.sceneId === scene.sceneId);
       if (index === -1) throw new Error('The selected scene changed. Reopen Scenes and try again.');
       const position = scenePosition(table);
-      return {
+      const patch = {
         scenes: stored.filter((item) => item.sceneId !== scene.sceneId),
         scenePosition: position - Number(index < position),
       };
+      return { ...patch, sceneSequence: readSceneSequence({ ...table, ...patch }) };
     });
     renderScenes(next.sceneId);
     $('scene-message').textContent = 'Scene deleted.';
@@ -2513,9 +2573,9 @@ async function preloadScene() {
   });
 }
 
-async function openScene(selection, deleteCurrent = false, partyPresetId = '') {
+async function openScene(selection, { deleteCurrent = false, partyPresetId = '', advance = null } = {}) {
   if (!canManageScenes()) return;
-  if (selection === state.sceneId) {
+  if (selection === state.sceneId && !advance) {
     $('scenes-dialog').close();
     return;
   }
@@ -2526,7 +2586,20 @@ async function openScene(selection, deleteCurrent = false, partyPresetId = '') {
     function checkCurrent(latest) {
       if ((latest.sceneId ?? null) !== currentId) throw new Error('The active scene changed. Reopen Scenes and try again.');
     }
+    function advanceSequence(latest) {
+      const sequence = checkSceneSequence(latest, advance);
+      return { sceneSequence: { ...sequence, next: sequence.next + 1 } };
+    }
     checkCurrent(table);
+    if (advance && selection === currentId) {
+      await saveScenePatch((latest) => {
+        checkCurrent(latest);
+        return advanceSequence(latest);
+      });
+      dialog.close();
+      toast(`Already in ${state.map.name}. Sequence advanced.`);
+      return;
+    }
     const previousTokens = table.tokens ?? [];
     const replacement = deleteCurrent && selection === undefined;
     const target = replacement && !table.scenes?.length
@@ -2541,7 +2614,7 @@ async function openScene(selection, deleteCurrent = false, partyPresetId = '') {
         checkCurrent(latest);
         if (replacement) {
           if (latest.scenes?.length) throw new Error('A scene was added. Reopen Scenes and try again.');
-          return { ...sceneSnapshot(target), scenes: [], scenePosition: 0 };
+          return { ...sceneSnapshot(target), scenes: [], scenePosition: 0, sceneSequence: { entries: [], next: 0 } };
         }
         const order = deleteCurrent ? latest.scenes ?? [] : orderedScenes(latest, sceneSnapshot(latest));
         const position = order.findIndex((scene) => scene.sceneId === selection);
@@ -2557,12 +2630,14 @@ async function openScene(selection, deleteCurrent = false, partyPresetId = '') {
             grid: scene.grid, map, sourceTokens: latest.tokens, characters: latest.characters,
           }).tokens;
         }
-        return {
+        const patch = {
           ...scene,
           mapVersion: version,
           scenes: order.filter((scene) => scene.sceneId !== selection),
           scenePosition: position,
         };
+        if (deleteCurrent) return { ...patch, sceneSequence: readSceneSequence({ ...latest, ...patch }) };
+        return { ...patch, ...(advance && advanceSequence(latest)) };
       }, map);
       partySourceTokens = previousTokens;
     } finally {
@@ -2588,9 +2663,51 @@ $('scene-folder-filter').addEventListener('change', ({ currentTarget }) => rende
 $('scene-switch-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const id = selectedSceneId();
-  if (id !== undefined) void openScene(id, false, $('scene-party-field').hidden ? '' : $('scene-party').value);
+  if (id !== undefined) void openScene(id, { partyPresetId: $('scene-party-field').hidden ? '' : $('scene-party').value });
 });
 $('scene-choice').addEventListener('change', updateSceneControls);
+$('scene-sequence-add').addEventListener('click', async () => {
+  const id = selectedSceneId();
+  if (id === undefined) return;
+  if (await changeSceneSequence((sequence, table) => {
+    if (!orderedScenes(table, { sceneId: table.sceneId ?? null }).some(({ sceneId }) => sceneId === id)) {
+      throw new Error('That scene is no longer available.');
+    }
+    return { ...sequence, entries: [...sequence.entries, id] };
+  })) $('scene-message').textContent = 'Scene added to the sequence.';
+});
+$('scene-sequence-list').addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-sequence-action]');
+  if (!button || button.disabled) return;
+  const index = Number(button.closest('li').dataset.sequenceIndex);
+  const action = button.dataset.sequenceAction;
+  const destination = index + (action === 'up' ? -1 : 1);
+  const saved = await changeSceneSequence(({ entries, next }) => {
+    if (action === 'remove') {
+      entries.splice(index, 1);
+      return { entries, next: next - Number(index < next) };
+    }
+    [entries[index], entries[destination]] = [entries[destination], entries[index]];
+    return { entries, next };
+  });
+  if (!saved) return;
+  const focusIndex = action === 'remove' ? Math.min(index, state.sceneSequence.entries.length - 1) : destination;
+  const row = $('scene-sequence-list').children[focusIndex];
+  (row?.querySelector(`[data-sequence-action="${action}"]:enabled`) ?? row?.querySelector('button:enabled')
+    ?? $('scene-sequence-add')).focus();
+});
+$('scene-sequence-restart').addEventListener('click', () => void changeSceneSequence((sequence) => ({ ...sequence, next: 0 })));
+$('scene-sequence-clear').addEventListener('click', () => {
+  if (canManageScenes() && window.confirm('Clear all entries from the session sequence?')) {
+    void changeSceneSequence(() => ({ entries: [], next: 0 }));
+  }
+});
+function advanceSceneSequence() {
+  const advance = state.sceneSequence;
+  if (advance.next < advance.entries.length) void openScene(advance.entries[advance.next], { advance });
+}
+$('scene-next').addEventListener('click', advanceSceneSequence);
+$('scene-sequence-next').addEventListener('click', advanceSceneSequence);
 $('scene-duplicate').addEventListener('click', () => void duplicateScene());
 $('scene-preload').addEventListener('click', () => void preloadScene());
 $('scene-view-save').addEventListener('click', () => void changeStartingView(true));
