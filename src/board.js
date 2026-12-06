@@ -225,9 +225,7 @@ function createGridEditor({ layer, onAdjust, getFrame, getPoint, canStart }) {
   };
 }
 
-const FEET_PER_SQUARE = 5;
-
-const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
 function samePoint(first, second) {
   return first.x === second.x && first.y === second.y;
@@ -248,39 +246,39 @@ function circlePath(radius) {
   return `M ${-radius} 0 a ${radius} ${radius} 0 1 0 ${diameter} 0 a ${radius} ${radius} 0 1 0 ${-diameter} 0 Z`;
 }
 
-function rulerGeometry(shape, dx, dy, pixelsPerFoot, widthFeet) {
+function rulerGeometry(shape, dx, dy, pixelsPerUnit, widthUnits, unit) {
   const distance = Math.hypot(dx, dy);
-  const length = number.format(distance / pixelsPerFoot);
+  const length = number.format(distance / pixelsPerUnit);
   const angle = Math.atan2(dy, dx) * 180 / Math.PI;
 
   switch (shape) {
     case 'circle':
-      return { path: circlePath(distance), label: `${length} ft radius` };
+      return { path: circlePath(distance), label: `${length} ${unit} radius` };
     case 'cone': {
       // The cone is as wide as it is long at its far edge.
       const half = distance / 2;
-      return { path: `M 0 0 L ${distance} ${-half} V ${half} Z`, angle, label: `${length} ft cone` };
+      return { path: `M 0 0 L ${distance} ${-half} V ${half} Z`, angle, label: `${length} ${unit} cone` };
     }
     case 'square': {
       const half = distance / 2;
-      return { path: `M 0 ${-half} H ${distance} V ${half} H 0 Z`, angle, label: `${length} ft square` };
+      return { path: `M 0 ${-half} H ${distance} V ${half} H 0 Z`, angle, label: `${length} ${unit} square` };
     }
     case 'rectangle': {
-      const width = number.format(Math.abs(dx) / pixelsPerFoot);
-      const height = number.format(Math.abs(dy) / pixelsPerFoot);
-      return { path: `M 0 0 H ${dx} V ${dy} H 0 Z`, label: `${width} × ${height} ft` };
+      const width = number.format(Math.abs(dx) / pixelsPerUnit);
+      const height = number.format(Math.abs(dy) / pixelsPerUnit);
+      return { path: `M 0 0 H ${dx} V ${dy} H 0 Z`, label: `${width} × ${height} ${unit}` };
     }
     case 'beam': {
-      const half = widthFeet * pixelsPerFoot / 2;
-      return { path: `M 0 ${-half} H ${distance} V ${half} H 0 Z`, angle, label: `${length} × ${number.format(widthFeet)} ft` };
+      const half = widthUnits * pixelsPerUnit / 2;
+      return { path: `M 0 ${-half} H ${distance} V ${half} H 0 Z`, angle, label: `${length} × ${number.format(widthUnits)} ${unit}` };
     }
     case 'ring': {
-      const innerRadius = distance - widthFeet * pixelsPerFoot;
+      const innerRadius = distance - widthUnits * pixelsPerUnit;
       const path = innerRadius > 0 ? `${circlePath(distance)} ${circlePath(innerRadius)}` : circlePath(distance);
-      return { path, label: `${length} ft outer radius` };
+      return { path, label: `${length} ${unit} outer radius` };
     }
     default:
-      return { path: '', label: `${length} ft` };
+      return { path: '', label: `${length} ${unit}` };
   }
 }
 
@@ -290,7 +288,7 @@ function createRuler({ layer, distanceLabel, status }) {
   const guide = layer.querySelector('#ruler-guide');
   const endpoint = layer.querySelector('#ruler-end');
 
-  function draw(points, gridSize, options, view) {
+  function draw(points, gridSize, options, view, sceneScale = { distance: 5, unit: 'ft' }) {
     const isRoute = options.shape === 'route';
     const visible = points?.length > 0 && (isRoute || !samePoint(points[0], points.at(-1)));
     layer.toggleAttribute('hidden', !visible);
@@ -304,9 +302,10 @@ function createRuler({ layer, distanceLabel, status }) {
     const startY = y + start.y * scale;
     const dx = (end.x - start.x) * scale;
     const dy = (end.y - start.y) * scale;
+    const { distance, unit } = sceneScale;
     const { path, angle, label } = isRoute
-      ? { path: '', label: `${number.format(routeLength(points) / gridSize * FEET_PER_SQUARE)} ft total` }
-      : rulerGeometry(options.shape, dx, dy, gridSize * scale / FEET_PER_SQUARE, options.width);
+      ? { path: '', label: `${number.format(routeLength(points) / gridSize * distance)} ${unit} total` }
+      : rulerGeometry(options.shape, dx, dy, gridSize * scale / distance, options.width, unit);
     group.setAttribute('transform', `translate(${startX} ${startY})`);
     outline.setAttribute('d', path);
     if (angle === undefined) outline.removeAttribute('transform');
@@ -487,7 +486,7 @@ export function createBoard({
     const preview = action?.type === 'ruler' && action.moved ? action.measurement : measurement;
     return ruler?.draw(preview, state.grid.size, rulerOptions, {
       x: viewX, y: viewY, scale, width: viewportWidth, height: viewportHeight,
-    });
+    }, state.sceneScale);
   }
 
   function clearMeasurement() {
@@ -696,6 +695,7 @@ export function createBoard({
 
   function createTokenElement(id) {
     const element = document.createElement('button');
+    const aura = document.createElement('span');
     const art = document.createElement('span');
     const label = document.createElement('span');
     const health = document.createElement('span');
@@ -704,6 +704,8 @@ export function createBoard({
     element.type = 'button';
     element.className = 'board-token';
     element.dataset.tokenId = id;
+    aura.className = 'board-token-aura';
+    aura.setAttribute('aria-hidden', 'true');
     art.className = 'board-token-art';
     label.className = 'board-token-label';
     art.setAttribute('aria-hidden', 'true');
@@ -715,12 +717,12 @@ export function createBoard({
     initiative.setAttribute('aria-hidden', 'true');
     health.setAttribute('aria-hidden', 'true');
     health.append(document.createElement('span'));
-    element.append(art, label, health, conditions, initiative);
+    element.append(aura, art, label, health, conditions, initiative);
     element.addEventListener('click', (event) => {
       if (event.detail === 0 && mode === 'select') onSelect?.(id);
     });
-    element.addEventListener('dblclick', () => {
-      if (mode === 'select') onOpenToken?.(id);
+    element.addEventListener('dblclick', (event) => {
+      if (mode === 'select' && event.pointerType !== 'touch' && !event.sourceCapabilities?.firesTouchEvents) onOpenToken?.(id);
     });
     element.addEventListener('keydown', (event) => {
       if (mode !== 'select' || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -736,7 +738,7 @@ export function createBoard({
       const next = boundedTokenPoint(token, token.x + direction[0] * step, token.y + direction[1] * step);
       onTokenMove?.(id, next.x, next.y);
     });
-    return { element, art, label, health, conditions, initiative, image: null };
+    return { element, aura, art, label, health, conditions, initiative, image: null };
   }
 
   function renderToken(token) {
@@ -747,7 +749,7 @@ export function createBoard({
       tokenLayer.append(node.element);
     }
 
-    const { element, art, label, health, conditions, initiative } = node;
+    const { element, aura, art, label, health, conditions, initiative } = node;
     const isSelected = token.id === state.selectedTokenId;
     const isLocked = token.movable === false;
     const isDragging = action?.type === 'token' && action.id === token.id && action.moved;
@@ -756,6 +758,12 @@ export function createBoard({
     element.classList.toggle('is-dragging', Boolean(isDragging));
     element.style.setProperty('--token-size', `${token.size * state.grid.size}px`);
     element.style.setProperty('--token-color', token.color || '#529d8a');
+    art.style.transform = `rotate(${token.rotation ?? 0}deg) scale(${token.flipX ? -1 : 1}, ${token.flipY ? -1 : 1})`;
+    aura.hidden = !token.aura;
+    if (token.aura) {
+      aura.style.setProperty('--token-aura-size', `${2 * token.aura.radius * state.grid.size}px`);
+      aura.style.setProperty('--token-aura-color', token.aura.color);
+    }
     const hpText = token.maxHp ? ` (${token.hp}/${token.maxHp} HP)` : '';
     health.hidden = !token.maxHp;
     if (token.maxHp) health.style.setProperty('--hp-percent', `${100 * token.hp / token.maxHp}%`);
@@ -886,12 +894,42 @@ export function createBoard({
     gridEditor?.render();
   }
 
+  let lastTokenTap;
+
   function pinchFrame() {
     const [first, second] = touchPointers.values();
     return {
       center: { x: (first.x + second.x) / 2, y: (first.y + second.y) / 2 },
       distance: Math.max(1, Math.hypot(first.x - second.x, first.y - second.y)),
     };
+  }
+
+  function beginPinch() {
+    const { center, distance } = pinchFrame();
+    action = { type: 'pinch', scale, distance, anchor: mapPoint(center) };
+  }
+
+  function nearestTouchToken(point) {
+    const worldPoint = mapPoint(point);
+    let nearest;
+    let radius = 18 / scale;
+    for (const token of state.tokens) {
+      const distance = Math.hypot(worldPoint.x - token.x, worldPoint.y - token.y);
+      if (distance > radius) continue;
+      nearest = token;
+      radius = distance;
+    }
+    return nearest;
+  }
+
+  function selectTouchToken(id, event) {
+    onSelect?.(id);
+    const point = localPoint(event);
+    if (lastTokenTap?.id === id && event.timeStamp - lastTokenTap.at < 360
+      && Math.hypot(point.x - lastTokenTap.x, point.y - lastTokenTap.y) < 26) {
+      lastTokenTap = undefined;
+      onOpenToken?.(id);
+    } else lastTokenTap = { id, at: event.timeStamp, ...point };
   }
 
   viewport.addEventListener('pointerdown', (event) => {
@@ -902,20 +940,24 @@ export function createBoard({
     if (event.pointerType === 'touch') {
       touchPointers.set(pointerId, point);
       if (touchPointers.size >= 2) {
+        lastTokenTap = undefined;
+        viewport.setPointerCapture(pointerId);
+        if (action?.type === 'pinch') return;
         clearAction();
         gridCursor = undefined;
         drawGridCursor();
-        const { center, distance } = pinchFrame();
-        action = { type: 'pinch', scale, distance, anchor: mapPoint(center) };
-        viewport.setPointerCapture(pointerId);
+        beginPinch();
         return;
       }
     }
     if (action) return;
 
-    const tokenElement = event.target instanceof Element ? event.target.closest('.board-token') : null;
-    const token = state.tokens.find((item) => item.id === tokenElement?.dataset.tokenId);
     const canSelect = mode === 'select' && event.button === 0;
+    const touch = event.pointerType === 'touch';
+    const target = event.target instanceof Element ? event.target.closest('.board-token') : null;
+    const token = state.tokens.find((item) => item.id === target?.dataset.tokenId)
+      ?? (touch && canSelect ? nearestTouchToken(point) : undefined);
+    const tokenElement = tokenElements.get(token?.id)?.element;
     const canMeasure = mode === 'ruler' && event.button === 0 && nearMap(mapPoint(point));
     const placeWaypoint = canMeasure && rulerOptions.shape === 'route';
     if (mode === 'vision' && event.button === 0 && nearMap(mapPoint(point))) {
@@ -931,15 +973,17 @@ export function createBoard({
       action = { type: mode, pointerId, start: point, origin: { x: viewX, y: viewY } };
     } else if (canSelect && token && token.movable !== false) {
       action = { type: 'token', pointerId, id: token.id, start: point, origin: { x: token.x, y: token.y } };
-      tokenElement.focus({ preventScroll: true });
-      onSelect?.(token.id);
+      if (!touch) {
+        tokenElement.focus({ preventScroll: true });
+        onSelect?.(token.id);
+      }
     } else {
       action = {
         type: 'pan', pointerId, start: point, origin: { x: viewX, y: viewY },
         placeWaypoint,
         selectOnClick: canSelect ? token?.id ?? null : undefined,
       };
-      if (canSelect && token) tokenElement.focus({ preventScroll: true });
+      if (canSelect && tokenElement && !touch) tokenElement.focus({ preventScroll: true });
     }
 
     (canSelect && tokenElement ? tokenElement : viewport).setPointerCapture(pointerId);
@@ -951,7 +995,7 @@ export function createBoard({
     const point = localPoint(event);
     if (touchPointers.has(event.pointerId)) touchPointers.set(event.pointerId, point);
 
-    if (action?.type === 'pinch' && touchPointers.size >= 2) {
+    if (action?.type === 'pinch' && touchPointers.has(event.pointerId)) {
       const { center, distance } = pinchFrame();
       applyZoom(action.scale * distance / action.distance, center, action.anchor);
       return;
@@ -964,7 +1008,12 @@ export function createBoard({
     if (action?.pointerId === event.pointerId && action.type !== 'grid-shape') {
       const dx = point.x - action.start.x;
       const dy = point.y - action.start.y;
-      action.moved ||= Math.hypot(dx, dy) >= DRAG_THRESHOLD;
+      const startedDragging = !action.moved && Math.hypot(dx, dy) >= DRAG_THRESHOLD;
+      action.moved ||= startedDragging;
+      if (startedDragging && event.pointerType === 'touch') {
+        lastTokenTap = undefined;
+        if (action.type === 'token') onSelect?.(action.id);
+      }
 
       if (action.type === 'vision' && action.moved) {
         action.sketch.b = boundedMapPoint(point);
@@ -1001,14 +1050,15 @@ export function createBoard({
   });
 
   function finishPointer(event, cancelled = false) {
-    touchPointers.delete(event.pointerId);
+    const touch = touchPointers.delete(event.pointerId);
     if (action?.type === 'pinch') {
+      if (!touch) return;
       if (touchPointers.size === 1) {
         const [pointerId, start] = touchPointers.entries().next().value;
         action = { type: 'pan', pointerId, start, origin: { x: viewX, y: viewY }, moved: true };
       } else if (!touchPointers.size) {
         clearAction();
-      }
+      } else beginPinch();
       return;
     }
     if (action?.pointerId !== event.pointerId) return;
@@ -1038,8 +1088,9 @@ export function createBoard({
       }
     } else if (completed.type === 'ruler') {
       if (measurement) ruler?.announce(label);
-    } else if (completed.type === 'token' && completed.preview) {
-      if (findMovableToken(completed.id)) onTokenMove?.(completed.id, completed.preview.x, completed.preview.y);
+    } else if (completed.type === 'token') {
+      if (completed.preview && findMovableToken(completed.id)) onTokenMove?.(completed.id, completed.preview.x, completed.preview.y);
+      else if (touch && !completed.moved) selectTouchToken(completed.id, event);
     } else if ((completed.type === 'align' || completed.type === 'ping') && !completed.moved) {
       const point = mapPoint(localPoint(event));
       if (nearMap(point)) {
@@ -1053,8 +1104,10 @@ export function createBoard({
         return;
       }
       const id = completed.selectOnClick;
+      if (touch && !id) lastTokenTap = undefined;
       if (id === null && onMapClick?.(mapPoint(localPoint(event)), 11 / scale)) return;
-      if (id === null || state.tokens.some((token) => token.id === id)) onSelect?.(id);
+      if (touch && id && state.tokens.some((token) => token.id === id)) selectTouchToken(id, event);
+      else if (id === null || state.tokens.some((token) => token.id === id)) onSelect?.(id);
     }
   }
 

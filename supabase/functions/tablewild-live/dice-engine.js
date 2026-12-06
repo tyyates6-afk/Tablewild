@@ -2,6 +2,7 @@ const DICE_LIMIT = 100;
 const SIDE_LIMIT = 1000;
 const MODIFIER_LIMIT = 100000;
 const EXPRESSION_LIMIT = 140;
+const EXTRA_ROLL_LIMIT = 100;
 const ROLL_MODES = new Set(["normal", "advantage", "disadvantage"]);
 const SYNTAX_ERROR = "Enter dice notation such as 2d6 + 3 or d20 + d4.";
 
@@ -12,7 +13,7 @@ function parseExpression(input) {
     throw new Error(`Keep the expression to ${EXPRESSION_LIMIT} characters or fewer.`);
   }
 
-  const termPattern = /\s*([+\-−]?)\s*(?:(\d*)d(\d+)|(\d+))\s*/giy;
+  const termPattern = /\s*([+\-−]?)\s*(?:(\d*)d(\d+)((?:(?:kh|kl|dh|dl|ro|r)\d+|!)*)|(\d+))\s*/giy;
   const terms = [];
   let position = 0;
   let diceCount = 0;
@@ -22,7 +23,7 @@ function parseExpression(input) {
     if (!match || (terms.length && !match[1])) throw new Error(SYNTAX_ERROR);
     position = termPattern.lastIndex;
 
-    const [, operator, countText, sideText, modifierText] = match;
+    const [, operator, countText, sideText, suffix, modifierText] = match;
     const sign = operator === "-" || operator === "−" ? -1 : 1;
     if (sideText !== undefined) {
       const count = countText === "" ? 1 : Number(countText);
@@ -34,7 +35,8 @@ function parseExpression(input) {
         throw new Error(`Use dice with 2 to ${SIDE_LIMIT.toLocaleString()} sides.`);
       }
       diceCount += count;
-      terms.push({ sign, count, sides, notation: `${countText === "" ? "" : count}d${sides}` });
+      const rules = parsePoolRules(suffix.toLowerCase(), count, sides);
+      terms.push({ sign, count, sides, rules, notation: `${countText === "" ? "" : count}d${sides}${suffix.toLowerCase()}` });
     } else {
       const value = Number(modifierText);
       if (value > MODIFIER_LIMIT) {
@@ -48,14 +50,73 @@ function parseExpression(input) {
   return { expression, terms };
 }
 
+function parsePoolRules(suffix, count, sides) {
+  const rules = {};
+  for (const [token, operator, raw] of suffix.matchAll(/(kh|kl|dh|dl|ro|r)(\d+)|!/g)) {
+    if (token === '!') {
+      if (rules.explode) throw new Error('Use one explosion modifier per dice pool.');
+      rules.explode = true;
+      continue;
+    }
+    const amount = Number(raw);
+    if (operator.startsWith('r')) {
+      if (rules.reroll || amount < 1 || amount > sides) throw new Error('Use one valid reroll number per dice pool.');
+      rules.reroll = { amount, once: operator === 'ro' };
+      continue;
+    }
+    const keep = operator.startsWith('k');
+    if (rules.selection || amount < 1 || amount > count || (!keep && amount === count)) {
+      throw new Error('Use one keep or drop modifier that leaves at least one die.');
+    }
+    rules.selection = { keep, high: operator.endsWith('h'), amount };
+  }
+  return rules;
+}
+
 export function evaluateRoll(input, { mode = "normal", random = Math.random } = {}) {
   const { expression, terms } = parseExpression(input);
   const diceTerms = terms.filter(term => term.sides !== undefined);
   const [die] = diceTerms;
-  const canUseMode = diceTerms.length === 1 && die.sign === 1 && die.count === 1 && die.sides === 20;
+  const canUseMode = diceTerms.length === 1 && die.sign === 1 && die.count === 1 && die.sides === 20 && !Object.keys(die.rules).length;
   const appliedMode = canUseMode && ROLL_MODES.has(mode) ? mode : "normal";
   const rollDie = sides => 1 + Math.min(sides - 1, Math.max(0, Math.floor(random() * sides)));
   let total = 0;
+  let extra = 0;
+
+  function rollExtra(sides) {
+    if (++extra > EXTRA_ROLL_LIMIT) throw new Error('This pool exceeded the reroll and explosion limit.');
+    return rollDie(sides);
+  }
+
+  function rollPool(term) {
+    const { reroll, explode, selection } = term.rules;
+    const dice = Array.from({ length: term.count }, () => {
+      const figures = [];
+      function applyReroll(value) {
+        while (reroll && value === reroll.amount) {
+          figures.push(`${value}→`);
+          value = rollExtra(term.sides);
+          if (reroll.once) break;
+        }
+        return value;
+      }
+      let value = applyReroll(rollDie(term.sides));
+      let subtotal = 0;
+      while (explode && value === term.sides) {
+        figures.push(`${value}!+`);
+        subtotal += value;
+        value = applyReroll(rollExtra(term.sides));
+      }
+      figures.push(String(value));
+      return { total: subtotal + value, text: figures.join(''), kept: true };
+    });
+    if (selection) {
+      const sorted = [...dice].sort((a, b) => (selection.high ? b.total - a.total : a.total - b.total));
+      const chosen = new Set(sorted.slice(0, selection.amount));
+      for (const die of dice) die.kept = chosen.has(die) === selection.keep;
+    }
+    return dice;
+  }
 
   const detail = terms.map((term, index) => {
     const prefix = term.sign < 0 ? (index ? " − " : "−") : (index ? " + " : "");
@@ -71,9 +132,9 @@ export function evaluateRoll(input, { mode = "normal", random = Math.random } = 
       return `${prefix}${term.notation} [${rolls.join(", ")}] (kept ${kept})`;
     }
 
-    const rolls = Array.from({ length: term.count }, () => rollDie(term.sides));
-    total += term.sign * rolls.reduce((sum, value) => sum + value, 0);
-    return `${prefix}${term.notation} [${rolls.join(", ")}]`;
+    const rolls = rollPool(term);
+    total += term.sign * rolls.reduce((sum, die) => sum + (die.kept ? die.total : 0), 0);
+    return `${prefix}${term.notation} [${rolls.map((die) => die.kept ? die.text : `(${die.text} dropped)`).join(", ")}]`;
   }).join("");
 
   return { expression, total, detail, mode: appliedMode };

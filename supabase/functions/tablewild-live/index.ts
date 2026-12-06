@@ -2,12 +2,14 @@ import { characterByteLimit, parseCharacters, tokenControllerId } from './charac
 import { hiddenGridCellLimit, parseHiddenGridCells } from './grid-shape.js';
 import { crossesWall, defaultVision, parseVision, visiblePoint } from './scene-vision.js';
 import { jukeboxForPlayer, parseJukebox } from './jukebox-data.js';
-import { chatForViewer, chatLimit, makeChatEntry } from './chat-data.js';
+import { applyChatReaction, chatForViewer, chatLimit, chatSpeaker, makeChatEntry } from './chat-data.js';
 import { annotationsForPlayer, parseAnnotations } from './annotations-data.js';
 import { parseRegions, regionsForPlayer } from './regions-data.js';
 import { callSessionId, callView, changeCall } from './call-data.js';
 import { parseConditions } from './conditions-data.js';
-import { parseSceneView } from './scene-view.js';
+import { movementRestriction, parseTokenCombat } from './combat-data.js';
+import { parseHandouts, SHARED_HANDOUT_BYTES } from './handout-data.js';
+import { parseSceneScale, parseSceneView } from './scene-view.js';
 
 const project = Deno.env.get('SUPABASE_URL');
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -22,8 +24,7 @@ const headers = {
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const keyFormat = /^[\da-f]{64}$/i;
 const imageTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/avif']);
-const handoutLimit = 1024 * 1024;
-const jsonLimit = 4 * 1024 * 1024 + handoutLimit + characterByteLimit + hiddenGridCellLimit * 36 + 768 * 1024;
+const jsonLimit = 4 * 1024 * 1024 + SHARED_HANDOUT_BYTES + characterByteLimit + hiddenGridCellLimit * 36 + 768 * 1024;
 const mapLimit = 32 * 1024 * 1024;
 
 class RequestError extends Error {
@@ -43,11 +44,11 @@ async function roomUpdateTopic(room) {
   return 'tablewild-room-' + await digest('tablewild-updates:' + room.owner_hash);
 }
 
-function signalTokenMove(room) {
+function signalRoomUpdate(room, event) {
   if (!authKey) return;
   const task = (async () => {
     const topic = await roomUpdateTopic(room);
-    const response = await fetch(`${project}/realtime/v1/api/broadcast/${topic}/events/token-moved`, {
+    const response = await fetch(`${project}/realtime/v1/api/broadcast/${topic}/events/${event}`, {
       method: 'POST', headers: { apikey: serviceKey, 'Content-Type': 'application/json' }, body: '{}',
       signal: AbortSignal.timeout(3000),
     });
@@ -143,25 +144,14 @@ function finite(value, min, max) {
 }
 
 function sanitizeHandouts(entries = []) {
-  if (!Array.isArray(entries) || entries.length > 100) throw new RequestError(400, 'The handout list is invalid.');
-  const ids = new Set();
-  const handouts = entries.map((entry) => {
-    const { id, title, text, image, shared } = entry ?? {};
-    if (typeof id !== 'string' || !uuid.test(id) || ids.has(id) || shared !== true
-      || typeof title !== 'string' || !title.trim() || title.length > 100
-      || typeof text !== 'string' || text.length > 12000
-      || (image !== null && (typeof image !== 'string' || image.length > 275000
-        || !/^data:image\/(?:webp|png|jpeg);base64,[\da-z+/]+={0,2}$/i.test(image)))
-      || (!text.trim() && !image)) {
-      throw new RequestError(400, 'One of the shared handouts is invalid.');
-    }
-    ids.add(id);
-    return { id, title, text, image, shared: true };
-  });
-  if (new TextEncoder().encode(JSON.stringify(handouts)).length > handoutLimit) {
+  if (!Array.isArray(entries) || entries.some((entry) => entry?.shared !== true)) {
+    throw new RequestError(400, 'The shared handout list is invalid.');
+  }
+  if (new TextEncoder().encode(JSON.stringify(entries)).length > SHARED_HANDOUT_BYTES) {
     throw new RequestError(413, 'The shared handouts are too large.');
   }
-  return handouts;
+  try { return parseHandouts(entries); }
+  catch (error) { throw new RequestError(400, error.message); }
 }
 
 function sanitizeCharacters(entries = []) {
@@ -226,6 +216,7 @@ function sanitizeState(input) {
     ids.add(token.id);
     const safe = {
       id: token.id, name: token.name.slice(0, 60), x: token.x, y: token.y, size: token.size, color: token.color,
+      ...sanitizeSceneObjects(parseTokenCombat, token),
       ...(Number.isInteger(token.maxHp) && finite(token.maxHp, 1, 99999)
         ? { maxHp: token.maxHp, hp: Number.isInteger(token.hp) && finite(token.hp, 0, token.maxHp) ? token.hp : token.maxHp }
         : { maxHp: null, hp: null }),
@@ -251,7 +242,9 @@ function sanitizeState(input) {
       opacity: grid.opacity, visible: grid.visible, snap: grid.snap,
       ...(grid.hiddenCells !== undefined && { hiddenCells: sanitizeGridShape(grid.hiddenCells) }) },
     tokens: safeTokens,
+    movementPaused: input.movementPaused === true,
     ...(input.initialView !== undefined && { initialView: sanitizeSceneObjects(parseSceneView, input.initialView) }),
+    ...(input.sceneScale !== undefined && { sceneScale: sanitizeSceneObjects(parseSceneScale, input.sceneScale) }),
     ...(input.vision !== undefined && { vision: sanitizeVision(input.vision) }),
     ...(input.jukebox !== undefined && { jukebox: sanitizeJukebox(input.jukebox) }),
     ...(input.annotations !== undefined && { annotations: sanitizeSceneObjects(parseAnnotations, input.annotations) }),
@@ -288,9 +281,10 @@ function projected(state, room) {
   const visibleIds = new Set(origins.map(({ id }) => id));
   const vision = state.vision ?? defaultVision;
   const tokens = publicTokens.filter((token) => visibleIds.has(token.id) || visiblePoint(vision, state.grid.size, origins, token)).map((token) => {
-    const { controllerId, characterId, partyMemberId, ...visible } = token;
+    const { controllerId, characterId, partyMemberId, aura, ...visible } = token;
     const activeController = controllers.get(token.id);
     return { ...visible, partyVision: Boolean(activeController), playerMovable: Boolean(room.player && activeController === room.player.id),
+      ...(aura?.visibility === 'players' && { aura }),
       ...(characterIds.has(characterId) && { characterId }) };
   });
   const handouts = (state.handouts ?? []).filter((entry) => entry.shared === true);
@@ -349,19 +343,36 @@ async function roomChat(request, room, authorize) {
     if (actor.revision !== revision) continue;
     if (chatViewer(actor) !== viewer) throw new RequestError(403, 'This invite can no longer post to chat.');
     const log = state.chat ?? [];
+    if (input?.kind === 'reaction') {
+      let result;
+      try { result = applyChatReaction(log, input, viewer); }
+      catch (error) { throw new RequestError(400, error.message); }
+      if (!result) throw new RequestError(404, 'That message is unavailable.');
+      if (!result.changed) return json({ entry: chatForViewer([result.entry], viewer)[0], revision });
+      const accepted = await update(room.id, revision, { state: { ...state, chat: result.entries } });
+      if (!accepted) continue;
+      if (result.entry.audience === 'public') signalRoomUpdate(actor, 'chat-changed');
+      return json({ entry: chatForViewer([result.entry], viewer)[0], revision: accepted });
+    }
     const known = log.find(({ id }) => id === input?.id);
     if (known) {
       if (known.authorId !== viewer) throw new RequestError(409, 'Use a new chat entry ID.');
       return json({ entry: chatForViewer([known], viewer)[0], revision });
     }
     try {
-      entry ??= makeChatEntry(input, { id: viewer, name: actor.player?.name ?? 'GM' }, (target) =>
-        viewer === 'gm' ? actor.player_invites.some(({ id }) => id === target) : target === 'gm');
+      if (!entry || input?.kind !== 'roll') {
+        entry = makeChatEntry(input, { id: viewer, name: actor.player?.name ?? 'GM' }, (target) =>
+          viewer === 'gm' ? actor.player_invites.some(({ id }) => id === target) : target === 'gm',
+        (speakerId) => chatSpeaker(state.characters, speakerId, viewer));
+      }
     } catch (error) {
       throw new RequestError(400, error.message);
     }
     const accepted = await update(room.id, revision, { state: { ...state, chat: [...log, entry].slice(-chatLimit) } });
-    if (accepted) return json({ entry: chatForViewer([entry], viewer)[0], revision: accepted });
+    if (accepted) {
+      if (entry.audience === 'public') signalRoomUpdate(actor, 'chat-changed');
+      return json({ entry: chatForViewer([entry], viewer)[0], revision: accepted });
+    }
   }
   throw new RequestError(409, 'The room is busy. Try sending the message again.');
 }
@@ -546,6 +557,8 @@ async function handle(request) {
         throw new RequestError(409, 'The map changed. Try moving the token again.', 'stale_move');
       }
       if (!token) throw new RequestError(409, 'That token is no longer on this map.', 'stale_move');
+      const restriction = movementRestriction(token, actor.role === 'gm', state.movementPaused);
+      if (restriction) throw new RequestError(409, restriction, 'stale_move');
       if (!finite(x, 0, state.width) || !finite(y, 0, state.height)) {
         throw new RequestError(400, 'That position is outside the map.');
       }
@@ -556,7 +569,7 @@ async function handle(request) {
       token.y = y;
       const updated = await update(id, revision, { state });
       if (updated) {
-        if (!token.gmOnly) signalTokenMove(actor);
+        if (!token.gmOnly) signalRoomUpdate(actor, 'token-moved');
         return json({ revision: updated });
       }
     }
@@ -630,10 +643,12 @@ async function handle(request) {
       ...state,
       grid,
       initialView: state?.initialView === undefined && sameMap ? saved.state.initialView : state?.initialView,
+      sceneScale: state?.sceneScale === undefined && sameMap ? saved.state.sceneScale : state?.sceneScale,
       vision: state?.vision === undefined && sameMap ? saved.state.vision : state?.vision,
       annotations: state?.annotations === undefined && sameMap ? saved.state.annotations : state?.annotations,
       regions: state?.regions === undefined && sameMap ? saved.state.regions : state?.regions,
       jukebox: state?.jukebox === undefined ? saved.state.jukebox : state.jukebox,
+      movementPaused: state?.movementPaused ?? saved.state.movementPaused,
       handouts: state?.handouts === undefined ? saved.state.handouts : state.handouts,
       characters: state?.characters === undefined ? saved.state.characters : state.characters,
     });
@@ -643,6 +658,10 @@ async function handle(request) {
     if (saved.state.ping?.mapVersion === next.mapVersion && saved.state.mapKind === next.mapKind && (saved.state.sceneId ?? null) === next.sceneId) next.ping = saved.state.ping;
     const accepted = await update(id, revision, { state: next });
     if (!accepted) throw new RequestError(409, 'The room changed. Retrying the update may help.');
+    const previousTurn = saved.state.tokens.find((token) => token.turnRound && !token.gmOnly);
+    const currentTurn = next.tokens.find((token) => token.turnRound && !token.gmOnly);
+    if (Boolean(saved.state.movementPaused) !== next.movementPaused || previousTurn?.id !== currentTurn?.id
+      || previousTurn?.turnRound !== currentTurn?.turnRound) signalRoomUpdate(room, 'combat-changed');
     return json({ revision: accepted });
   }
   if (action === 'end' && request.method === 'DELETE') {

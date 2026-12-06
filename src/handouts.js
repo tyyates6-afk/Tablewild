@@ -1,13 +1,112 @@
+import { MAX_HANDOUT_PDF_BYTES, MAX_JOURNAL_PAGES } from './handout-data.js';
+import { artworkFile, fillArtworkOptions } from './campaign-assets.js';
+
 const dragType = 'application/x-tablewild-handout';
 const $ = (id) => document.getElementById(id);
 
-export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows }) {
+function fillFormatted(container, text) {
+  container.replaceChildren();
+  let list;
+  for (const line of text.split('\n')) {
+    const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+    const bullet = /^-\s+(.+)$/.exec(line);
+    const block = document.createElement(heading ? `h${heading[1].length + 2}` : bullet ? 'li' : 'p');
+    const content = heading?.[2] ?? bullet?.[1] ?? line;
+    for (const [index, span] of content.split(/\*\*([^*]+)\*\*/).entries()) {
+      if (index % 2) {
+        const strong = document.createElement('strong');
+        strong.textContent = span;
+        block.append(strong);
+      } else block.append(span);
+    }
+    if (bullet) {
+      if (!list) { list = document.createElement('ul'); container.append(list); }
+      list.append(block);
+    } else {
+      list = null;
+      if (line.trim()) container.append(block);
+    }
+  }
+}
+
+function readPdf(file) {
+  if (file.size > MAX_HANDOUT_PDF_BYTES) throw new Error('Choose a PDF of up to 2 MB.');
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the PDF.'));
+    reader.onload = () => resolve(reader.result);
+    reader.readAsDataURL(file.slice(0, file.size, 'application/pdf'));
+  });
+}
+
+function openPdf(section, data) {
+  section.hidden = false;
+  const canvas = section.querySelector('[data-pdf-preview]');
+  const status = section.querySelector('[data-pdf-status]');
+  const position = section.querySelector('output');
+  const back = section.querySelector('[data-pdf-back]');
+  const next = section.querySelector('[data-pdf-next]');
+  const download = section.querySelector('a');
+  const bytes = Uint8Array.from(atob(data.split(',')[1]), (byte) => byte.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  download.href = url;
+  download.download = 'handout.pdf';
+  let loading;
+  let pdf;
+  let page = 1;
+  let closed = false;
+
+  async function showPage() {
+    canvas.hidden = true;
+    back.disabled = next.disabled = true;
+    status.textContent = 'Loading PDF page…';
+    position.value = '';
+    try {
+      if (!pdf) {
+        const { getDocument, GlobalWorkerOptions } = await import('../vendor/pdfjs/pdf.min.mjs');
+        if (closed) return;
+        GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
+        loading = getDocument({ data: bytes, isEvalSupported: false });
+        pdf = await loading.promise;
+      }
+      if (closed) return;
+      const sheet = await pdf.getPage(page);
+      if (closed) return;
+      const size = sheet.getViewport({ scale: 1 });
+      const viewport = sheet.getViewport({ scale: Math.min(2, 800 / size.width, 1500 / size.height) });
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await sheet.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+      if (closed) return;
+      canvas.hidden = false;
+      position.value = `${page} / ${pdf.numPages}`;
+      back.disabled = page <= 1;
+      next.disabled = page >= pdf.numPages;
+      status.textContent = '';
+    } catch {
+      if (!closed) status.textContent = 'The preview is unavailable. Download the PDF to open it.';
+    }
+  }
+  back.onclick = () => { page -= 1; void showPage(); };
+  next.onclick = () => { page += 1; void showPage(); };
+  void showPage();
+  return () => {
+    closed = true;
+    void loading?.destroy().catch(() => {});
+    URL.revokeObjectURL(url);
+    download.removeAttribute('href');
+    section.hidden = true;
+  };
+}
+
+export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, getAssets = () => [] }) {
   const list = $('handout-list');
   const editor = $('handout-editor');
   const form = $('handout-form');
   const error = $('handout-error');
   const save = $('handout-save');
   const windows = new Map();
+  const pdfViewers = new Map();
   let entries = new Map();
   let editingId = null;
   let editorSession = 0;
@@ -16,19 +115,32 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows })
     const element = windows.get(id);
     if (!element) return;
     const hadFocus = element.contains(document.activeElement);
+    pdfViewers.get(element)?.close();
+    pdfViewers.delete(element);
     element.remove();
     windows.delete(id);
     if (returnFocus || hadFocus) {
-      const target = $('handouts-panel').hidden ? $('viewport') : list.querySelector(`[data-handout-id="${id}"]`) ?? $('handouts-tab');
+      const target = $('handouts-panel').hidden ? $('viewport') : $('handouts-panel').querySelector(`[data-handout-id="${id}"]`) ?? $('handouts-tab');
       target.focus({ preventScroll: true });
     }
   }
 
   function updateWindow(element, handout) {
     element.querySelector('h2').textContent = handout.title;
-    const notes = element.querySelector('.handout-window-content p');
-    notes.textContent = handout.text;
-    notes.hidden = !handout.text;
+    const select = element.querySelector('[data-journal-page]');
+    const pages = handout.pages ?? [];
+    const index = Math.min(Number(select.value), pages.length);
+    select.replaceChildren(new Option('Overview', '0'), ...pages.map(({ title }, i) => new Option(title, i + 1)));
+    select.value = String(index);
+    select.parentElement.hidden = !pages.length;
+    select.onchange = () => updateWindow(element, handout);
+    const text = index ? pages[index - 1].text : handout.text;
+    const notes = element.querySelector('[data-journal-text]');
+    fillFormatted(notes, text);
+    notes.hidden = !text;
+    const quest = element.querySelector('[data-quest-status]');
+    quest.hidden = !handout.quest;
+    quest.textContent = handout.quest === 'completed' ? 'Completed quest' : 'Active quest';
     const image = element.querySelector('img');
     if (handout.image) {
       if (image.getAttribute('src') !== handout.image) image.src = handout.image;
@@ -36,7 +148,15 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows })
     } else {
       image.removeAttribute('src');
     }
-    image.hidden = !handout.image;
+    image.hidden = !handout.image || index !== 0;
+    const attachment = element.querySelector('[data-handout-pdf]');
+    const previous = pdfViewers.get(element);
+    if (previous?.data !== handout.pdf) {
+      previous?.close();
+      pdfViewers.delete(element);
+      if (handout.pdf) pdfViewers.set(element, { data: handout.pdf, close: openPdf(attachment, handout.pdf) });
+    }
+    attachment.hidden = !handout.pdf || index !== 0;
     element.querySelector('.handout-visibility').textContent = handout.shared ? 'Shared' : 'GM only';
     element.querySelector('[data-handout-share]').textContent = handout.shared ? 'Unshare' : 'Share';
   }
@@ -77,7 +197,9 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows })
     const unchanged = handouts.length === entries.size && handouts.every((handout) => {
       const previous = entries.get(handout.id);
       return previous?.title === handout.title && previous.text === handout.text
-        && previous.image === handout.image && previous.shared === handout.shared;
+        && previous.image === handout.image && previous.shared === handout.shared
+        && previous.pdf === handout.pdf && previous.quest === handout.quest
+        && JSON.stringify(previous.pages) === JSON.stringify(handout.pages);
     });
     if (unchanged) return;
     entries = new Map(handouts.map((handout) => [handout.id, handout]));
@@ -86,9 +208,12 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows })
       if (handout) updateWindow(element, handout);
       else closeWindow(id);
     }
-    $('handouts-empty').hidden = entries.size > 0;
+    const ordinary = handouts.filter((entry) => !entry.quest);
+    const quests = handouts.filter((entry) => entry.quest);
+    $('handouts-empty').hidden = ordinary.length > 0;
+    $('quest-empty').hidden = quests.length > 0;
     const focusedId = document.activeElement?.dataset.handoutId;
-    list.replaceChildren(...handouts.map((handout) => {
+    const makeRow = (handout) => {
       const row = document.createElement('li');
       const button = document.createElement('button');
       const title = document.createElement('span');
@@ -98,9 +223,10 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows })
       button.draggable = true;
       title.textContent = handout.title;
       button.append(title);
-      if (isGM) {
+      if (isGM || handout.quest) {
         const visibility = document.createElement('small');
-        visibility.textContent = handout.shared ? 'Shared' : 'GM only';
+        const status = handout.quest ? (handout.quest === 'completed' ? 'Completed' : 'Active') : '';
+        visibility.textContent = [status, isGM && (handout.shared ? 'Shared' : 'GM only')].filter(Boolean).join(' · ');
         button.append(visibility);
       }
       button.addEventListener('click', () => openWindow(handout.id));
@@ -110,8 +236,10 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows })
       });
       row.append(button);
       return row;
-    }));
-    if (focusedId) (list.querySelector(`[data-handout-id="${focusedId}"]`) ?? $('handouts-tab')).focus({ preventScroll: true });
+    };
+    list.replaceChildren(...ordinary.map(makeRow));
+    $('quest-list').replaceChildren(...quests.map(makeRow));
+    if (focusedId) ($('handouts-panel').querySelector(`[data-handout-id="${focusedId}"]`) ?? $('handouts-tab')).focus({ preventScroll: true });
   }
 
   function showError(message = '') {
@@ -119,23 +247,59 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows })
     error.hidden = !message;
   }
 
-  function editHandout(id = null) {
+  function addPage(page = { title: '', text: '' }) {
+    const pages = $('journal-pages');
+    if (pages.children.length >= MAX_JOURNAL_PAGES) return;
+    const row = document.createElement('fieldset');
+    row.className = 'journal-page-editor';
+    const titleLabel = document.createElement('label');
+    const title = document.createElement('input');
+    title.required = true;
+    title.maxLength = 100;
+    title.value = page.title;
+    titleLabel.append('Page title', title);
+    const textLabel = document.createElement('label');
+    const text = document.createElement('textarea');
+    text.maxLength = 12000;
+    text.rows = 4;
+    text.value = page.text;
+    textLabel.append('Page text', text);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'button compact';
+    remove.textContent = 'Remove page';
+    remove.onclick = () => { row.remove(); $('journal-add-page').disabled = false; $('journal-add-page').focus(); };
+    row.append(titleLabel, textLabel, remove);
+    pages.append(row);
+    $('journal-add-page').disabled = pages.children.length >= MAX_JOURNAL_PAGES;
+    return title;
+  }
+
+  function editHandout(id = null, newQuest = false) {
     if (!isGM) return;
     const entry = entries.get(id);
     editingId = id;
     editorSession += 1;
     form.reset();
     save.disabled = false;
-    $('handout-editor-title').textContent = entry ? 'Edit handout' : 'New handout';
+    $('handout-editor-title').textContent = entry ? 'Edit handout' : newQuest ? 'New quest' : 'New handout';
     $('handout-title').value = entry?.title ?? '';
     $('handout-text').value = entry?.text ?? '';
     $('handout-remove-image-field').hidden = !entry?.image;
+    $('handout-remove-pdf-field').hidden = !entry?.pdf;
+    $('handout-quest-status').value = entry?.quest ?? (newQuest ? 'active' : '');
+    $('journal-pages').replaceChildren();
+    $('journal-add-page').disabled = false;
+    for (const page of entry?.pages ?? []) addPage(page);
+    fillArtworkOptions($('handout-asset'), getAssets());
     $('handout-delete').hidden = !entry;
     showError();
     if (!editor.open) editor.showModal();
   }
 
   $('handout-add').addEventListener('click', () => editHandout());
+  $('quest-add').addEventListener('click', () => editHandout(null, true));
+  $('journal-add-page').addEventListener('click', () => addPage()?.focus());
   $('handout-delete').addEventListener('click', () => {
     if (!isGM || !editingId || !entries.has(editingId)) return;
     if (!window.confirm('Delete this handout from the campaign?')) return;
@@ -152,15 +316,25 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows })
     const title = $('handout-title').value.trim();
     const text = $('handout-text').value.trim();
     const file = $('handout-image').files[0];
+    const selectedAsset = getAssets().find(({ id }) => id === $('handout-asset').value);
+    const pdfFile = $('handout-pdf').files[0];
+    const quest = $('handout-quest-status').value;
+    const pages = Array.from($('journal-pages').children, (row) => ({
+      title: row.querySelector('input').value.trim(), text: row.querySelector('textarea').value.trim(),
+    }));
     let image = $('handout-remove-image').checked ? null : original?.image ?? null;
+    let pdf = $('handout-remove-pdf').checked ? null : original?.pdf ?? null;
     showError();
     save.disabled = true;
     try {
       if (file) image = await prepareImage(file);
+      else if (selectedAsset) image = await prepareImage(await artworkFile(selectedAsset));
+      if (pdfFile) pdf = await readPdf(pdfFile);
       if (!editor.open || editorSession !== session) return;
       onChange(id, (current) => {
         if (target && !current) throw new Error('This handout was removed.');
-        return { id, title, text, image, shared: current?.shared ?? false };
+        return { id, title, text, image, shared: current?.shared ?? false,
+          ...(pages.length && { pages }), ...(pdf && { pdf }), ...(quest && { quest }) };
       });
       editor.close();
       openWindow(id);

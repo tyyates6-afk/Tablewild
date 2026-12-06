@@ -1,8 +1,10 @@
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
-export function setupCampaignHome({ onCreate }) {
+export function setupCampaignHome({ onCreate, onCopy, onArchive }) {
   const home = document.getElementById('campaign-home');
   const list = home.querySelector('#campaign-list');
+  const archive = home.querySelector('#campaign-archive');
+  const archivedList = home.querySelector('#archived-campaign-list');
   const template = home.querySelector('#campaign-card-template');
   const loading = home.querySelector('#campaign-loading');
   const empty = home.querySelector('#campaign-empty');
@@ -18,6 +20,23 @@ export function setupCampaignHome({ onCreate }) {
   let campaigns = [];
   let loaded = false;
   let creating = false;
+  let managing = false;
+
+  async function manageCampaign(campaign, operation, message, resultId) {
+    if (managing) return;
+    managing = true;
+    setError();
+    try {
+      const { records, id } = await operation(campaign);
+      render(records);
+      if (resultId === 'archive') archive.open = true;
+      const card = home.querySelector(`[data-campaign-id="${id}"]`);
+      (card?.querySelector(resultId === 'archive' ? '[data-archive-campaign]' : '.campaign-gm')
+        ?? home.querySelector('#new-campaign')).focus();
+      status.textContent = message;
+    } catch (error) { setError(error.message); }
+    finally { managing = false; }
+  }
 
   function makeCard(campaign) {
     const card = template.content.firstElementChild.cloneNode(true);
@@ -39,21 +58,30 @@ export function setupCampaignHome({ onCreate }) {
       const params = new URLSearchParams({ campaign: campaign.id, mode: link.dataset.campaignMode });
       link.href = `?${params}`;
       link.setAttribute('aria-label', `${link.textContent} for ${campaign.name}`);
+      link.hidden = Boolean(campaign.archived);
     }
+    const archiveButton = card.querySelector('[data-archive-campaign]');
+    archiveButton.textContent = campaign.archived ? 'Restore' : 'Archive';
+    archiveButton.addEventListener('click', () => void manageCampaign(campaign, onArchive,
+      campaign.archived ? `Restored ${campaign.name}.` : `Archived ${campaign.name}.`, campaign.archived ? 'active' : 'archive'));
+    card.querySelector('[data-copy-campaign]').addEventListener('click', () =>
+      void manageCampaign(campaign, onCopy, `Duplicated ${campaign.name}.`, 'active'));
     return card;
   }
 
   function updateVisibility() {
     loading.hidden = loaded || !homeError.hidden;
-    empty.hidden = !loaded || !homeError.hidden || campaigns.length > 0;
-    list.hidden = !campaigns.length;
+    empty.hidden = !loaded || !homeError.hidden || campaigns.some((campaign) => !campaign.archived);
+    list.hidden = !campaigns.some((campaign) => !campaign.archived);
+    archive.hidden = !campaigns.some((campaign) => campaign.archived);
   }
 
   function render(records) {
     loaded = true;
     campaigns = [...records].sort((left, right) =>
       (right.updatedAt ?? right.createdAt ?? 0) - (left.updatedAt ?? left.createdAt ?? 0));
-    list.replaceChildren(...campaigns.map(makeCard));
+    list.replaceChildren(...campaigns.filter((campaign) => !campaign.archived).map(makeCard));
+    archivedList.replaceChildren(...campaigns.filter((campaign) => campaign.archived).map(makeCard));
     updateVisibility();
   }
 

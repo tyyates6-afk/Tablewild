@@ -4,9 +4,11 @@ import { defaultJukebox } from '../supabase/functions/tablewild-live/jukebox-dat
 import { defaultAnnotations } from '../supabase/functions/tablewild-live/annotations-data.js';
 import { defaultRegions } from '../supabase/functions/tablewild-live/regions-data.js';
 import { accountApi } from './account-api.js';
+import { defaultSceneScale } from '../supabase/functions/tablewild-live/scene-view.js';
 
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-live';
-const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'characterId', 'hp', 'maxHp', 'initiative', 'turnRound', 'partyMemberId'];
+const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'characterId', 'hp', 'maxHp', 'initiative', 'turnRound', 'partyMemberId',
+  'rotation', 'flipX', 'flipY', 'movementLocked'];
 
 export function makeRoom() {
   const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) => value.toString(16).padStart(2, '0')).join('');
@@ -118,7 +120,7 @@ export function subscribeToMoves(config, onChange) {
         }, 20000);
         notify();
       }
-      if (joined && message.event === 'broadcast' && message.payload?.event === 'token-moved') notify();
+      if (joined && message.event === 'broadcast' && ['token-moved', 'combat-changed', 'chat-changed'].includes(message.payload?.event)) notify();
     });
     connection.addEventListener('close', () => {
       clearTimeout(joinTimeout);
@@ -167,6 +169,8 @@ export function toLiveState(table, { width, height }) {
   const { mapName, mapKind, mapVersion, sceneId, grid, tokens } = table;
   return {
     mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens, initialView: table.initialView ?? null,
+    movementPaused: table.movementPaused === true,
+    sceneScale: table.sceneScale ?? defaultSceneScale,
     vision: table.vision ?? defaultVision, jukebox: table.jukebox ?? defaultJukebox,
     annotations: table.annotations ?? defaultAnnotations, regions: table.regions ?? defaultRegions,
     handouts: sharedHandouts(table.handouts), characters: table.characters ?? [],
@@ -227,12 +231,17 @@ export function liveDelta(before, after, dimensions) {
       continue;
     }
     const patch = Object.fromEntries(tokenKeys.filter((key) => token[key] !== old[key]).map((key) => [key, token[key] ?? null]));
+    if (JSON.stringify(token.aura ?? null) !== JSON.stringify(old.aura ?? null)) patch.aura = token.aura ?? null;
     if (JSON.stringify(token.conditions ?? []) !== JSON.stringify(old.conditions ?? [])) patch.conditions = token.conditions ?? [];
     if (Object.keys(patch).length) changed.set(id, { patch });
   }
   const properties = {};
+  if (Boolean(before.movementPaused) !== Boolean(after.movementPaused)) properties.movementPaused = after.movementPaused === true;
   if (JSON.stringify(before.initialView ?? null) !== JSON.stringify(after.initialView ?? null)) {
     properties.initialView = after.initialView ?? null;
+  }
+  if (JSON.stringify(before.sceneScale ?? defaultSceneScale) !== JSON.stringify(after.sceneScale ?? defaultSceneScale)) {
+    properties.sceneScale = after.sceneScale ?? defaultSceneScale;
   }
   if (JSON.stringify(before.grid) !== JSON.stringify(after.grid)) properties.grid = after.grid;
   if (JSON.stringify(before.vision ?? defaultVision) !== JSON.stringify(after.vision ?? defaultVision)) {

@@ -7,12 +7,15 @@ export function setupDice({ panel, onChange, onRoll, initialHistory = [] }) {
   const input = panel.querySelector("#dice-expression");
   const error = panel.querySelector("#dice-error");
   const historyList = panel.querySelector("#dice-history");
+  const shared = panel.querySelector('#dice-shared');
+  const sharedList = panel.querySelector('#dice-shared-history');
   const clear = panel.querySelector("#dice-clear");
   const latest = panel.querySelector("#dice-latest");
   const total = latest.querySelector("#dice-total");
   const detail = latest.querySelector("#dice-detail");
   const modeButtons = Array.from(panel.querySelectorAll("#dice-mode [data-roll-mode]"));
   let history = initialHistory.slice(0, HISTORY_LIMIT);
+  let sharedSignature = '';
   let mode = "normal";
 
   function makeElement(tag, className, value) {
@@ -106,6 +109,24 @@ export function setupDice({ panel, onChange, onRoll, initialHistory = [] }) {
     showError();
     render();
   }
+
+  function setSharedRolls(entries, inLiveRoom) {
+    shared.hidden = !inLiveRoom;
+    const rolls = inLiveRoom ? entries.filter(({ kind, audience, hidden, result }) =>
+      kind === 'roll' && audience === 'public' && !hidden && result).slice(-HISTORY_LIMIT).reverse() : [];
+    const signature = JSON.stringify([inLiveRoom, rolls.map(({ id }) => id)]);
+    if (signature === sharedSignature) return;
+    sharedSignature = signature;
+    const rows = rolls.map(({ authorName, label, result }) => {
+      const item = makeElement('li', 'dice-history-item');
+      const heading = makeElement('div', 'dice-history-top');
+      heading.append(makeElement('span', 'dice-history-expression', result.expression),
+        makeElement('strong', 'dice-history-total', String(result.total)));
+      item.append(heading, makeElement('div', 'dice-history-detail', [authorName, label, result.detail].filter(Boolean).join(' · ')));
+      return item;
+    });
+    sharedList.replaceChildren(...(rows.length ? rows : [makeElement('li', 'dice-history-empty', 'No public rolls yet.')]));
+  }
   clear.addEventListener("click", event => {
     event.preventDefault();
     setHistory([]);
@@ -116,5 +137,5 @@ export function setupDice({ panel, onChange, onRoll, initialHistory = [] }) {
   updateMode();
   showError();
   render();
-  return { setHistory, roll };
+  return { setHistory, setSharedRolls, roll };
 }

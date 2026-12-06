@@ -1,4 +1,5 @@
 import { parseHandouts } from './handout-data.js';
+import { parseAssets } from './campaign-assets.js';
 import { characterIdPattern, parseCharacters } from '../supabase/functions/tablewild-live/character-data.js';
 import { parseHiddenGridCells } from '../supabase/functions/tablewild-live/grid-shape.js';
 import { parseVision } from '../supabase/functions/tablewild-live/scene-vision.js';
@@ -7,7 +8,8 @@ import { parseAnnotations } from '../supabase/functions/tablewild-live/annotatio
 import { parseRegions } from '../supabase/functions/tablewild-live/regions-data.js';
 import { defaultLibrary, parseLibrary } from '../supabase/functions/tablewild-live/library-data.js';
 import { parseConditions } from '../supabase/functions/tablewild-live/conditions-data.js';
-import { parseSceneView } from '../supabase/functions/tablewild-live/scene-view.js';
+import { parseTokenCombat } from '../supabase/functions/tablewild-live/combat-data.js';
+import { parseSceneScale, parseSceneView } from '../supabase/functions/tablewild-live/scene-view.js';
 import { parsePartyPresets } from './party-tools.js';
 
 const DATABASE_NAME = 'ultimate-vtt';
@@ -181,8 +183,8 @@ export async function listCampaigns() {
     observe(transaction.objectStore(CAMPAIGN_STORE).getAll());
   });
   campaigns.sort((first, second) => second.updatedAt - first.updatedAt || second.createdAt - first.createdAt);
-  return campaigns.map(({ id, name, createdAt, updatedAt, table }) => ({
-    id, name, createdAt, updatedAt, mapName: table.mapName ?? null, mapKind: mapKindFor(table),
+  return campaigns.map(({ id, name, createdAt, updatedAt, archived, table }) => ({
+    id, name, createdAt, updatedAt, archived: Boolean(archived), mapName: table.mapName ?? null, mapKind: mapKindFor(table),
   }));
 }
 
@@ -190,6 +192,30 @@ export async function createCampaign(name, table) {
   const campaign = makeCampaign(name, table);
   return transact(CAMPAIGN_STORE, 'readwrite', (transaction, observe) => {
     observe(transaction.objectStore(CAMPAIGN_STORE).add(campaign), () => campaign);
+  });
+}
+
+export async function copyCampaign(id) {
+  return transact(CAMPAIGN_STORE, 'readwrite', (transaction, observe) => {
+    const campaigns = transaction.objectStore(CAMPAIGN_STORE);
+    observe(campaigns.get(id), (original) => {
+      if (!original) throw new Error('That campaign could not be found.');
+      const suffix = ' (copy)';
+      const copy = makeCampaign(original.name.slice(0, CAMPAIGN_NAME_LIMIT - suffix.length) + suffix,
+        { ...original.table, onlineRoom: null });
+      observe(campaigns.add(copy), () => copy);
+    });
+  });
+}
+
+export async function archiveCampaign(id, archived) {
+  return transact(CAMPAIGN_STORE, 'readwrite', (transaction, observe) => {
+    const campaigns = transaction.objectStore(CAMPAIGN_STORE);
+    observe(campaigns.get(id), (campaign) => {
+      if (!campaign) throw new Error('That campaign could not be found.');
+      const record = { ...campaign, archived };
+      observe(campaigns.put(record), () => record);
+    });
   });
 }
 
@@ -298,7 +324,7 @@ function parseTokens(tokens) {
     }
 
     identifiers.add(id);
-    const result = { id, name, x, y, color, size };
+    const result = { id, name, x, y, color, size, ...parseTokenCombat(token) };
     if (Number.isInteger(token.maxHp) && inRange(token.maxHp, 1, 99999)) {
       result.maxHp = token.maxHp;
       result.hp = Number.isInteger(token.hp) && inRange(token.hp, 0, token.maxHp) ? token.hp : token.maxHp;
@@ -362,6 +388,8 @@ function parseContents(contents) {
 
   const result = { mapName, mapKind };
   if (contents.initialView !== undefined) result.initialView = parseSceneView(contents.initialView);
+  if (contents.sceneScale !== undefined) result.sceneScale = parseSceneScale(contents.sceneScale);
+  if (contents.sceneFolder !== undefined) result.sceneFolder = parseSceneFolder(contents.sceneFolder);
   if (contents.annotations !== undefined) result.annotations = parseAnnotations(contents.annotations);
   if (contents.regions !== undefined) result.regions = parseRegions(contents.regions);
   if (contents.vision !== undefined) result.vision = parseVision(contents.vision);
@@ -371,6 +399,22 @@ function parseContents(contents) {
   if (diceHistory !== undefined) result.diceHistory = parseDiceHistory(diceHistory);
   if (playerDiceHistory !== undefined) result.playerDiceHistory = parseDiceHistory(playerDiceHistory);
   return result;
+}
+
+export function parseSceneFolder(value) {
+  if (value == null || value === '') return '';
+  if (typeof value !== 'string') throw new Error('Choose a valid scene folder.');
+  const segments = value.split('/').map((segment) => segment.trim());
+  if (segments.length > 6 || segments.some((segment) => !segment || segment.length > 40 || /[\x00-\x1F\x7F]/.test(segment))) {
+    throw new Error('Use up to six folder levels with names from 1 to 40 characters.');
+  }
+  return segments.join('/');
+}
+
+function parseSceneFolders(value) {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 200) throw new Error('The backup has an invalid scene folder list.');
+  return [...new Set(value.map(parseSceneFolder))].filter(Boolean);
 }
 
 function parseSceneId(value) {
@@ -398,9 +442,12 @@ export async function exportTable(snapshot) {
     characters: parseCharacters(snapshot.characters ?? []),
     jukebox: { ...parseJukebox(snapshot.jukebox), playback: null },
     library: parseLibrary(snapshot.library ?? defaultLibrary),
+    assets: parseAssets(snapshot.assets),
     partyPresets: parsePartyPresets(snapshot.partyPresets),
+    movementPaused: snapshot.movementPaused === true,
     sceneId: parseSceneId(snapshot.sceneId),
     scenePosition: snapshot.scenePosition,
+    sceneFolders: parseSceneFolders(snapshot.sceneFolders),
     scenes: await Promise.all((snapshot.scenes ?? []).map(encodeScene)),
   })], { type: 'application/json' });
 }
@@ -435,6 +482,8 @@ export async function importTable(file) {
   const characters = parseCharacters(backup.characters === undefined ? [] : backup.characters);
   const jukebox = { ...parseJukebox(backup.jukebox), playback: null };
   const library = parseLibrary(backup.library ?? defaultLibrary);
+  const assets = parseAssets(backup.assets);
   const partyPresets = parsePartyPresets(backup.partyPresets);
-  return { ...contents, handouts, characters, jukebox, library, partyPresets, sceneId, scenePosition, scenes, mapFile: restoreMap(backup.mapData) };
+  return { ...contents, handouts, characters, jukebox, library, assets, partyPresets, movementPaused: backup.movementPaused === true, sceneId, scenePosition, scenes,
+    sceneFolders: parseSceneFolders(backup.sceneFolders), mapFile: restoreMap(backup.mapData) };
 }

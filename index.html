@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark">
   <meta name="description" content="Tablewild is a free virtual tabletop for running maps, tokens, and dice.">
   <title>Tablewild · Free Virtual Tabletop</title>
@@ -79,6 +79,10 @@
           <p>Create a campaign to set up your first tabletop.</p>
         </div>
         <ul id="campaign-list" class="campaign-list" hidden></ul>
+        <details id="campaign-archive" class="campaign-archive" hidden>
+          <summary>Archived campaigns</summary>
+          <ul id="archived-campaign-list" class="campaign-list"></ul>
+        </details>
       </section>
       <footer class="campaign-policy-footer">
         <nav class="policy-links" aria-label="Tablewild policies">
@@ -100,6 +104,8 @@
         <div class="campaign-card-actions">
           <a class="button campaign-gm" data-campaign-mode="gm">GM mode</a>
           <a class="button campaign-player" data-campaign-mode="player">Player mode</a>
+          <button class="button compact" type="button" data-copy-campaign>Duplicate</button>
+          <button class="button compact" type="button" data-archive-campaign>Archive</button>
         </div>
       </li>
     </template>
@@ -119,12 +125,15 @@
     </dialog>
   </main>
 
-  <main class="workspace" inert hidden>
-    <section class="scene" aria-label="Tabletop">
+  <main class="workspace" data-phone-view="map" inert hidden>
+    <section class="scene" id="tabletop-map" aria-label="Tabletop">
       <header class="scene-bar">
         <div class="scene-title">
           <div class="scene-icon"><svg class="icon"><use href="#icon-map"/></svg></div>
-          <div><h2 id="map-title">Ashenwatch Ruins</h2><p id="map-detail">Starter battlemap</p><p id="live-status" class="live-status" role="status" hidden></p></div>
+          <div><h2 id="map-title">Ashenwatch Ruins</h2><p id="map-detail">Starter battlemap</p><p id="live-status" class="live-status" role="status" hidden></p>
+            <p id="movement-pause-status" role="status" hidden></p>
+            <p id="turn-notice" role="status" hidden></p>
+          </div>
         </div>
         <div class="scene-actions" data-gm-only>
           <button id="scenes-open" class="button" type="button" aria-haspopup="dialog">Scenes</button>
@@ -252,7 +261,7 @@
       </footer>
     </section>
 
-    <aside class="sidebar" aria-label="Tabletop controls">
+    <aside class="sidebar" id="tabletop-controls" aria-label="Tabletop controls">
       <div class="tablist" role="tablist" aria-label="Tabletop controls">
         <button class="tab" id="dice-tab" role="tab" aria-controls="dice-panel" aria-selected="true" type="button"><svg class="icon"><use href="#icon-die"/></svg>Dice</button>
         <button class="tab" id="chat-tab" role="tab" aria-controls="chat-panel" aria-selected="false" tabindex="-1" type="button">Chat</button>
@@ -269,10 +278,12 @@
         <button class="tab" id="library-tab" role="tab" aria-controls="library-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Library</button>
       </div>
       <section id="chat-panel" class="panel chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden>
-        <h2>Table chat</h2>
+        <div class="section-heading first"><h2>Table chat</h2><button class="button quiet compact" id="chat-export" type="button">Export chat</button></div>
         <ol id="chat-list" class="chat-list" aria-live="polite" aria-label="Messages"></ol>
         <form id="chat-form" class="chat-compose">
           <label>Send to<select id="chat-recipient"><option value="">Everyone</option></select></label>
+          <label id="chat-speaker-field" hidden>Speak as<select id="chat-speaker"><option value="">Your table name</option></select></label>
+          <label>Message style<select id="chat-style"><option value="text">Say</option><option value="emote">Emote</option></select></label>
           <label>Message<textarea id="chat-text" maxlength="2000" rows="2" required></textarea></label>
           <button class="button primary compact" type="submit">Send</button>
         </form>
@@ -305,9 +316,14 @@
         <form id="dice-form" class="dice-form" novalidate>
           <label for="dice-expression">Custom roll</label>
           <div class="input-action">
-            <input id="dice-expression" placeholder="2d6 + 3" aria-describedby="dice-error" autocomplete="off" spellcheck="false" maxlength="120">
+            <input id="dice-expression" placeholder="2d6 + 3" aria-describedby="dice-notation-help dice-error" autocomplete="off" spellcheck="false" maxlength="140">
             <button class="button primary" type="submit">Roll</button>
           </div>
+          <details id="dice-notation-help" class="field-help">
+            <summary>Dice notation</summary>
+            <p><code>4d6kh3</code> keeps the highest 3. Use <code>kl</code> for lowest, <code>dh</code> to drop highest, or <code>dl</code> to drop lowest.</p>
+            <p><code>2d6r1</code> rerolls ones. Use <code>ro1</code> to reroll once. <code>2d6!</code> rolls an extra die whenever a die lands on its maximum.</p>
+          </details>
           <p id="dice-error" class="input-error" role="alert" hidden></p>
         </form>
         <div class="field-group dice-modes">
@@ -333,10 +349,15 @@
         <div id="macros-mount"></div>
         <div class="section-heading"><h3>Roll history</h3><button type="button" id="dice-clear" class="button quiet compact">Clear</button></div>
         <ol id="dice-history" class="dice-history"></ol>
+        <section id="dice-shared" hidden>
+          <div class="section-heading"><h3>Shared public rolls</h3></div>
+          <ol id="dice-shared-history" class="dice-history" aria-label="Shared public rolls"></ol>
+        </section>
       </section>
 
       <section id="tokens-panel" class="panel" role="tabpanel" aria-labelledby="tokens-tab" hidden>
         <div class="section-heading first"><h2>Map tokens</h2><button class="button compact" id="manage-add-token" type="button" data-gm-only><svg class="icon"><use href="#icon-plus"/></svg>Add</button></div>
+        <button class="button compact" id="pause-player-movement" type="button" aria-pressed="false" data-gm-only>Pause player movement</button>
         <p id="token-list-hint" class="field-help">Select a token on the map or from this list. Drag it to move.</p>
         <ul id="token-list" class="token-list"></ul>
         <div class="token-actions" id="token-actions" hidden>
@@ -365,6 +386,20 @@
           <button id="initiative-next" class="button primary" type="button">Start</button>
           <button id="initiative-end" class="button" type="button">End turns</button>
         </div>
+        <details class="prepared-encounters" id="prepared-encounters" data-gm-only>
+          <summary>Prepared encounters</summary>
+          <form>
+            <label>Encounter name<input name="encounterName" maxlength="80" required></label>
+            <fieldset><legend>Foes on this map</legend><div class="encounter-foes"></div></fieldset>
+            <button type="submit" class="button compact">Save encounter</button>
+          </form>
+          <label>Saved encounter<select><option value="">Choose an encounter</option></select></label>
+          <div class="token-actions">
+            <button type="button" class="button compact primary" data-place-encounter>Place foes and set initiative</button>
+            <button type="button" class="button compact" data-remove-encounter>Remove preset</button>
+          </div>
+          <p class="field-help" role="status"></p>
+        </details>
       </section>
 
       <section id="characters-panel" class="panel" role="tabpanel" aria-labelledby="characters-tab" hidden>
@@ -389,6 +424,12 @@
         </div>
         <p id="handouts-empty" class="field-help">No handouts yet.</p>
         <ul id="handout-list" class="handout-list"></ul>
+        <details id="quest-section" class="handout-quests">
+          <summary>Quest log</summary>
+          <button id="quest-add" type="button" class="button compact" data-gm-only>New quest</button>
+          <p id="quest-empty" class="field-help">No quests yet.</p>
+          <ul id="quest-list" class="handout-list"></ul>
+        </details>
         <p id="handouts-status" class="campaign-sr-only" role="status"></p>
       </section>
       <section id="jukebox-panel" class="panel" role="tabpanel" aria-labelledby="jukebox-tab" hidden>
@@ -419,7 +460,22 @@
         <div id="annotation-controls"></div>
       </section>
       <section id="regions-panel" class="panel" role="tabpanel" aria-labelledby="regions-tab" hidden></section>
-      <section id="library-panel" class="panel" role="tabpanel" aria-labelledby="library-tab" data-gm-only hidden></section>
+      <section id="library-panel" class="panel" role="tabpanel" aria-labelledby="library-tab" data-gm-only hidden>
+        <section id="campaign-assets" class="campaign-assets" aria-labelledby="campaign-assets-title">
+          <h2 id="campaign-assets-title">Artwork</h2>
+          <form>
+            <label>Name<input name="assetName" maxlength="80" required></label>
+            <label>Collection<input name="collection" maxlength="60"></label>
+            <label>Image<input name="artwork" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" required></label>
+            <button class="button compact" type="submit">Save artwork</button>
+          </form>
+          <p class="field-help" role="status"></p>
+          <label>Collection<select><option value="">All collections</option></select></label>
+          <p class="field-help" data-assets-empty>No saved artwork.</p>
+          <ul></ul>
+        </section>
+        <div id="library-content"></div>
+      </section>
       <section id="vision-panel" class="panel" role="tabpanel" aria-labelledby="vision-tab" data-gm-only hidden>
         <h2>Scene vision</h2>
         <div class="vision-settings">
@@ -468,6 +524,10 @@
         </div>
       </section>
     </aside>
+    <nav class="phone-workspace-nav" aria-label="Tabletop views">
+      <button class="button" id="phone-map" type="button" aria-controls="tabletop-map" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#icon-map"/></svg>Map</button>
+      <button class="button" id="phone-controls" type="button" aria-controls="tabletop-controls" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-die"/></svg>Table tools</button>
+    </nav>
     <div id="floating-windows"></div>
   </main>
 
@@ -478,8 +538,20 @@
         <button class="icon-button" type="button" data-window-close aria-label="Close handout"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
       </header>
       <div class="handout-window-content" tabindex="0" aria-label="Handout content">
+        <label class="handout-page-field" hidden>Journal page <select data-journal-page></select></label>
+        <p data-quest-status class="field-help" hidden></p>
         <img alt="" draggable="false" hidden>
-        <p hidden></p>
+        <div data-journal-text hidden></div>
+        <div data-handout-pdf hidden>
+          <div class="handout-pdf-actions">
+            <button type="button" class="button compact" data-pdf-back aria-label="Previous PDF page">Previous</button>
+            <output data-pdf-position aria-live="polite"></output>
+            <button type="button" class="button compact" data-pdf-next aria-label="Next PDF page">Next</button>
+            <a class="button compact" data-pdf-download>Download PDF</a>
+          </div>
+          <p data-pdf-status class="field-help" role="status"></p>
+          <canvas data-pdf-preview hidden aria-label="PDF page preview"></canvas>
+        </div>
       </div>
       <footer class="handout-window-actions" data-gm-only>
         <span class="handout-visibility"></span>
@@ -523,8 +595,15 @@
       </div>
       <label for="handout-title">Title<input id="handout-title" maxlength="100" required autofocus></label>
       <label for="handout-text">Text<textarea id="handout-text" rows="6" maxlength="12000"></textarea></label>
+      <p class="field-help">Format text with headings (#), bullet lists (-), and **bold**.</p>
       <label for="handout-image">Image <span class="secondary">(optional)</span><input id="handout-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label>
+      <label>Saved artwork<select id="handout-asset"><option value="">Choose saved artwork</option></select></label>
       <label class="check-line" id="handout-remove-image-field" hidden><input id="handout-remove-image" type="checkbox">Remove current image</label>
+      <label>PDF attachment <span class="secondary">(up to 2 MB)</span><input id="handout-pdf" type="file" accept="application/pdf,.pdf"></label>
+      <label class="check-line" id="handout-remove-pdf-field" hidden><input id="handout-remove-pdf" type="checkbox">Remove current PDF</label>
+      <label>Quest status<select id="handout-quest-status"><option value="">No quest</option><option value="active">Active</option><option value="completed">Completed</option></select></label>
+      <div id="journal-pages" class="journal-pages"></div>
+      <button id="journal-add-page" class="button compact" type="button">Add journal page</button>
       <p id="handout-error" class="input-error" role="alert" hidden></p>
       <div class="dialog-actions">
         <button id="handout-delete" class="button danger" type="button" hidden>Delete</button>
@@ -541,12 +620,15 @@
     <div class="dialog-content">
       <div class="section-heading first"><h2 id="scenes-title">Campaign scenes</h2><button class="icon-button" type="button" data-close="scenes-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
       <form id="scene-switch-form">
+        <label for="scene-folder-filter">Folder<select id="scene-folder-filter"><option value="">All scenes</option></select></label>
         <label for="scene-choice">Scene</label>
         <div class="input-action"><select id="scene-choice"></select><button class="button primary" type="submit">Open scene</button></div>
         <label id="scene-party-field" hidden>Place party on arrival<select id="scene-party"><option value="">Leave tokens as placed</option></select></label>
       </form>
       <div class="scene-management" role="group" aria-label="Manage selected scene">
         <button id="scene-edit" class="button compact" type="button" aria-controls="scene-edit-form" aria-expanded="false">Edit scene</button>
+        <button id="scene-duplicate" class="button compact" type="button">Duplicate scene</button>
+        <button id="scene-preload" class="button compact" type="button">Preload scene</button>
         <button id="scene-delete" class="button compact danger" type="button">Delete scene</button>
       </div>
       <div class="scene-management" role="group" aria-label="Starting view for the active scene">
@@ -555,6 +637,11 @@
       </div>
       <form id="scene-edit-form" class="scene-editor" hidden>
         <label for="scene-edit-name">Scene name<input id="scene-edit-name" maxlength="80" required></label>
+        <label for="scene-edit-folder">Folder<select id="scene-edit-folder"></select></label>
+        <div class="paired-fields">
+          <label for="scene-edit-scale">Distance per square<input id="scene-edit-scale" type="number" min="0.01" max="10000" step="any" required></label>
+          <label for="scene-edit-unit">Distance unit<input id="scene-edit-unit" maxlength="12" required></label>
+        </div>
         <label for="scene-edit-map">Replacement map <span class="secondary">(image or Universal VTT)</span><input id="scene-edit-map" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,.uvtt,.dd2vtt,.df2vtt"></label>
         <div class="dialog-actions">
           <button id="scene-edit-cancel" class="button compact" type="button">Cancel edit</button>
@@ -569,6 +656,11 @@
       <form id="scene-add-form">
         <label for="scene-name">New scene name</label>
         <div class="input-action"><input id="scene-name" maxlength="80" required><button class="button" type="submit">Add scene</button></div>
+      </form>
+      <form id="scene-folder-form">
+        <label for="scene-folder-name">New folder</label>
+        <div class="input-action"><input id="scene-folder-name" maxlength="40" required><button class="button" type="submit">Add folder</button></div>
+        <button id="scene-folder-remove" class="button compact quiet" type="button" disabled>Remove empty folder</button>
       </form>
       <p id="scene-message" class="field-help" role="status"></p>
     </div>
@@ -614,7 +706,23 @@
         <label>Color<input type="color" id="token-color" value="#77d7be"></label>
       </div>
       <label>Portrait <span class="secondary">(optional)</span><input type="file" id="token-image" accept="image/png,image/jpeg,image/webp,image/gif,image/avif"></label>
+      <label>Saved portrait<select id="token-asset"><option value="">Choose saved artwork</option></select></label>
       <label class="check-line" id="remove-portrait" hidden><input id="token-remove-image" type="checkbox">Remove current portrait</label>
+      <fieldset class="token-access">
+        <legend>Appearance and movement</legend>
+        <label>Rotation in degrees<input type="number" id="token-rotation" min="0" max="359" step="1" value="0" required></label>
+        <label class="check-line"><input id="token-flip-x" type="checkbox">Flip horizontally</label>
+        <label class="check-line"><input id="token-flip-y" type="checkbox">Flip vertically</label>
+        <label class="check-line"><input id="token-movement-locked" type="checkbox">Lock token position</label>
+      </fieldset>
+      <fieldset class="token-access">
+        <legend>Aura</legend>
+        <div class="paired-fields">
+          <label>Radius in grid cells<input type="number" id="token-aura-radius" min="0.25" max="100" step="any" placeholder="None"></label>
+          <label>Color<input type="color" id="token-aura-color" value="#77d7be"></label>
+        </div>
+        <label>Visible to<select id="token-aura-visibility"><option value="gm">GM only</option><option value="players">Everyone who sees the token</option></select></label>
+      </fieldset>
       <fieldset class="token-access">
         <legend>Player access</legend>
         <label class="check-line"><input id="token-gm-only" type="checkbox">Visible to GM only</label>

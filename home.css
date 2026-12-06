@@ -140,6 +140,8 @@ body:has(.campaign-home:not([hidden])) {
 .campaign-card-actions .button { min-height: 38px; padding-inline: 4px; text-decoration: none; }
 .campaign-card-actions .campaign-gm { border-color: #786395; background: #453456; color: #ebdcff; }
 .campaign-card-actions .campaign-gm:hover { border-color: #ab8fd1; background: #57416c; color: #f8efed; }
+.campaign-archive { margin-top: 18px; }
+.campaign-archive summary { width: fit-content; cursor: pointer; margin-bottom: 10px; }
 
 .campaign-sr-only {
   position: absolute;

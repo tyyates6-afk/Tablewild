@@ -7,9 +7,11 @@ export function setupFloatingWindows(layer) {
     const margin = 8;
     const maxX = Math.max(margin, layer.clientWidth - element.offsetWidth - margin);
     const maxY = Math.max(margin, layer.clientHeight - element.offsetHeight - margin);
-    element.style.left = `${Math.min(maxX, Math.max(margin, x))}px`;
-    element.style.top = `${Math.min(maxY, Math.max(margin, y))}px`;
+    element.style.setProperty('--window-x', `${Math.min(maxX, Math.max(margin, x))}px`);
+    element.style.setProperty('--window-y', `${Math.min(maxY, Math.max(margin, y))}px`);
   }
+
+  const compact = () => getComputedStyle(layer).getPropertyValue('--compact-windows').trim() === '1';
 
   function raise(element) {
     element.style.zIndex = ++front;
@@ -31,7 +33,7 @@ export function setupFloatingWindows(layer) {
 
     let drag;
     bar.addEventListener('pointerdown', (event) => {
-      if (drag || event.button !== 0 || event.target.closest('button')) return;
+      if (drag || event.button !== 0 || event.target.closest('button') || compact()) return;
       event.preventDefault();
       bar.focus({ preventScroll: true });
       drag = { id: event.pointerId, x: event.clientX - element.offsetLeft, y: event.clientY - element.offsetTop };
@@ -50,7 +52,7 @@ export function setupFloatingWindows(layer) {
         event.preventDefault();
         event.stopPropagation();
         onClose();
-      } else if (event.target === bar && Object.hasOwn(arrowSteps, event.key)) {
+      } else if (event.target === bar && Object.hasOwn(arrowSteps, event.key) && !compact()) {
         event.preventDefault();
         const [x, y] = arrowSteps[event.key];
         move(element, element.offsetLeft + x * 24, element.offsetTop + y * 24);
@@ -59,8 +61,22 @@ export function setupFloatingWindows(layer) {
     focus(element);
   }
 
-  window.addEventListener('resize', () => {
+  function keepInBounds() {
+    if (compact()) return;
     for (const element of layer.children) move(element, element.offsetLeft, element.offsetTop);
-  });
+  }
+
+  const visibleViewport = window.visualViewport;
+  if (visibleViewport) {
+    const updateViewport = () => {
+      const page = layer.ownerDocument.documentElement.style;
+      page.setProperty('--visible-viewport-top', `${visibleViewport.offsetTop}px`);
+      page.setProperty('--visible-viewport-height', `${visibleViewport.height}px`);
+    };
+    visibleViewport.addEventListener('resize', updateViewport);
+    visibleViewport.addEventListener('scroll', updateViewport);
+    updateViewport();
+  }
+  window.addEventListener('resize', keepInBounds);
   return { mount, move, focus };
 }

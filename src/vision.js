@@ -2,6 +2,38 @@ import { blocksSight, intersection } from '../supabase/functions/tablewild-live/
 
 const TAU = Math.PI * 2;
 const colours = { wall: '#d0a5ff', barrier: '#83d7ee', door: '#f7b776', light: '#ffe2a2', reveal: '#91e0bb', hide: '#fc9ca7' };
+const fogPrefix = 'tablewild-fog-v1:';
+const fogIndexKey = fogPrefix + 'recent';
+
+function storedFog(key) {
+  try {
+    const data = localStorage.getItem(fogPrefix + key);
+    return data?.startsWith('data:image/png;base64,') && data.length < 250000 ? data : null;
+  } catch { return null; }
+}
+
+function persistFog(key, source) {
+  try {
+    const canvas = document.createElement('canvas');
+    const ratio = Math.min(1, 512 / Math.max(source.width, source.height));
+    canvas.width = Math.max(1, Math.round(source.width * ratio));
+    canvas.height = Math.max(1, Math.round(source.height * ratio));
+    canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+    const image = canvas.toDataURL('image/png');
+    if (image.length >= 250000) return;
+    const existing = JSON.parse(localStorage.getItem(fogIndexKey) || '[]');
+    const keys = [key, ...(Array.isArray(existing) ? existing.filter((item) => typeof item === 'string' && item !== key) : [])];
+    for (const oldKey of keys.splice(16)) localStorage.removeItem(fogPrefix + oldKey);
+    localStorage.setItem(fogPrefix + key, image);
+    localStorage.setItem(fogIndexKey, JSON.stringify(keys));
+  } catch { /* Exploration remains available in this tab if storage is unavailable. */ }
+}
+
+function forgetHiddenAreas(memory, vision) {
+  memory.ctx.globalCompositeOperation = 'destination-out';
+  for (const area of vision.areas) if (!area.reveal) memory.ctx.fillRect(area.x, area.y, area.width, area.height);
+  memory.ctx.globalCompositeOperation = 'source-over';
+}
 
 export function visibilityPolygon(origin, radius, walls) {
   const nearby = walls.filter(({ a, b }) => origin.x >= Math.min(a.x, b.x) - radius && origin.x <= Math.max(a.x, b.x) + radius
@@ -129,12 +161,35 @@ function drawEditor(canvas, frame, map, view, sketch) {
 
 export function createVisionRenderer(cover, editor) {
   const explored = new Map();
+  const dirty = new Set();
+  let saveTimer;
   let lastFrame;
+  let lastDraw;
   let current;
   let memory;
-  return {
+
+  function saveExploration() {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    for (const key of dirty) {
+      const mask = explored.get(key);
+      if (mask?.loading) continue;
+      if (mask) persistFog(key, mask.canvas);
+      dirty.delete(key);
+    }
+  }
+
+  function queueSave(key) {
+    dirty.add(key);
+    saveTimer ??= setTimeout(saveExploration, 1200);
+  }
+
+  window.addEventListener('pagehide', saveExploration);
+
+  const renderer = {
     draw(frame, map, view, sketch) {
       if (!frame || !view.width || !view.height) return;
+      lastDraw = { frame, map, view, sketch };
       drawEditor(editor, frame, map, view, sketch);
       const { vision } = frame;
       cover.hidden = !frame.cover || (!vision.fog && vision.ambient);
@@ -143,14 +198,39 @@ export function createVisionRenderer(cover, editor) {
         current = buildMask(frame, map);
         memory = null;
         if (vision.fog && frame.remember) {
-          memory = explored.get(frame.key) ?? buffer(map);
+          memory = explored.get(frame.key);
+          if (!memory) {
+            memory = buffer(map);
+            const saved = storedFog(frame.key);
+            if (saved) {
+              const mask = memory;
+              const image = new Image();
+              mask.loading = true;
+              image.onload = () => {
+                mask.loading = false;
+                if (explored.get(frame.key) !== mask) return;
+                mask.ctx.drawImage(image, 0, 0, map.width, map.height);
+                const active = lastDraw?.frame.key === frame.key;
+                forgetHiddenAreas(mask, active ? lastDraw.frame.vision : frame.vision);
+                if (active) {
+                  renderer.draw(lastDraw.frame, lastDraw.map, lastDraw.view, lastDraw.sketch);
+                }
+                queueSave(frame.key);
+              };
+              image.onerror = () => { mask.loading = false; queueSave(frame.key); };
+              image.src = saved;
+            }
+          }
           explored.delete(frame.key);
           explored.set(frame.key, memory);
-          if (explored.size > 16) explored.delete(explored.keys().next().value);
-          memory.ctx.globalCompositeOperation = 'destination-out';
-          for (const area of vision.areas) if (!area.reveal) memory.ctx.fillRect(area.x, area.y, area.width, area.height);
-          memory.ctx.globalCompositeOperation = 'source-over';
+          if (explored.size > 16) {
+            const oldest = explored.keys().next().value;
+            if (dirty.delete(oldest) && !explored.get(oldest).loading) persistFog(oldest, explored.get(oldest).canvas);
+            explored.delete(oldest);
+          }
+          forgetHiddenAreas(memory, vision);
           memory.ctx.drawImage(current, 0, 0, map.width, map.height);
+          queueSave(frame.key);
         }
         lastFrame = frame;
       }
@@ -168,6 +248,7 @@ export function createVisionRenderer(cover, editor) {
       ctx.restore();
     },
   };
+  return renderer;
 }
 
 function distanceToWall(point, { a, b }) {
