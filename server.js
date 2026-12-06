@@ -1,16 +1,19 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { serveCampaignInbox } from './campaign-inbox.js';
 
 const host = '127.0.0.1';
 const port = Number(process.env.PORT || 4173);
 const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/terms.html': ['terms.html', 'text/html; charset=utf-8'],
   '/privacy.html': ['privacy.html', 'text/html; charset=utf-8'],
   '/styles.css': ['styles.css', 'text/css; charset=utf-8'],
   '/home.css': ['home.css', 'text/css; charset=utf-8'],
   '/src/app.js': ['src/app.js', 'text/javascript; charset=utf-8'],
+  '/src/install.js': ['src/install.js', 'text/javascript; charset=utf-8'],
   '/src/chat.js': ['src/chat.js', 'text/javascript; charset=utf-8'],
   '/src/macros.js': ['src/macros.js', 'text/javascript; charset=utf-8'],
   '/src/table-call.js': ['src/table-call.js', 'text/javascript; charset=utf-8'],
@@ -38,7 +41,13 @@ const files = {
   '/supabase/functions/tablewild-live/scene-vision.js': ['supabase/functions/tablewild-live/scene-vision.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/scene-view.js': ['supabase/functions/tablewild-live/scene-view.js', 'text/javascript; charset=utf-8'],
   '/src/characters.js': ['src/characters.js', 'text/javascript; charset=utf-8'],
+  '/src/sheet-actions.js': ['src/sheet-actions.js', 'text/javascript; charset=utf-8'],
+  '/src/campaign-imports.js': ['src/campaign-imports.js', 'text/javascript; charset=utf-8'],
+  '/src/player-options.js': ['src/player-options.js', 'text/javascript; charset=utf-8'],
+  '/src/live-map.js': ['src/live-map.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/character-data.js': ['supabase/functions/tablewild-live/character-data.js', 'text/javascript; charset=utf-8'],
+  '/supabase/functions/tablewild-live/action-data.js': ['supabase/functions/tablewild-live/action-data.js', 'text/javascript; charset=utf-8'],
+  '/supabase/functions/tablewild-live/sheet-actions.js': ['supabase/functions/tablewild-live/sheet-actions.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/handout-data.js': ['supabase/functions/tablewild-live/handout-data.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/grid-shape.js': ['supabase/functions/tablewild-live/grid-shape.js', 'text/javascript; charset=utf-8'],
   '/src/character-pdf.js': ['src/character-pdf.js', 'text/javascript; charset=utf-8'],
@@ -52,12 +61,21 @@ const files = {
   '/src/handouts.js': ['src/handouts.js', 'text/javascript; charset=utf-8'],
   '/src/storage.js': ['src/storage.js', 'text/javascript; charset=utf-8'],
   '/assets/ashenwatch.webp': ['assets/ashenwatch.webp', 'image/webp'],
+  '/assets/ashenwatch-low.webp': ['assets/ashenwatch-low.webp', 'image/webp'],
+  '/vendor/qrcode/qrcode.js': ['vendor/qrcode/qrcode.js', 'text/javascript; charset=utf-8'],
+  '/assets/tablewild-180.png': ['assets/tablewild-180.png', 'image/png'],
+  '/assets/tablewild-192.png': ['assets/tablewild-192.png', 'image/png'],
+  '/assets/tablewild-512.png': ['assets/tablewild-512.png', 'image/png'],
   '/vendor/pdfjs/pdf.min.mjs': ['vendor/pdfjs/pdf.min.mjs', 'text/javascript; charset=utf-8'],
   '/vendor/pdfjs/pdf.worker.min.mjs': ['vendor/pdfjs/pdf.worker.min.mjs', 'text/javascript; charset=utf-8'],
   '/vendor/pdfjs/LICENSE': ['vendor/pdfjs/LICENSE', 'text/plain; charset=utf-8'],
 };
 
 const server = createServer(async (request, response) => {
+  if (request.url.split('?', 1)[0] === '/campaign-helper') {
+    await serveCampaignInbox(request, response, new URL(request.url, 'http://localhost'));
+    return;
+  }
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     response.writeHead(405, { Allow: 'GET, HEAD' }).end();
     return;

@@ -1,5 +1,6 @@
 import { getDocument, GlobalWorkerOptions } from '../vendor/pdfjs/pdf.min.mjs';
 import { abilities, characterFields, modifier, normalizeField, proficiencyBonus, saveKey, skillKey, skills } from '../supabase/functions/tablewild-live/character-data.js';
+import { parseActions, slotKey, usedSlotKey } from '../supabase/functions/tablewild-live/action-data.js';
 
 GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
 
@@ -88,7 +89,8 @@ export function mapCharacterFields(objects) {
 
     const save = saveKey(key);
     const checked = classic && read('Check Box ' + saveChecks[index]);
-    setField(fields, save, checked || read(short + ' save proficiency', label + ' save proficiency') ? '1' : '');
+    setField(fields, save, checked || read(short + ' save proficiency', label + ' save proficiency') ? '1'
+      : classic && pdf.has(normalizeName('Check Box ' + saveChecks[index])) ? '0' : '');
     setField(fields, save + ':bonus', read('ST ' + short, 'ST ' + label, label + ' save', short + ' saving throw', label + ' saving throw', short + ' save bonus'));
   }
   for (const [index, [skill, ability]] of Object.entries(skills).entries()) {
@@ -108,7 +110,7 @@ export function mapCharacterFields(objects) {
     const rank = (Number(override) - modifier(fields, ability)) / proficiencyBonus(fields);
     if (Number.isInteger(rank) && rank >= 0 && rank <= max
       && (fields[key] === undefined || Number(fields[key]) === rank || (classic && max === 2 && fields[key] === '1' && rank === 2))) {
-      if (rank) fields[key] = String(rank);
+      fields[key] = String(rank);
       delete fields[key + ':bonus'];
     }
   }
@@ -120,13 +122,24 @@ export function mapCharacterFields(objects) {
     if (/^(?:yes|x|true)$/i.test(read('Inspiration'))) setField(fields, 'inspiration', '1');
   }
 
+  const weaponActions = [];
   const weaponRows = Array.from({ length: 6 }, (_, index) => {
     const row = index + 1;
     const name = read(`Wpn Name ${row}`, `Weapon Name ${row}`, `Weapon ${row} Name`) || (row === 1 ? read('Wpn Name') : '');
     const attack = read(`Wpn${row} AtkBonus`, `Weapon ${row} Attack`);
     const damage = read(`Wpn${row} Damage`, `Weapon ${row} Damage`);
+    const attackBonus = /^[+−-]?\d{1,2}$/.test(attack.trim()) ? Number(attack.replace('−', '-')) : null;
+    const formula = /^\s*((?:\d*d\d+|\d+)(?:\s*[+−-]\s*(?:\d*d\d+|\d+))*)\b/i.exec(damage)?.[1];
+    if (name && attackBonus !== null && formula) {
+      try {
+        const action = { id: crypto.randomUUID(), name, kind: 'weapon', resolution: 'attack', ability: '',
+          bonus: attackBonus, outcome: 'damage', level: 0, formula, text: damage === formula ? '' : damage };
+        weaponActions.push(...parseActions(JSON.stringify([action])));
+      } catch { /* Preserve the original weapon row as notes. */ }
+    }
     return name && [name, attack, damage].filter(Boolean).join(' / ');
   });
+  if (weaponActions.length) setField(fields, 'actions', JSON.stringify(weaponActions));
   append(fields, 'attacks', [...weaponRows, read('AttacksSpellcasting', 'Attacks and Spellcasting', 'Attacks')]);
   append(fields, 'features', [read('Features and Traits', 'FeaturesTraits', 'Class Features'), read('Feat Traits', 'Additional Features and Traits', 'Feat+Traits'), read('Species Traits'), read('Feats')]);
   append(fields, 'equipment', [read('Equipment'), line('Treasure', read('Treasure'))]);
@@ -143,12 +156,17 @@ export function mapCharacterFields(objects) {
   append(fields, 'notes', [read('Backstory', 'Character Backstory', 'Notes'), line('Faction', read('Faction Name')), line('Allies and organizations', read('Allies', 'Allies and Organizations'))]);
   const spellSlots = Array.from({ length: 9 }, (_, index) => {
     const level = index + 1;
-    const slotKey = classic ? 19 + index : level;
-    const total = read('Slots Total ' + slotKey, 'Spell Slots ' + level, 'Level ' + level + ' Slots Total');
+    const pdfSlotKey = classic ? 19 + index : level;
+    const total = read('Slots Total ' + pdfSlotKey, 'Spell Slots ' + level, 'Level ' + level + ' Slots Total');
     const expended = classic
-      ? read('Slots Remaining ' + slotKey)
+      ? read('Slots Remaining ' + pdfSlotKey)
       : read('Slots Expended ' + level, 'Level ' + level + ' Slots Expended');
     const remaining = classic ? '' : read('Slots Remaining ' + level);
+    setField(fields, slotKey(level), total);
+    if (/^\d+$/.test(expended)) setField(fields, usedSlotKey(level), expended);
+    else if (/^\d+$/.test(total) && /^\d+$/.test(remaining)) {
+      setField(fields, usedSlotKey(level), String(Math.max(0, Number(total) - Number(remaining))));
+    }
     return total && `Level ${level} slots: ${total}${expended ? ' (' + expended + ' expended)' : ''}${remaining ? ' (' + remaining + ' remaining)' : ''}`;
   });
   const spells = [...pdf.entries()].filter(([key, value]) => /^spells(?:[a-z]*\d+|\d+name)$/.test(key) && value)

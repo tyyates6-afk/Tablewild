@@ -2,7 +2,7 @@ import { currentPlaybackTime, defaultJukebox } from '../supabase/functions/table
 
 const $ = (id) => document.getElementById(id);
 
-export function setupJukebox({ isGM, onChange }) {
+export function setupJukebox({ isGM, onChange, getPreferences = () => ({}) }) {
   const audio = $('jukebox-audio');
   const list = $('jukebox-list');
   const enable = $('jukebox-enable');
@@ -40,6 +40,8 @@ export function setupJukebox({ isGM, onChange }) {
 
   function syncAudio() {
     const { playback, loop } = state;
+    const personal = getPreferences();
+    audio.muted = personal.muteJukebox === true || (personal.mutedTracks ?? []).includes(playback?.id);
     const track = state.tracks.find(({ id }) => id === playback?.id);
     const source = enabled ? track?.url ?? '' : '';
     if (source !== requestedSource) {
@@ -179,5 +181,5 @@ export function setupJukebox({ isGM, onChange }) {
       showError(failure.message);
     }
   });
-  return { render };
+  return { render, refreshPreferences: syncAudio };
 }

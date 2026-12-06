@@ -1,7 +1,8 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { createServer } = require('node:http');
-const { readFile, mkdtemp, rm } = require('node:fs/promises');
+const { readFile, writeFile, mkdir, mkdtemp, rm } = require('node:fs/promises');
+const { createInterface } = require('node:readline');
 const { join, resolve, dirname } = require('node:path');
 
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -54,7 +55,8 @@ async function main() {
         response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
         return;
       }
-      const served = await fetch('http://127.0.0.1:' + mainPort + request.url);
+      const forwardedHeaders = request.headers['x-tablewild-inbox'] ? { 'X-Tablewild-Inbox': request.headers['x-tablewild-inbox'] } : {};
+      const served = await fetch('http://127.0.0.1:' + mainPort + request.url, { method: request.method, headers: forwardedHeaders });
       let body = Buffer.from(await served.arrayBuffer());
       if (url.pathname === '/src/account-api.js') {
         body = Buffer.from(body.toString().replace(/https:\/\/[^']+\/tablewild-accounts/,
@@ -263,6 +265,83 @@ async function main() {
     await playerQuery("document.querySelector('#follow-view').click()");
     await until(async () => (await playerZoom()) > playerFit, 'The opted-in player did not follow the shared view');
     console.log('The GM shared a view across different viewport sizes. The player camera stayed put until Follow GM was enabled.');
+
+    await click('#scenes-open');
+    await click('#campaign-imports-open');
+    await text('#campaign-imports-dialog', 'Campaign inbox code');
+    const campaignId = await query("new URLSearchParams(location.search).get('campaign')");
+    const inbox = await query("document.querySelector('#campaign-inbox-code').value");
+    assert.ok(campaignId && inbox);
+    const fixtureDir = join(root, `.campaign-import-fixtures-${process.pid}`);
+    await mkdir(fixtureDir, { recursive: true });
+    const image = await query("(() => { const c=document.createElement('canvas'); c.width=64; c.height=64; c.getContext('2d').fillRect(0,0,64,64); return c.toDataURL('image/png').split(',')[1]; })()");
+    const mapPath = join(fixtureDir, 'fixture.uvtt');
+    const sheetPath = join(fixtureDir, 'fixture.json');
+    await writeFile(mapPath, JSON.stringify({ format: 0.3, image, resolution: { map_origin: { x: 0, y: 0 }, map_size: { x: 1, y: 1 }, pixels_per_grid: 64 }, line_of_sight: [[{ x: 0, y: 0.25 }, { x: 1, y: 0.25 }]] }));
+    await writeFile(sheetPath, JSON.stringify({ name: 'QA Import Ranger', className: 'Ranger', level: '3', notes: 'Synthetic fixture sheet' }));
+    const helper = spawn(process.execPath, [join(root, 'tablewild-mcp.js')], { cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
+    const helperLines = createInterface({ input: helper.stdout });
+    const replies = new Map();
+    helperLines.on('line', (line) => { const packet = JSON.parse(line); if (replies.has(packet.id)) { replies.get(packet.id)(packet); replies.delete(packet.id); } });
+    let requestId = 0;
+    const rpc = (method, params = {}) => new Promise((resolve, reject) => {
+      const id = ++requestId;
+      const timeout = setTimeout(() => { replies.delete(id); reject(new Error(`MCP ${method} timed out`)); }, 10000);
+      replies.set(id, (packet) => { clearTimeout(timeout); packet.error ? reject(Error(packet.error.message)) : resolve(packet.result); });
+      helper.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+    });
+    try {
+      const initialized = await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'synthetic-qa', version: '1' } });
+      assert.equal(initialized.serverInfo.name, 'tablewild-campaign-helper');
+      helper.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+      const listed = await rpc('tools/list');
+      assert.equal(listed.tools[0].name, 'stage_campaign_import');
+      const call = async (kind, title, path, textValue) => {
+        const result = await rpc('tools/call', { name: 'stage_campaign_import', arguments: { inbox, kind, title, ...(path && { path }), ...(textValue && { text: textValue }) } });
+        assert.equal(result.isError, undefined);
+        return JSON.parse(result.content[0].text);
+      };
+      await call('map', 'QA Import Map', mapPath);
+      await call('sheet', 'QA Import Ranger', sheetPath);
+      await call('note', 'QA Private Note', undefined, 'Synthetic private note for import QA.');
+      console.log('Campaign helper stdio initialize, tools/list, and map, JSON sheet, and note tools/call passed.');
+
+      const before = await js(`(() => ({scenes: document.querySelectorAll('#scene-choice option').length, characters: document.querySelectorAll('#character-list [data-character-id]').length, handouts: document.querySelectorAll('#handout-list [data-handout-id]').length}))()`);
+      await click('#campaign-inbox-refresh');
+      await text('#campaign-imports-dialog', '3 ready to review.');
+      const staged = await js(`(() => ({scenes: document.querySelectorAll('#scene-choice option').length, characters: document.querySelectorAll('#character-list [data-character-id]').length, handouts: document.querySelectorAll('#handout-list [data-handout-id]').length}))()`);
+      assert.deepEqual(staged, before, 'Staging unexpectedly changed campaign records before approval');
+      const importStaged = async (title) => {
+        await js(`Array.from(document.querySelectorAll('.campaign-inbox-list li')).find(x=>x.innerText.includes(${JSON.stringify(title)})).querySelector('button').click()`);
+        await text('#campaign-imports-dialog [role="status"]', `Imported ${title}.`);
+      };
+      await importStaged('QA Import Map');
+      await see("Array.from(document.querySelectorAll('#scene-choice option')).some(x=>x.textContent.includes('QA Import Map'))", 'Approved map was not added to the scene list');
+      await importStaged('QA Import Ranger');
+      await see("Array.from(document.querySelectorAll('#character-list [data-character-id]')).some(x=>x.innerText.includes('QA Import Ranger') && x.innerText.includes('GM only'))", 'Imported sheet was not GM only');
+      await importStaged('QA Private Note');
+      await see("Array.from(document.querySelectorAll('#handout-list .handout-visibility')).some(x=>x.textContent==='GM only')", 'Imported note was not private by default');
+      console.log('Staged items stayed unapplied until Import; approved map, GM-only character sheet, and GM-only note appeared.');
+      await cdp('Page.reload', {}, sessionId);
+      await see("!document.querySelector('.workspace')?.inert && document.querySelector('#map-title')", 'GM campaign did not reopen after reload');
+      await click('#scenes-open');
+      await see("Array.from(document.querySelectorAll('#scene-choice option')).some(x=>x.textContent.includes('QA Import Map'))", 'Imported map did not persist after reload');
+      await click('#characters-tab');
+      await see("Array.from(document.querySelectorAll('#character-list [data-character-id]')).some(x=>x.innerText.includes('QA Import Ranger') && x.innerText.includes('GM only'))", 'Private imported sheet did not persist after reload');
+      await click('#handouts-tab');
+      await see("Array.from(document.querySelectorAll('#handout-list .handout-visibility')).some(x=>x.textContent==='GM only')", 'Private imported note did not persist after reload');
+      await click('#scenes-open');
+      await click('#campaign-imports-open');
+      await click('#campaign-inbox-refresh');
+      await text('#campaign-imports-dialog', 'No imports waiting.');
+      console.log('Reload preserved all three approved imports and their GM-only defaults; inbox was empty.');
+    } finally {
+      helper.stdin.end();
+      helper.kill();
+      helperLines.close();
+      await rm(fixtureDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+      if (/^[0-9a-f-]{36}$/i.test(inbox)) await rm(join(root, '.tablewild-inbox', inbox), { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+    }
   } finally {
     socket?.close();
     chrome?.kill();

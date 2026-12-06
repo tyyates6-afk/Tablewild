@@ -413,6 +413,58 @@ export function parseSceneFolder(value) {
   return segments.join('/');
 }
 
+export function sceneFolderPaths(table) {
+  const paths = new Set();
+  for (const folder of [...(table.sceneFolders ?? []), table.sceneFolder, ...(table.scenes ?? []).map((scene) => scene.sceneFolder)]) {
+    if (!folder) continue;
+    const segments = folder.split('/');
+    segments.forEach((_, index) => paths.add(segments.slice(0, index + 1).join('/')));
+  }
+  return paths;
+}
+
+export function deleteSceneFolder(table, path) {
+  const folders = sceneFolderPaths(table);
+  if (!folders.has(path)) throw new Error('That folder was already removed.');
+
+  const parent = path.slice(0, path.lastIndexOf('/') + 1);
+  const prefix = `${path}/`;
+  const remaining = new Set([...folders].filter((folder) => !folder.startsWith(prefix)));
+  const children = [...folders].filter((folder) => folder.startsWith(prefix))
+    .map((folder) => folder.slice(prefix.length)).filter((folder) => !folder.includes('/'));
+  const occupied = new Set([...remaining, ...children.map((child) => parent + child)]);
+  const promoted = new Map();
+  for (const child of children) {
+    let destination = parent + child;
+    if (remaining.has(destination)) {
+      let copy = 2;
+      do {
+        const suffix = ` (${copy++})`;
+        destination = parent + child.slice(0, 40 - suffix.length).trimEnd() + suffix;
+      } while (occupied.has(destination));
+      occupied.add(destination);
+    }
+    promoted.set(child, destination);
+  }
+
+  function moveFolder(folder) {
+    folder ??= '';
+    if (folder === path) return parent.slice(0, -1);
+    if (!folder.startsWith(prefix)) return folder;
+    const [child, ...descendants] = folder.slice(prefix.length).split('/');
+    return [promoted.get(child), ...descendants].join('/');
+  }
+
+  return {
+    sceneFolders: (table.sceneFolders ?? []).filter((folder) => folder !== path).map(moveFolder),
+    sceneFolder: moveFolder(table.sceneFolder),
+    scenes: (table.scenes ?? []).map((scene) => {
+      const folder = moveFolder(scene.sceneFolder);
+      return folder === (scene.sceneFolder ?? '') ? scene : { ...scene, sceneFolder: folder };
+    }),
+  };
+}
+
 function parseSceneFolders(value) {
   if (value == null) return [];
   if (!Array.isArray(value) || value.length > 200) throw new Error('The backup has an invalid scene folder list.');

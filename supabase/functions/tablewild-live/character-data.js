@@ -1,3 +1,5 @@
+import { parseActions, slotKey, usedSlotKey } from './action-data.js';
+
 export const abilities = {
   str: 'Strength', dex: 'Dexterity', con: 'Constitution',
   int: 'Intelligence', wis: 'Wisdom', cha: 'Charisma',
@@ -11,6 +13,39 @@ export const skills = {
 
 export const characterIdPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 export const characterByteLimit = 2 * 1024 * 1024;
+
+export const standardClasses = {
+  Barbarian: ['str', 'con'], Bard: ['dex', 'cha', 'cha', 'full'], Cleric: ['wis', 'cha', 'wis', 'full'],
+  Druid: ['int', 'wis', 'wis', 'full'], Fighter: ['str', 'con'], Monk: ['str', 'dex'],
+  Paladin: ['wis', 'cha', 'cha', 'half'], Ranger: ['str', 'dex', 'wis', 'half'], Rogue: ['dex', 'int'],
+  Sorcerer: ['con', 'cha', 'cha', 'full'], Warlock: ['wis', 'cha', 'cha', 'pact'], Wizard: ['int', 'wis', 'int', 'full'],
+};
+
+function classDefaults(fields) {
+  return Object.hasOwn(standardClasses, fields.className) ? standardClasses[fields.className] : [];
+}
+
+const fullCasterSlots = [[], [2], [3], [4, 2], [4, 3], [4, 3, 2], [4, 3, 3], [4, 3, 3, 1], [4, 3, 3, 2],
+  [4, 3, 3, 3, 1], [4, 3, 3, 3, 2], [4, 3, 3, 3, 2, 1], [4, 3, 3, 3, 2, 1], [4, 3, 3, 3, 2, 1, 1],
+  [4, 3, 3, 3, 2, 1, 1], [4, 3, 3, 3, 2, 1, 1, 1], [4, 3, 3, 3, 2, 1, 1, 1], [4, 3, 3, 3, 2, 1, 1, 1, 1],
+  [4, 3, 3, 3, 3, 1, 1, 1, 1], [4, 3, 3, 3, 3, 2, 1, 1, 1], [4, 3, 3, 3, 3, 2, 2, 1, 1]];
+
+export function spellSlots(fields, level) {
+  const progression = classDefaults(fields)[3];
+  const characterLevel = Number(fields.level || 1);
+  let automatic = 0;
+  if (progression === 'pact') {
+    const pactLevel = Math.min(5, Math.ceil(characterLevel / 2));
+    if (level === pactLevel) automatic = characterLevel === 1 ? 1 : characterLevel < 11 ? 2 : characterLevel < 17 ? 3 : 4;
+  } else {
+    const casterLevel = progression === 'full' ? characterLevel
+      : progression === 'half' && characterLevel >= 2 ? Math.ceil(characterLevel / 2) : 0;
+    automatic = fullCasterSlots[casterLevel]?.[level - 1] ?? 0;
+  }
+  const max = Number(fields[slotKey(level)] ?? automatic);
+  const used = Math.min(max, Number(fields[usedSlotKey(level)] ?? 0));
+  return { max, used, automatic };
+}
 
 export const characterFields = {
   name: { label: 'Name', limit: 100 }, playerName: { label: 'Player name', limit: 100 },
@@ -27,6 +62,7 @@ export const characterFields = {
   deathFailure: { label: 'Death save failures', min: 0, max: 3 },
   spellAbility: { label: 'Spellcasting ability', limit: 50 }, spellDc: { label: 'Save DC', min: 0, max: 999 },
   spellAttack: { label: 'Spell attack bonus', min: -99, max: 99 },
+  actions: { label: 'Sheet actions', limit: 65000 },
   attacks: { label: 'Attacks', limit: 3000, multiline: true },
   features: { label: 'Features and traits', limit: 6000, multiline: true },
   equipment: { label: 'Equipment and treasure', limit: 6000, multiline: true },
@@ -40,6 +76,10 @@ export const characterFields = {
 
 export const saveKey = (ability) => 'save:' + ability;
 export const skillKey = (skill) => 'skill:' + skill;
+for (let level = 1; level <= 9; level += 1) {
+  characterFields[slotKey(level)] = { label: `Level ${level} slot maximum`, min: 0, max: 99 };
+  characterFields[usedSlotKey(level)] = { label: `Level ${level} slots used`, min: 0, max: 99 };
+}
 for (const [key, label] of Object.entries(abilities)) {
   characterFields[key] = { label, min: 1, max: 30 };
   characterFields[saveKey(key)] = { label: label + ' save proficiency', min: 0, max: 1 };
@@ -57,6 +97,7 @@ export function normalizeField(key, value) {
   if (!text) return '';
   if (definition.limit !== undefined) {
     if (text.length > definition.limit) throw new Error(`${definition.label} is too long.`);
+    if (key === 'actions') return JSON.stringify(parseActions(text));
     return text;
   }
   const number = Number(text);
@@ -106,6 +147,16 @@ export function proficiencyBonus(fields) {
 
 export function checkBonus(fields, key, ability) {
   return fields[key + ':bonus'] === undefined
-    ? modifier(fields, ability) + Number(fields[key] || 0) * proficiencyBonus(fields)
+    ? modifier(fields, ability) + checkTraining(fields, key) * proficiencyBonus(fields)
     : Number(fields[key + ':bonus']);
+}
+
+export function checkTraining(fields, key) {
+  return Number(fields[key] ?? (key.startsWith('save:') && classDefaults(fields).slice(0, 2).includes(key.slice(5)) ? 1 : 0));
+}
+
+export function spellcastingAbility(fields) {
+  if (!fields.spellAbility) return classDefaults(fields)[2] ?? '';
+  const value = fields.spellAbility.toLowerCase();
+  return Object.entries(abilities).find(([key, name]) => value === key || value === name.toLowerCase())?.[0] ?? '';
 }

@@ -797,7 +797,7 @@ export function createBoard({
     } else {
       node.image = null;
       const initials = token.name.trim().split(/\s+/u).slice(0, 2).map((word) => Array.from(word)[0]).join('');
-      const badge = initials.toUpperCase() || '?';
+      const badge = token.personalPortraitMode === 'neutral' ? '●' : initials.toUpperCase() || '?';
       if (art.textContent !== badge) art.textContent = badge;
     }
 

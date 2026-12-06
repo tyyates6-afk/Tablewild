@@ -1,5 +1,6 @@
 import { MAX_HANDOUT_PDF_BYTES, MAX_JOURNAL_PAGES } from './handout-data.js';
 import { artworkFile, fillArtworkOptions } from './campaign-assets.js';
+import { confirmPublicShare } from './player-options.js';
 
 const dragType = 'application/x-tablewild-handout';
 const $ = (id) => document.getElementById(id);
@@ -99,7 +100,7 @@ function openPdf(section, data) {
   };
 }
 
-export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, getAssets = () => [] }) {
+export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, getAssets = () => [], confirmShare = confirmPublicShare, getShareLinks = () => [] }) {
   const list = $('handout-list');
   const editor = $('handout-editor');
   const form = $('handout-form');
@@ -179,11 +180,17 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
     windows.set(id, element);
     floatingWindows.mount(element, { point: drop, onClose: () => closeWindow(id, true) });
     element.querySelector('[data-handout-edit]').addEventListener('click', () => editHandout(id));
-    element.querySelector('[data-handout-share]').addEventListener('click', () => {
+    element.querySelector('[data-handout-share]').addEventListener('click', async () => {
       if (!isGM) return;
       try {
-        const shared = !entries.get(id).shared;
-        onChange(id, (current) => current && { ...current, shared });
+        const original = entries.get(id);
+        if (!original) return;
+        const shared = !original.shared;
+        if (shared && !await confirmShare({ kind: original.quest ? 'Quest' : original.pages?.length ? 'Journal' : 'Handout', item: original, linked: getShareLinks(id) })) return;
+        onChange(id, (current) => {
+          if (!current || JSON.stringify(current) !== JSON.stringify(original)) throw new Error('This handout changed. Review its current content before sharing.');
+          return { ...current, shared };
+        });
         $('handouts-status').textContent = shared ? 'Handout shared.' : 'Handout is now GM only.';
       } catch (failure) {
         editHandout(id);
@@ -331,10 +338,14 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
       else if (selectedAsset) image = await prepareImage(await artworkFile(selectedAsset));
       if (pdfFile) pdf = await readPdf(pdfFile);
       if (!editor.open || editorSession !== session) return;
+      const draft = { id, title, text, image, shared: original?.shared ?? false,
+        ...(pages.length && { pages }), ...(pdf && { pdf }), ...(quest && { quest }) };
+      if (draft.shared && !await confirmShare({ kind: quest ? 'Quest update' : pages.length ? 'Journal update' : 'Handout update', item: draft, linked: getShareLinks(id) })) return;
+      if (!editor.open || editorSession !== session) return;
       onChange(id, (current) => {
         if (target && !current) throw new Error('This handout was removed.');
-        return { id, title, text, image, shared: current?.shared ?? false,
-          ...(pages.length && { pages }), ...(pdf && { pdf }), ...(quest && { quest }) };
+        if (current?.shared !== original?.shared) throw new Error('Sharing changed while editing. Reopen this handout and review its current visibility.');
+        return draft;
       });
       editor.close();
       openWindow(id);

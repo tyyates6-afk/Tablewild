@@ -4,12 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#1c1923">
   <meta name="description" content="Tablewild is a free virtual tabletop for running maps, tokens, and dice.">
   <title>Tablewild · Free Virtual Tabletop</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./assets/tablewild-180.png">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%23241b31'/%3E%3Cpath d='m12 3 8 4.5v9L12 21l-8-4.5v-9zM12 3l-5 12h10L12 3m-8 4.5L7 15l5 6 5-6 3-7.5M4 16.5 7 15m10 0 3 1.5' fill='none' stroke='%23c6adff' stroke-width='1.15' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./home.css">
   <link rel="stylesheet" href="./src/token-conditions.css">
+  <script type="module" src="./src/install.js"></script>
+  <script defer src="./vendor/qrcode/qrcode.js"></script>
   <script type="module" src="./src/app.js"></script>
 </head>
 <body>
@@ -59,6 +64,7 @@
         <div class="campaign-welcome-copy">
           <h2 id="campaign-home-title">Welcome to Tablewild</h2>
           <p>Set up your campaign in GM mode, or open the scene in Player mode.</p>
+          <button id="install-app" class="button" type="button" hidden><svg class="icon" aria-hidden="true"><use href="#icon-download"/></svg>Install app</button>
         </div>
       </section>
       <section class="campaign-library" aria-labelledby="campaign-library-title">
@@ -124,6 +130,15 @@
       </form>
     </dialog>
   </main>
+
+  <dialog id="install-dialog" class="dialog" aria-labelledby="install-title">
+    <div class="dialog-content">
+      <div class="section-heading first"><h2 id="install-title">Install Tablewild</h2><button class="icon-button" type="button" data-close="install-dialog" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
+      <p><strong>iPhone or iPad.</strong> Open Tablewild in Safari. In the Share menu, choose <strong>Add to Home Screen</strong>, then enable <strong>Open as Web App</strong> if offered.</p>
+      <p><strong>Android.</strong> In Chrome’s menu, choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.</p>
+      <p><strong>Desktop.</strong> Use the install icon in the address bar or the install option in your browser menu.</p>
+    </div>
+  </dialog>
 
   <main class="workspace" data-phone-view="map" inert hidden>
     <section class="scene" id="tabletop-map" aria-label="Tabletop">
@@ -260,6 +275,12 @@
           <button id="show-shortcuts" type="button" class="button quiet"><svg class="icon"><use href="#icon-keyboard"/></svg><span>Shortcuts</span></button>
         </div>
       </footer>
+      <section id="character-hotbar" class="character-hotbar" aria-label="Character hotbar" hidden>
+        <strong>Hotbar</strong>
+        <span class="hotbar-empty">Drag a sheet action here or use Pin.</span>
+        <ul></ul>
+        <output role="status"></output>
+      </section>
     </section>
 
     <aside class="sidebar" id="tabletop-controls" aria-label="Tabletop controls">
@@ -276,6 +297,7 @@
         <button class="tab" id="vision-tab" role="tab" aria-controls="vision-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Vision</button>
         <button class="tab" id="annotate-tab" role="tab" aria-controls="annotate-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Map notes</button>
         <button class="tab" id="regions-tab" role="tab" aria-controls="regions-panel" aria-selected="false" tabindex="-1" type="button">Regions</button>
+        <button class="tab" id="player-options-tab" role="tab" aria-controls="player-options-panel" aria-selected="false" tabindex="-1" type="button" data-player-only>Player tools</button>
         <button class="tab" id="library-tab" role="tab" aria-controls="library-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Library</button>
       </div>
       <section id="chat-panel" class="panel chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden>
@@ -390,6 +412,7 @@
           <label>Token<select id="initiative-token" required></select></label>
           <div class="input-action"><label>Initiative score<input id="initiative-score" type="number" min="-999" max="999" required></label><button class="button" type="submit">Set score</button></div>
         </form>
+        <button id="initiative-roll" class="button compact" type="button" hidden>Roll initiative</button>
         <p id="initiative-empty" class="field-help">No tokens in initiative.</p>
         <ol id="initiative-list" class="initiative-list"></ol>
         <div class="token-actions" data-gm-only>
@@ -533,6 +556,14 @@
           <button id="reset-grid" type="button" class="button quiet compact">Reset grid</button>
         </div>
       </section>
+      <section id="player-options-panel" class="panel" role="tabpanel" aria-labelledby="player-options-tab" hidden>
+        <h2>Player tools</h2>
+        <div class="player-network-options">
+          <label class="check-line"><input id="low-data-mode" type="checkbox"> Prefer smaller maps on this device</label>
+          <button id="handoff-open" class="button compact" type="button" aria-haspopup="dialog" hidden>Switch device</button>
+        </div>
+        <div id="personal-options-mount"></div>
+      </section>
     </aside>
     <nav class="phone-workspace-nav" aria-label="Tabletop views">
       <button class="button" id="phone-map" type="button" aria-controls="tabletop-map" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#icon-map"/></svg>Map</button>
@@ -634,7 +665,11 @@
     <div class="dialog-content">
       <div class="section-heading first"><h2 id="scenes-title">Campaign scenes</h2><button class="icon-button" type="button" data-close="scenes-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
       <form id="scene-switch-form">
-        <label for="scene-folder-filter">Folder<select id="scene-folder-filter"><option value="">All scenes</option></select></label>
+        <label for="scene-folder-filter">Folder</label>
+        <div class="input-action scene-folder-actions">
+          <select id="scene-folder-filter"><option value="">All scenes</option></select>
+          <button id="scene-folder-remove" class="button danger" type="button" disabled>Delete folder</button>
+        </div>
         <label for="scene-choice">Scene</label>
         <div class="input-action"><select id="scene-choice"></select><button class="button primary" type="submit">Open scene</button></div>
         <label id="scene-party-field" hidden>Place party on arrival<select id="scene-party"><option value="">Leave tokens as placed</option></select></label>
@@ -685,9 +720,45 @@
       <form id="scene-folder-form">
         <label for="scene-folder-name">New folder</label>
         <div class="input-action"><input id="scene-folder-name" maxlength="40" required><button class="button" type="submit">Add folder</button></div>
-        <button id="scene-folder-remove" class="button compact quiet" type="button" disabled>Remove empty folder</button>
       </form>
       <p id="scene-message" class="field-help" role="status"></p>
+      <button id="campaign-imports-open" class="button" type="button" aria-haspopup="dialog">Campaign imports</button>
+    </div>
+  </dialog>
+
+  <dialog id="campaign-imports-dialog" class="dialog" aria-labelledby="campaign-imports-title" data-gm-only>
+    <div class="dialog-content">
+      <div class="section-heading first"><h2 id="campaign-imports-title">Campaign imports</h2><button class="icon-button" type="button" data-close="campaign-imports-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <div class="scene-management">
+        <button id="campaign-import-package" class="button compact" type="button">Open import package</button>
+        <button id="campaign-inventory-download" class="button compact" type="button">Download inventory titles</button>
+        <input id="campaign-package-file" type="file" accept=".tablewild-import,application/json" hidden>
+      </div>
+      <p class="field-help">The inventory lists scene, handout, and sheet titles, including GM-only titles. Their contents stay in your campaign.</p>
+      <div id="campaign-inbox-local">
+        <label for="campaign-inbox-code">Campaign inbox code</label>
+        <div class="input-action"><input id="campaign-inbox-code" readonly autocomplete="off"><button id="campaign-inbox-copy" class="button" type="button">Copy code</button></div>
+        <div class="scene-management">
+          <button id="campaign-inventory-share" class="button compact" type="button">Share inventory titles</button>
+          <button id="campaign-inventory-revoke" class="button compact" type="button" hidden>Stop sharing titles</button>
+          <button id="campaign-inbox-refresh" class="button compact" type="button">Refresh inbox</button>
+        </div>
+        <p id="campaign-inventory-status" class="field-help" role="status"></p>
+      </div>
+      <ul class="campaign-inbox-list"></ul>
+      <p id="campaign-inbox-status" class="field-help" role="status"></p>
+    </div>
+  </dialog>
+
+  <dialog id="handoff-dialog" class="dialog" aria-labelledby="handoff-title">
+    <div class="dialog-content">
+      <div class="section-heading first"><h2 id="handoff-title">Switch device</h2><button class="icon-button" type="button" data-close="handoff-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
+      <p class="field-help">Scan this code on your other device. The link works once and expires after five minutes.</p>
+      <label id="handoff-site-field" hidden>Tablewild address on your other device <input id="handoff-site" type="url" placeholder="https://…"></label>
+      <button id="handoff-generate" class="button" type="button">Generate one-time code</button>
+      <canvas id="handoff-qr" class="handoff-qr" aria-label="One-time device handoff QR code" hidden></canvas>
+      <div class="input-action" id="handoff-link-field" hidden><input id="handoff-link" readonly aria-label="Device handoff link"><button id="handoff-copy" class="button" type="button">Copy link</button></div>
+      <p class="field-help" id="handoff-status" role="status"></p>
     </div>
   </dialog>
 

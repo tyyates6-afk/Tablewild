@@ -15,7 +15,7 @@ export function emitterVolumeAt(emitter, point) {
   return distance >= emitter.radius ? 0 : emitter.volume * (1 - distance / emitter.radius);
 }
 
-export function setupSceneRegions({ root, isGM, onChange, onTool, getOwnedTokenPositions = () => [] }) {
+export function setupSceneRegions({ root, isGM, onChange, onTool, getOwnedTokenPositions = () => [], getPreferences = () => ({}) }) {
   let regions = defaultRegions.regions;
   let audio = null, optedIn = false, muted = false;
   const el = (tag, attrs = {}, text = '') => {
@@ -87,12 +87,13 @@ export function setupSceneRegions({ root, isGM, onChange, onTool, getOwnedTokenP
   function refreshAudio() {
     if (!audio) return;
     const positions = getOwnedTokenPositions() ?? [];
-    const emitters = regions.filter((r) => r.kind === 'audio' && r.url);
+    const personal = getPreferences();
+    const emitters = regions.filter((r) => r.kind === 'audio' && r.url && (isGM || r.visibility !== 'gm') && !(personal.mutedEmitters ?? []).includes(r.id));
     let chosen = null, strength = 0;
     for (const p of positions) for (const emitter of emitters) {
       const v = emitterVolumeAt(emitter, p); if (v > strength) { strength = v; chosen = emitter; }
     }
-    if (!optedIn || muted || !chosen) { audio.pause(); return; }
+    if (!optedIn || muted || personal.muteAmbient === true || !chosen) { audio.pause(); return; }
     if (audio.src !== chosen.url) { audio.src = chosen.url; audio.load(); }
     audio.volume = Math.max(0, Math.min(1, strength));
     if (audio.paused) audio.play().catch(() => { opt.hidden = false; });
@@ -150,5 +151,5 @@ export function setupSceneRegions({ root, isGM, onChange, onTool, getOwnedTokenP
   }
   function destroy() { audio?.pause(); audio?.remove(); panel.remove(); }
   audio = el('audio'); audio.preload = 'none'; audio.loop = true; panel.append(audio);
-  return { render, place, drawMap, refreshAudio, resetDraft, destroy };
+  return { render, place, drawMap, refreshAudio, refreshPreferences: refreshAudio, resetDraft, destroy };
 }

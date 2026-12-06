@@ -76,6 +76,10 @@ export function chatForViewer(entries = [], viewerId) {
     const own = viewerId === entry.authorId;
     if (canReadEntry(entry, viewerId)) {
       const { reactions, ...message } = entry;
+      if (message.action && viewerId !== 'gm') {
+        const { applied, sceneId, mapVersion, ...action } = message.action;
+        message.action = action;
+      }
       if (!reactions) return [message];
       const summary = Object.entries(reactions).filter(([, people]) => people.length).map(([name, people]) =>
         [name, { count: people.length, active: people.includes(viewerId) }]);

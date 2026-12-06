@@ -190,6 +190,6 @@ export function setupDice({ panel, onChange, onRoll, onPlayerColor, initialHisto
   updateMode();
   showError();
   render();
-  return { setHistory, setSharedRolls, setColorContext, animate, roll,
+  return { setHistory, setSharedRolls, setColorContext, animate, roll, mode: () => mode,
     color: () => effectiveColor, animationsEnabled: () => motion.checked };
 }

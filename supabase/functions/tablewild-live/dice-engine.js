@@ -78,6 +78,10 @@ function parsePoolRules(suffix, count, sides) {
   return rules;
 }
 
+export function validateDiceExpression(input) {
+  parseExpression(input);
+}
+
 export function evaluateRoll(input, { mode = "normal", random = Math.random } = {}) {
   const { expression, terms } = parseExpression(input);
   const diceTerms = terms.filter(term => term.sides !== undefined);

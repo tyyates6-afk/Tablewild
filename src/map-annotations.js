@@ -9,7 +9,7 @@ const distanceToSegment = (p, a, b) => {
   return Math.hypot(p.x - (a.x + t*dx), p.y - (a.y + t*dy));
 };
 
-export function createMapAnnotations({ canvas, panel, isGM, onChange = () => {}, onTool = () => {}, onOpenHandout = () => {}, onError = () => {} }) {
+export function createMapAnnotations({ canvas, panel, isGM, onChange = () => {}, onTool = () => {}, onOpenHandout = () => {}, onError = () => {}, confirmShare = async () => true }) {
   if (!canvas || !panel) throw new Error('Map annotations need a canvas and panel element.');
   const ctx = canvas.getContext('2d');
   let data = parseAnnotations(), handouts = [], camera = { x: 0, y: 0, scale: 1 }, preview = null;
@@ -94,7 +94,11 @@ export function createMapAnnotations({ canvas, panel, isGM, onChange = () => {},
         else fail(new Error('Enter label text before placing it.'));
       } else if (nextTool === 'annotation-pin') {
         const handoutId = handoutSelect.value;
-        if (handoutId) publish([...data,{...base,type:'pin',handoutId}]); else fail(new Error('Choose a handout before placing a pin.'));
+        const handout = handouts.find(({ id }) => id === handoutId);
+        if (!handout) { fail(new Error('Choose a handout before placing a pin.')); return; }
+        const add = () => publish([...data, { ...base, type: 'pin', handoutId }]);
+        if (base.visibility === 'gm') add();
+        else void confirmShare(handout).then((accepted) => { if (accepted) add(); }).catch(fail);
       }
     },
     openPinAt,

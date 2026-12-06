@@ -1,4 +1,6 @@
-import { abilities, characterFields, checkBonus, modifier, proficiencyBonus, saveKey, skillKey, skills } from '../supabase/functions/tablewild-live/character-data.js';
+import { abilities, characterFields, checkBonus, checkTraining, modifier, proficiencyBonus, saveKey, skillKey, skills, spellcastingAbility, standardClasses } from '../supabase/functions/tablewild-live/character-data.js';
+import { parseActions } from '../supabase/functions/tablewild-live/action-data.js';
+import { setupCharacterHotbar, setupSheetActions } from './sheet-actions.js';
 
 const $ = (id) => document.getElementById(id);
 const sections = {
@@ -16,12 +18,40 @@ function element(tag, className, text) {
   return node;
 }
 
+function classPicker(input) {
+  const panel = element('div', 'sheet-field class-picker');
+  const choice = element('select');
+  choice.dataset.classChoice = '';
+  choice.append(new Option('Choose a class', ''), ...Object.keys(standardClasses).map((name) => new Option(name, name)),
+    new Option('Homebrew / custom', 'custom'));
+  const label = element('label', '', 'Class');
+  label.append(choice);
+  const manual = element('label', '', 'Custom class');
+  input.maxLength = characterFields.className.limit;
+  input.dataset.classValue = '';
+  manual.append(input);
+  manual.hidden = true;
+  panel.append(label, manual);
+  choice.addEventListener('change', () => {
+    manual.hidden = choice.value !== 'custom';
+    if (!manual.hidden) {
+      if (Object.hasOwn(standardClasses, input.value)) input.value = '';
+      input.focus();
+      return;
+    }
+    input.value = choice.value;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  return panel;
+}
+
 function field(key, { compact = false } = {}) {
   const { label, limit, min, max, multiline } = characterFields[key];
   const wrapper = element('label', multiline ? 'sheet-field sheet-field-wide' : 'sheet-field');
   const title = element('span', compact ? 'campaign-sr-only' : '', label);
   const input = element(multiline ? 'textarea' : 'input');
   input.dataset.field = key;
+  if (key === 'className') return classPicker(input);
   input.required = key === 'name';
   if (limit) input.maxLength = limit;
   if (min !== undefined) {
@@ -103,11 +133,29 @@ function buildSheet(node) {
 const signed = (value) => value < 0 ? String(value) : '+' + value;
 const bonus = (fields, key, ability) => key === 'ability' ? modifier(fields, ability) : checkBonus(fields, key, ability);
 
-export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwner, onRemove, onRoll }) {
+export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwner, onRemove, onRoll, onAction, hotbarContext }) {
   const list = $('character-list');
   const open = new Map();
+  const controllers = new WeakMap();
+  const pendingActions = new Set();
   let entries = new Map();
   let players = [];
+  let lastOpened = null;
+
+  const hotbar = setupCharacterHotbar($('character-hotbar'), hotbarContext, (characterId, actionId) => {
+    const fields = entries.get(characterId)?.fields;
+    if (!fields) return null;
+    const action = actionId === 'initiative' ? { name: 'Initiative' } : parseActions(fields.actions).find(({ id }) => id === actionId);
+    return action ? { name: action.name, character: fields.name } : null;
+  }, runAction);
+
+  async function runAction(characterId, actionId, slot) {
+    const key = `${characterId}:${actionId}`;
+    if (pendingActions.has(key)) throw new Error('This action is already being used.');
+    pendingActions.add(key);
+    try { return await onAction(characterId, actionId, slot); }
+    finally { pendingActions.delete(key); }
+  }
 
   function closeSheet(id) {
     const window = open.get(id);
@@ -132,9 +180,22 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
     window.querySelector('.sheet-ac').textContent = fields.ac ?? '—';
     window.querySelector('.sheet-prof').textContent = signed(proficiencyBonus(fields));
     for (const input of window.querySelectorAll('[data-field]')) {
-      const value = fields[input.dataset.field] ?? (input.tagName === 'SELECT' ? '0' : '');
+      const key = input.dataset.field;
+      const value = fields[key] ?? (input.tagName === 'SELECT' ? String(checkTraining(fields, key)) : '');
       if (input !== document.activeElement && input.value !== value) input.value = value;
     }
+    const classInput = window.querySelector('[data-class-value]');
+    if (classInput !== document.activeElement) {
+      const value = fields.className ?? '';
+      const choice = window.querySelector('[data-class-choice]');
+      const standard = Object.keys(standardClasses).find((name) => name.toLowerCase() === value.toLowerCase());
+      choice.value = standard ?? (value ? 'custom' : '');
+      classInput.parentElement.hidden = choice.value !== 'custom';
+    }
+    const spellAbility = spellcastingAbility(fields);
+    window.querySelector('[data-field="spellAbility"]').placeholder = abilities[spellAbility] ?? 'Choose an ability';
+    window.querySelector('[data-field="spellDc"]').placeholder = String(8 + proficiencyBonus(fields) + modifier(fields, spellAbility));
+    window.querySelector('[data-field="spellAttack"]').placeholder = signed(proficiencyBonus(fields) + modifier(fields, spellAbility));
     for (const roll of window.querySelectorAll('[data-roll]')) {
       roll.querySelector('.sheet-roll-value').textContent = signed(bonus(fields, roll.dataset.roll, roll.dataset.ability));
     }
@@ -147,11 +208,13 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
       if (!sameOptions) owner.replaceChildren(...options);
       owner.value = character.ownerId ?? '';
     }
+    controllers.get(window)?.render(fields);
   }
 
   function openSheet(id) {
     const character = entries.get(id);
     if (!character) return;
+    lastOpened = id;
     const existing = open.get(id);
     if (existing) {
       floatingWindows.focus(existing);
@@ -162,10 +225,24 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
     heading.id = 'character-heading-' + id;
     window.setAttribute('aria-labelledby', heading.id);
     buildSheet(window);
+    const status = window.querySelector('.sheet-status');
+    controllers.set(window, setupSheetActions(window, id, {
+      getFields: () => entries.get(id).fields,
+      onEdit: (field, value) => onEdit(id, field, value),
+      onRun: async (actionId, slot) => {
+        try { status.textContent = await runAction(id, actionId, slot); }
+        catch (error) { status.textContent = error.message; }
+      },
+      onPin: (actionId) => {
+        try { hotbar.pin(id, actionId); status.textContent = 'Pinned to the hotbar.'; }
+        catch (error) { status.textContent = error.message; }
+      },
+      canAuthorRulings: isGM,
+      setStatus: (value) => { status.textContent = value; },
+    }));
     updateSheet(window, character);
     open.set(id, window);
     floatingWindows.mount(window, { onClose: () => closeSheet(id) });
-    const status = window.querySelector('.sheet-status');
     window.addEventListener('change', async (event) => {
       const input = event.target;
       try {
@@ -213,9 +290,10 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
     });
     const samePlayers = players.length === campaignPlayers.length && players.every((player, index) =>
       player.id === campaignPlayers[index].id && player.name === campaignPlayers[index].name);
-    if (unchanged && samePlayers) return;
+    if (unchanged && samePlayers) { hotbar.render(); return; }
     players = campaignPlayers;
     entries = new Map(characters.map((item) => [item.id, item]));
+    hotbar.render();
     for (const [id, window] of open) {
       const character = entries.get(id);
       if (character) updateSheet(window, character);
@@ -237,12 +315,15 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
     if (focused) (list.querySelector(`[data-character-id="${focused}"]`) ?? $('characters-tab')).focus({ preventScroll: true });
   }
 
+  const classInput = element('input');
+  $('character-new-form').append(classPicker(classInput));
   $('character-new-form').addEventListener('submit', (event) => {
     event.preventDefault();
     const name = $('character-new-name');
     try {
-      const id = onCreate({ name: name.value });
+      const id = onCreate({ name: name.value, className: classInput.value });
       event.target.reset();
+      classInput.parentElement.hidden = true;
       openSheet(id);
     } catch (error) {
       $('character-import-status').textContent = error.message;
@@ -271,5 +352,11 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
     }
   });
 
-  return { render, openSheet, has: (id) => entries.has(id) };
+  return { render, openSheet, has: (id) => entries.has(id),
+    captureHandoff: () => ({ characterId: open.has(lastOpened) ? lastOpened : null, hotbarPins: hotbar.pins().slice(0, 12) }),
+    restoreHandoff: ({ characterId, hotbarPins }) => {
+      if (hotbarPins?.length) hotbar.restorePins(hotbarPins);
+      if (characterId) openSheet(characterId);
+    },
+  };
 }

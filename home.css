@@ -43,6 +43,7 @@ body:has(.campaign-home:not([hidden])) {
 }
 
 .campaign-welcome-copy { max-width: 33rem; }
+.campaign-welcome-copy #install-app { margin-top: 14px; }
 .campaign-welcome h2 {
   color: #f5effa;
   font-size: clamp(2rem, 4.6vw, 3.1rem);

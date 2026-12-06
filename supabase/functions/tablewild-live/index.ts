@@ -1,4 +1,6 @@
 import { characterByteLimit, parseCharacters, tokenControllerId } from './character-data.js';
+import { preserveActionRulings } from './action-data.js';
+import { applySheetAction, runSheetAction } from './sheet-actions.js';
 import { hiddenGridCellLimit, parseHiddenGridCells } from './grid-shape.js';
 import { crossesWall, defaultVision, parseVision, visiblePoint } from './scene-vision.js';
 import { jukeboxForPlayer, parseJukebox } from './jukebox-data.js';
@@ -11,6 +13,7 @@ import { parseConditions } from './conditions-data.js';
 import { movementRestriction, parseTokenCombat } from './combat-data.js';
 import { parseHandouts, SHARED_HANDOUT_BYTES } from './handout-data.js';
 import { parseSceneScale, parseSceneView } from './scene-view.js';
+import { consumedHandoff, handoffLifetime, handoffPlayer, parseHandoffContext } from './handoff-data.js';
 
 const project = Deno.env.get('SUPABASE_URL');
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
@@ -100,7 +103,7 @@ async function authorizedRoom(id, rawKey, accountId = () => null) {
   }
   if (!room) throw new RequestError(404, 'This live room has ended.');
   if (hash === room.owner_hash) return { ...room, role: 'gm', player: null };
-  const invited = room.player_invites.find((invite) => invite.hash === hash);
+  const invited = room.player_invites.find((invite) => invite.hash === hash || invite.deviceHashes?.includes(hash));
   if (invited) {
     if (invited.accountId && invited.accountId !== await accountId()) {
       throw new RequestError(401, 'This player invite is linked to an account. Sign in to that Tablewild account and reopen the invite.');
@@ -271,7 +274,7 @@ async function currentState(room, authorize) {
 }
 
 function projected(state, room) {
-  const { chat, tableCall, ...board } = state;
+  const { chat, tableCall, campaignRef, ...board } = state;
   state = board;
   if (room.role === 'gm') return state;
   const characters = room.player ? (state.characters ?? []).filter((entry) => entry.ownerId === room.player.id) : [];
@@ -293,6 +296,7 @@ function projected(state, room) {
   const handouts = (state.handouts ?? []).filter((entry) => entry.shared === true);
   return {
     ...state, tokens, handouts, characters, jukebox: jukeboxForPlayer(state.jukebox),
+    ...(campaignRef && room.player && { campaignRef }),
     annotations: annotationsForPlayer(state.annotations, handouts.map(({ id }) => id)),
     regions: regionsForPlayer(state.regions),
   };
@@ -346,6 +350,23 @@ async function roomChat(request, room, authorize) {
     if (actor.revision !== revision) continue;
     if (chatViewer(actor) !== viewer) throw new RequestError(403, 'This invite can no longer post to chat.');
     const log = state.chat ?? [];
+    if (input?.kind === 'apply-sheet-action') {
+      if (viewer !== 'gm') throw new RequestError(403, 'Only the GM can apply an action to a token.');
+      const index = log.findIndex(({ id }) => id === input.entryId);
+      if (index < 0 || !chatForViewer([log[index]], viewer).length) throw new RequestError(404, 'That action is unavailable.');
+      let result;
+      try { result = applySheetAction(state, log[index], input); }
+      catch (error) { throw new RequestError(400, error.message); }
+      if (!result) return json({ entry: chatForViewer([log[index]], viewer)[0], revision });
+      const { entry: applied, ...patch } = result;
+      if (patch.characters) patch.characters = sanitizeCharacters(patch.characters);
+      const next = [...log];
+      next[index] = applied;
+      const accepted = await update(room.id, revision, { state: { ...state, ...patch, chat: next } });
+      if (!accepted) continue;
+      signalRoomUpdate(actor, 'combat-changed');
+      return json({ entry: chatForViewer([applied], viewer)[0], revision: accepted });
+    }
     if (input?.kind === 'reaction') {
       let result;
       try { result = applyChatReaction(log, input, viewer); }
@@ -362,16 +383,26 @@ async function roomChat(request, room, authorize) {
       if (known.authorId !== viewer) throw new RequestError(409, 'Use a new chat entry ID.');
       return json({ entry: chatForViewer([known], viewer)[0], revision });
     }
+    const author = { id: viewer, name: actor.player?.name ?? 'GM', color: actor.player?.color };
+    let patch = {};
     try {
-      if (!entry || input?.kind !== 'roll') {
-        entry = makeChatEntry(input, { id: viewer, name: actor.player?.name ?? 'GM', color: actor.player?.color }, (target) =>
+      if (input?.kind === 'sheet-action') {
+        const result = runSheetAction(state, input, author);
+        if (!result) throw new RequestError(403, 'Use an action from your assigned character sheet.');
+        const { entry: used, ...updates } = result;
+        if (updates.characters) updates.characters = sanitizeCharacters(updates.characters);
+        entry = used;
+        patch = updates;
+      } else if (!entry || input?.kind !== 'roll') {
+        entry = makeChatEntry(input, author, (target) =>
           viewer === 'gm' ? actor.player_invites.some(({ id }) => id === target) : target === 'gm',
         (speakerId) => chatSpeaker(state.characters, speakerId, viewer));
       }
     } catch (error) {
+      if (error instanceof RequestError) throw error;
       throw new RequestError(400, error.message);
     }
-    const accepted = await update(room.id, revision, { state: { ...state, chat: [...log, entry].slice(-chatLimit) } });
+    const accepted = await update(room.id, revision, { state: { ...state, ...patch, chat: [...log, entry].slice(-chatLimit) } });
     if (accepted) {
       if (entry.audience === 'public') signalRoomUpdate(actor, 'chat-changed');
       return json({ entry: chatForViewer([entry], viewer)[0], revision: accepted });
@@ -502,18 +533,66 @@ async function update(id, revision, fields) {
   return saved?.revision ?? null;
 }
 
+function randomSecret() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function createHandoff(request, room, authorize) {
+  const input = await readJson(request, 4096);
+  let context;
+  try { context = parseHandoffContext(input?.context); }
+  catch { throw new RequestError(400, 'The handoff view is invalid.'); }
+  const token = randomSecret(), hash = await digest(token);
+  const expiresAt = Date.now() + handoffLifetime;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt) room = await authorize();
+    if (room.role !== 'player' || !room.player) throw new RequestError(403, 'Only a named player can hand off their seat.');
+    const invites = room.player_invites.map((player) => player.id === room.player.id
+      ? { ...player, handoff: { hash, expiresAt, context } } : player);
+    if (await update(room.id, room.revision, { player_invites: invites })) {
+      return json({ token, expiresAt, playerId: room.player.id });
+    }
+  }
+  throw new RequestError(409, 'The room is busy. Try creating a handoff again.');
+}
+
+async function consumeHandoff(request, id, accountId) {
+  const { token } = await readJson(request, 1024) ?? {};
+  if (!uuid.test(id ?? '') || !keyFormat.test(token ?? '')) throw new RequestError(400, 'This handoff is invalid.');
+  const hash = await digest(token);
+  const key = randomSecret(), deviceHash = await digest(key);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const rows = await call(roomPath(id, '&select=id,player_invites,revision')).then((response) => response.json());
+    const room = rows[0];
+    const player = room && handoffPlayer(room.player_invites, hash);
+    if (!player) throw new RequestError(410, 'This handoff has expired or has already been used.');
+    if (player.accountId && player.accountId !== await accountId()) {
+      throw new RequestError(401, 'Sign in to the same Tablewild account to use this handoff.');
+    }
+    // A single room revision CAS both consumes the code and installs the bearer.
+    // Concurrent consumers cannot both win; retries re-read the consumed code.
+    const invites = consumedHandoff(room.player_invites, player.id, deviceHash);
+    if (Date.now() >= player.handoff.expiresAt) throw new RequestError(410, 'This handoff has expired.');
+    if (await update(id, room.revision, { player_invites: invites })) {
+      return json({ key, playerId: player.id, context: player.handoff.context });
+    }
+  }
+  throw new RequestError(409, 'The room is busy. Try opening the handoff again.');
+}
+
 function objectPath(id, version) {
   return '/storage/v1/object/tablewild-maps/' + id + '/' + version;
 }
 
 async function create(request, id, rawKey) {
   if (!uuid.test(id ?? '') || !keyFormat.test(rawKey ?? '')) throw new RequestError(400, 'The room key is invalid.');
-  const { name, inviteKey, state } = await readJson(request) ?? {};
+  const { name, inviteKey, state, campaignRef } = await readJson(request) ?? {};
   if (typeof name !== 'string' || !name.trim() || name.length > 80 || !keyFormat.test(inviteKey ?? '') || inviteKey === rawKey) {
     throw new RequestError(400, 'The room name or invite is invalid.');
   }
   const [owner_hash, invite_hash] = await Promise.all([digest(rawKey), digest(inviteKey)]);
   const saved = sanitizeState(state);
+  if (typeof campaignRef === 'string' && uuid.test(campaignRef)) saved.campaignRef = campaignRef.toLowerCase();
   await call('/rest/v1/tablewild_rooms', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Prefer: 'resolution=ignore-duplicates,return=minimal' },
@@ -533,9 +612,11 @@ async function handle(request) {
   if (action === 'create' && request.method === 'POST') return create(request, id, rawKey);
   let verifiedAccount;
   const accountId = () => verifiedAccount ??= verifiedAccountId(request.headers.get('authorization'));
+  if (action === 'consume-handoff' && request.method === 'POST') return consumeHandoff(request, id, accountId);
   if (action === 'friend-invitations' && request.method === 'GET') return friendInvitations(accountId);
   const authorize = () => authorizedRoom(id, rawKey, accountId);
   const room = await authorize();
+  if (action === 'handoff' && request.method === 'POST') return createHandoff(request, room, authorize);
   if (action === 'player-color' && request.method === 'POST') return changePlayerColor(request, room, authorize);
   if (action === 'claim-player' && request.method === 'POST') return claimPlayer(room, authorize, accountId);
   if (action === 'chat' && ['GET', 'POST'].includes(request.method)) return roomChat(request, room, authorize);
@@ -611,7 +692,12 @@ async function handle(request) {
       const { state, revision, room: actor } = await currentState(room, authorize);
       const character = state.characters?.find((entry) => entry.id === characterId);
       if (!actor.player || character?.ownerId !== actor.player.id) throw new RequestError(403, 'You can edit only your assigned character sheets.');
-      character.fields = { ...character.fields, [field]: value };
+      let edit = value;
+      if (field === 'actions') {
+        try { edit = preserveActionRulings(value, character.fields.actions); }
+        catch (error) { throw new RequestError(400, error.message); }
+      }
+      character.fields = { ...character.fields, [field]: edit };
       state.characters = sanitizeCharacters(state.characters);
       const updated = await update(id, revision, { state });
       if (updated) return json({ revision: updated });
@@ -621,7 +707,16 @@ async function handle(request) {
   if (action === 'map' && request.method === 'GET') {
     const { state } = await currentState(room, authorize);
     if (state.mapKind !== 'upload') throw new RequestError(404, 'This room does not have an uploaded map.');
-    const response = await call(objectPath(id, state.mapVersion));
+    let response;
+    if (params.get('variant') === 'low') {
+      response = await fetch(project + objectPath(id, state.mapVersion + '-low'), {
+        headers: { apikey: serviceKey, Authorization: 'Bearer ' + serviceKey },
+      });
+      // Older rooms have no sibling. Only missing objects fall back; storage
+      // outages remain errors instead of downloading a second large object.
+      if (!response.ok && ![400, 404].includes(response.status)) throw new RequestError(502, 'The live map could not be reached.');
+    }
+    if (!response?.ok) response = await call(objectPath(id, state.mapVersion));
     const mime = response.headers.get('content-type');
     if (!imageTypes.has(mime)) throw new RequestError(415, 'The saved map type is unsupported.');
     return new Response(response.body, { headers: { ...headers, 'Content-Type': mime, 'X-Content-Type-Options': 'nosniff' } });
@@ -649,9 +744,12 @@ async function handle(request) {
     const version = params.get('version');
     const type = request.headers.get('content-type');
     if (!uuid.test(version ?? '') || !imageTypes.has(type)) throw new RequestError(415, 'Choose a supported map image.');
-    const blob = await readBytes(request, mapLimit);
+    const variant = params.get('variant');
+    if (variant !== null && variant !== 'low') throw new RequestError(400, 'The map variant is invalid.');
+    if (variant === 'low' && type !== 'image/webp') throw new RequestError(415, 'Use a WebP low-data map.');
+    const blob = await readBytes(request, variant === 'low' ? 4 * 1024 * 1024 : mapLimit);
     if (!blob.size) throw new RequestError(400, 'Choose a map image.');
-    await call(objectPath(id, version), {
+    await call(objectPath(id, version + (variant === 'low' ? '-low' : '')), {
       method: 'POST', body: blob, headers: { 'Content-Type': type, 'x-upsert': 'true' },
     });
     return json({ uploaded: true });
@@ -681,6 +779,7 @@ async function handle(request) {
     });
     if (saved.state.chat !== undefined) next.chat = saved.state.chat;
     if (saved.state.tableCall !== undefined) next.tableCall = saved.state.tableCall;
+    if (saved.state.campaignRef !== undefined) next.campaignRef = saved.state.campaignRef;
     if (sameMap && saved.state.cameraFocus !== undefined) next.cameraFocus = saved.state.cameraFocus;
     if (saved.state.ping?.mapVersion === next.mapVersion && saved.state.mapKind === next.mapKind && (saved.state.sceneId ?? null) === next.sceneId) next.ping = saved.state.ping;
     const accepted = await update(id, revision, { state: next });

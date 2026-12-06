@@ -5,6 +5,7 @@ import { defaultAnnotations } from '../supabase/functions/tablewild-live/annotat
 import { defaultRegions } from '../supabase/functions/tablewild-live/regions-data.js';
 import { accountApi } from './account-api.js';
 import { defaultSceneScale } from '../supabase/functions/tablewild-live/scene-view.js';
+import { lowDataMap } from './live-map.js';
 
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-live';
 const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'characterId', 'hp', 'maxHp', 'initiative', 'turnRound', 'partyMemberId',
@@ -36,6 +37,21 @@ export function inviteLink(room, publicSite = location.href) {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Enter the Tablewild site URL.');
   url.search = 'mode=player';
   url.hash = new URLSearchParams({ room: room.id, ...(room.inviteKey && { invite: room.inviteKey }) });
+  return url.href;
+}
+
+export function readHandoff() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const id = params.get('room'), token = params.get('handoff');
+  return /^[\da-f-]{36}$/i.test(id ?? '') && /^[\da-f]{64}$/i.test(token ?? '') ? { id, token } : null;
+}
+
+export function handoffLink(roomId, token, publicSite = location.href) {
+  if (!/^[\da-f-]{36}$/i.test(roomId ?? '') || !/^[\da-f]{64}$/i.test(token ?? '')) throw new Error('The handoff is invalid.');
+  const url = new URL(publicSite.trim());
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Enter the Tablewild site URL.');
+  url.search = 'mode=player';
+  url.hash = new URLSearchParams({ room: roomId, handoff: token });
   return url.href;
 }
 
@@ -145,7 +161,7 @@ export function subscribeToMoves(config, onChange) {
 }
 
 export const liveApi = {
-  create: (room, name, state) => request(room, 'create', { method: 'POST', data: { name, state, inviteKey: room.inviteKey } }),
+  create: (room, name, state, campaignRef) => request(room, 'create', { method: 'POST', data: { name, state, campaignRef, inviteKey: room.inviteKey } }),
   invite: (room, player, inviteKey) => request(room, 'invite', {
     method: 'POST', data: { playerId: player.id, name: player.name, inviteKey, color: player.color },
   }),
@@ -162,8 +178,15 @@ export const liveApi = {
   updateCall: (room, session, data) => request(room, 'call', {
     method: 'POST', data, query: { session }, keepalive: data.kind === 'leave',
   }),
-  uploadMap: (room, version, image) => request(room, 'map', { method: 'PUT', image, query: { version } }),
-  map: (room) => request(room, 'map'),
+  uploadMap: async (room, version, image) => {
+    const result = await request(room, 'map', { method: 'PUT', image, query: { version } });
+    const variant = await lowDataMap(image);
+    if (variant) await request(room, 'map', { method: 'PUT', image: variant, query: { version, variant: 'low' } }).catch(() => {});
+    return result;
+  },
+  map: (room, { lowData = false } = {}) => request(room, 'map', { query: lowData ? { variant: 'low' } : {} }),
+  createHandoff: (room, context) => request(room, 'handoff', { method: 'POST', data: { context } }),
+  consumeHandoff: ({ id, token }) => request({ id, isGuest: true }, 'consume-handoff', { method: 'POST', data: { token } }),
   write: (room, revision, state) => request(room, 'write', { method: 'POST', data: { revision, state } }),
   ping: (room, data) => request(room, 'ping', { method: 'POST', data }),
   shareView: (room, data) => request(room, 'share-view', { method: 'POST', data }),

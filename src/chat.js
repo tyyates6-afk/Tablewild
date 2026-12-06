@@ -1,4 +1,5 @@
 import { chatReactions } from '../supabase/functions/tablewild-live/chat-data.js';
+import { explainAction } from '../supabase/functions/tablewild-live/sheet-actions.js';
 
 const audienceLabels = { public: 'Public', gm: 'GM and roller', blind: 'Blind', self: 'Private', whisper: 'Whisper' };
 
@@ -8,6 +9,8 @@ export function chatTranscript(entries) {
     const author = entry.speakerName || entry.authorName;
     const start = `[${time}] [${audienceLabels[entry.audience]}] `;
     if (entry.hidden) return start + `${author} sent a blind roll to the GM.`;
+    if (entry.action) return start + `${author} — ${[entry.label, explainAction(entry.action), entry.action.text,
+      (entry.action.ruling || entry.action.rulingTitle) && `${entry.action.rulingTitle ? `${entry.action.rulingTitle}${entry.action.ruling ? ': ' : ''}` : 'House ruling: '}${entry.action.ruling ?? ''}${entry.action.rulingDate ? ` (${entry.action.rulingDate})` : ''}`].filter(Boolean).join(' · ')}`;
     if (entry.kind === 'emote') return start + `${author} ${entry.text}`;
     if (entry.kind === 'text') return start + `${author} — ${entry.text}`;
     const { expression, total, detail } = entry.result;
@@ -15,7 +18,7 @@ export function chatTranscript(entries) {
   }).join('\n\n') + '\n';
 }
 
-export function setupChat({ panel, onSend, onReact }) {
+export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave }) {
   const list = panel.querySelector('#chat-list');
   const form = panel.querySelector('#chat-form');
   const text = panel.querySelector('#chat-text');
@@ -31,6 +34,7 @@ export function setupChat({ panel, onSend, onReact }) {
   let messages = [];
   let sending = false;
   const pendingReactions = new Set();
+  const pendingActions = new Set();
 
   function element(tag, content) {
     const element = document.createElement(tag);
@@ -69,7 +73,66 @@ export function setupChat({ panel, onSend, onReact }) {
     return reactions;
   }
 
-  function message(entry, canReact, openDisclosures) {
+  function actionCard(row, entry, target, saveCharacter) {
+    const { action } = entry;
+    row.append(element('strong', entry.label));
+    const summary = explainAction(action);
+    if (summary) row.append(element('p', summary));
+    if (action.text) row.append(element('p', action.text));
+    if (action.ruling || action.rulingTitle) row.append(element('p', `${action.rulingTitle ? `${action.rulingTitle}${action.ruling ? ': ' : ''}` : 'House ruling: '}${action.ruling ?? ''}${action.rulingDate ? ` (${action.rulingDate})` : ''}`));
+    const rolls = [action.initiative, action.attack, action.amount].filter(Boolean);
+    if (rolls.length) {
+      const details = document.createElement('details');
+      details.dataset.disclosure = 'roll';
+      details.append(element('summary', 'Roll details'), ...rolls.map((roll) => element('p', roll.detail)));
+      row.append(details);
+    }
+    if (saveCharacter && action.save?.key) {
+      const save = element('button', `Roll ${action.save.ability} save`);
+      save.type = 'button';
+      save.className = 'button compact';
+      save.title = saveCharacter.name;
+      save.addEventListener('click', async () => {
+        save.disabled = true;
+        try { await onActionSave(saveCharacter.id, action.save, entry.label); }
+        catch (error) { status.textContent = error.message; }
+        finally { save.disabled = false; }
+      });
+      row.append(save);
+    }
+    if (!onApplyAction || !(action.amount || action.condition)) return;
+    if (target && action.applied?.includes(target.id)) {
+      row.append(element('small', `Applied to ${target.name}`));
+      return;
+    }
+    const controls = element('div', '');
+    controls.className = 'sheet-action-buttons';
+    const choices = [['full', target ? `Apply to ${target.name}` : 'Select a token to apply']];
+    if (action.save && action.amount && action.outcome === 'damage') choices.push(['half', 'Apply half damage']);
+    if (action.amount && action.condition) choices.push(['condition', 'Apply condition only']);
+    for (const [portion, label] of choices) {
+      const button = element('button', label);
+      button.type = 'button';
+      button.className = 'button compact';
+      button.dataset.applyAction = portion;
+      button.disabled = !target || pendingActions.has(entry.id);
+      button.addEventListener('click', async () => {
+        if (pendingActions.has(entry.id)) return;
+        pendingActions.add(entry.id);
+        for (const item of controls.children) item.disabled = true;
+        try { await onApplyAction(entry.id, target.id, portion); }
+        catch (error) { status.textContent = error.message; }
+        finally {
+          pendingActions.delete(entry.id);
+          for (const item of controls.children) item.disabled = false;
+        }
+      });
+      controls.append(button);
+    }
+    row.append(controls);
+  }
+
+  function message(entry, canReact, openDisclosures, target, saveCharacter) {
     const row = document.createElement('li');
     row.dataset.entryId = entry.id;
     const header = document.createElement('header');
@@ -77,13 +140,14 @@ export function setupChat({ panel, onSend, onReact }) {
     if (entry.speakerName) author.title = `Played by ${entry.authorName}`;
     header.append(author, element('span', audienceLabels[entry.audience]));
     row.append(header);
-    if (entry.kind === 'text') row.append(element('p', entry.text));
+    if (entry.hidden) row.append(element('p', 'A blind roll was sent to the GM.'));
+    else if (entry.action) actionCard(row, entry, target, saveCharacter);
+    else if (entry.kind === 'text') row.append(element('p', entry.text));
     else if (entry.kind === 'emote') {
       const line = element('p', `${entry.speakerName || entry.authorName} ${entry.text}`);
       line.className = 'chat-emote';
       row.append(line);
-    } else if (entry.hidden) row.append(element('p', 'A blind roll was sent to the GM.'));
-    else {
+    } else {
       const { expression, total, detail, mode } = entry.result;
       row.append(element('p', (entry.label ? entry.label + ' · ' : '') + `${expression} = ${total}`));
       const details = document.createElement('details');
@@ -97,7 +161,7 @@ export function setupChat({ panel, onSend, onReact }) {
     return row;
   }
 
-  function render(entries, { canPost, recipients, speakers, roomStatus = '' }) {
+  function render(entries, { canPost, recipients, speakers, target, saveCharacter, roomStatus = '' }) {
     messages = entries;
     exportButton.disabled = !entries.length;
     form.hidden = !canPost;
@@ -117,7 +181,8 @@ export function setupChat({ panel, onSend, onReact }) {
       speaker.replaceChildren(new Option('Your table name', ''), ...speakers.map(({ id, name }) => new Option(name, id)));
       if ([...speaker.options].some(({ value }) => value === selected)) speaker.value = selected;
     }
-    const signature = JSON.stringify([canPost, entries.map(({ id, reactions, hidden }) => [id, reactions, hidden])]);
+    const signature = JSON.stringify([canPost, target?.id, target?.name, saveCharacter?.id, saveCharacter?.name,
+      entries.map(({ id, reactions, hidden, action }) => [id, reactions, hidden, action?.applied])]);
     if (previous === signature && list.childElementCount) return;
     previous = signature;
     const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 36;
@@ -126,7 +191,7 @@ export function setupChat({ panel, onSend, onReact }) {
     const focused = document.activeElement;
     const focusEntry = focused?.closest('[data-entry-id]')?.dataset.entryId;
     const focusReaction = focused?.dataset.reaction;
-    list.replaceChildren(...(entries.length ? entries.map((entry) => message(entry, canPost, openDisclosures)) : [element('li', 'No messages yet.')]));
+    list.replaceChildren(...(entries.length ? entries.map((entry) => message(entry, canPost, openDisclosures, target, saveCharacter)) : [element('li', 'No messages yet.')]));
     if (focusEntry && focusReaction) {
       list.querySelector(`[data-entry-id="${CSS.escape(focusEntry)}"] [data-reaction="${CSS.escape(focusReaction)}"]`)?.focus({ preventScroll: true });
     }
