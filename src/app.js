@@ -107,6 +107,8 @@ let visionTool = null;
 let previewVision = false;
 let namedVisionViewer = false;
 let onlinePlayerId = null;
+let onlinePlayerColor = null;
+let onlineColorRevision = 0;
 let partySourceTokens = [];
 let preloadedScene = null;
 const uploadedSceneMaps = new Set();
@@ -118,6 +120,7 @@ let chatRoomId = null;
 let chatRevision = 0;
 let roomMessages = [];
 let chatLoading = null;
+let diceFeed = { room: null, viewer: null, seen: new Set() };
 let editingTokenId = null;
 let tokenDialogSession = 0;
 let activeCampaign = null;
@@ -202,6 +205,7 @@ const board = createBoard({
 const dice = setupDice({
   panel: $('dice-panel'),
   onRoll: postDiceRoll,
+  onPlayerColor: setMyPlayerColor,
   onChange: (history) => {
     state[rollHistoryKey] = history;
     markChanged({ [rollHistoryKey]: history });
@@ -467,6 +471,10 @@ function updateRoomPlayer(packet) {
   const previousPlayer = onlinePlayerId;
   namedVisionViewer = Boolean(packet.playerName);
   onlinePlayerId = namedVisionViewer ? packet.playerId ?? onlinePlayerId : null;
+  if (previousPlayer !== onlinePlayerId || packet.revision >= onlineColorRevision) {
+    onlinePlayerColor = packet.playerColor ?? null;
+    onlineColorRevision = packet.revision;
+  }
   if (previousPlayer !== onlinePlayerId) {
     roomMessages = [];
     chatRevision = 0;
@@ -542,7 +550,11 @@ function requestOnlinePull() {
 
 function watchMoves(room, config) {
   if (!config || realtimeUpdates?.room === room) return;
-  const close = subscribeToMoves(config, () => { if (onlineRoom === room) requestOnlinePull(); });
+  const close = subscribeToMoves(config, (chatChanged) => {
+    if (onlineRoom !== room) return;
+    if (chatChanged && (dice.animationsEnabled() || activeTab === 'chat' || activeTab === 'dice')) void refreshChat(room);
+    requestOnlinePull();
+  });
   if (close) realtimeUpdates = { room, close };
 }
 
@@ -560,9 +572,14 @@ async function receiveOnline(packet, stillCurrent) {
     const { hp, maxHp, initiative, turnRound, conditions, partyMemberId, characterId } = local;
     return { hp, maxHp, initiative, turnRound, conditions, partyMemberId, characterId, ...parseTokenCombat(local), ...token };
   }) : remote.tokens;
+  const colors = new Map((packet.playerColors ?? []).map(({ id, color }) => [id, color]));
+  const roster = state.players;
+  const players = isGM && roster.some(({ id, color }) => colors.has(id) && (color ?? null) !== colors.get(id))
+    ? roster.map((player) => colors.has(player.id) ? { ...player, color: colors.get(player.id) } : player)
+    : roster;
   const table = isGM
     ? {
-      ...snapshot(), tokens, characters: remote.characters ?? state.characters,
+      ...snapshot(), tokens, players, characters: remote.characters ?? state.characters,
       movementPaused: remote.movementPaused ?? state.movementPaused,
       initialView: remote.initialView === undefined ? state.initialView : remote.initialView,
       sceneScale: remote.sceneScale ?? state.sceneScale,
@@ -590,6 +607,7 @@ async function receiveOnline(packet, stillCurrent) {
       movementPaused: table.movementPaused,
       sceneScale: table.sceneScale,
       annotations: table.annotations, regions: table.regions,
+      ...(players !== roster && { players }),
     }))
       .catch(() => saveStatus('Save unavailable', 'error'));
     await writeQueue;
@@ -656,6 +674,8 @@ async function pullOnline() {
       && !pendingCharacterWrites && !pendingPlayerMoves && localChange === changeCount;
     if (room === onlineRoom) watchMoves(room, packet.realtime);
     if (!packet.unchanged && stillCurrent() && await receiveOnline(packet, stillCurrent)) onlineRevision = packet.revision;
+    if (room === onlineRoom && dice.animationsEnabled() && (diceFeed.room !== room || diceFeed.viewer !== chatAuthorId()
+      || (packet.lastVisibleRoll && !diceFeed.seen.has(packet.lastVisibleRoll)))) void refreshChat(room);
     if (room === onlineRoom) showOnline('Live');
   } catch (error) {
     if (room !== onlineRoom) return;
@@ -718,6 +738,7 @@ async function startOnline() {
     updateOnlineControls();
     showOnline('Live');
     renderTableChat();
+    if (dice.animationsEnabled()) void refreshChat(room);
     scheduleOnlinePull();
   } catch (error) {
     void liveApi.end(room).catch(() => {});
@@ -773,6 +794,7 @@ async function joinOnline(room) {
     showOnline('Live');
     workspace.inert = false;
     watchMoves(room, packet.realtime);
+    if (dice.animationsEnabled()) void refreshChat(room);
     scheduleOnlinePull();
   } catch (error) {
     onlineRoom = null;
@@ -857,7 +879,7 @@ function renderBoard() {
   };
   const tokens = isGM && !previewVision ? state.tokens : tokensInView();
   board.render({ ...state, grid: currentGrid(), visionFrame,
-    tokens: tokens.map((token) => ({ ...token, movable: !previewVision && canMoveToken(token),
+    tokens: tokens.map((token) => ({ ...token, color: tokenDisplayColor(token), movable: !previewVision && canMoveToken(token),
       aura: previewVision && token.aura?.visibility === 'gm' ? null : token.aura })) });
 }
 
@@ -1003,6 +1025,10 @@ function currentChatMessages() {
 function renderTableChat(roomStatus) {
   const messages = currentChatMessages();
   const viewer = chatAuthorId();
+  const owned = isGM ? [] : state.tokens.filter((token) => token.playerMovable);
+  const token = owned.find((item) => item.characterId) ?? owned[0];
+  const fallbackColor = token ? colorForInput(token.color) : isGM ? '#bfa5ff' : '#77d7be';
+  dice.setColorContext(onlinePlayerColor, fallbackColor, Boolean(onlineGuest && onlineRoom && viewer));
   const speakerChoices = canPostChat() ? state.characters.filter(({ ownerId }) => viewer === 'gm' || ownerId === viewer)
     .map(({ id, fields }) => ({ id, name: fields.name })) : [];
   chat.render(messages, {
@@ -1013,6 +1039,28 @@ function renderTableChat(roomStatus) {
       : !canPostChat() && onlineGuest ? 'Spectator chat is view-only.' : ''),
   });
   dice.setSharedRolls(messages, Boolean(onlineRoom));
+}
+
+async function setMyPlayerColor(value) {
+  const room = onlineRoom;
+  const playerId = onlinePlayerId;
+  if (!onlineGuest || !room || !playerId) throw new Error('Join a live room as a named player to set your color.');
+  const { color, revision } = await liveApi.setPlayerColor(room, value);
+  if (onlineRoom !== room || onlinePlayerId !== playerId) return;
+  if (revision >= onlineColorRevision) {
+    onlinePlayerColor = color;
+    onlineColorRevision = revision;
+  }
+  render();
+  requestOnlinePull();
+}
+
+function showNewLiveRoll(room, viewer, entries) {
+  const rolls = entries.filter((entry) => entry.kind === 'roll' && !entry.hidden && entry.result);
+  const sameViewer = diceFeed.room === room && diceFeed.viewer === viewer;
+  const incoming = sameViewer && rolls.findLast((entry) => entry.authorId !== viewer && !diceFeed.seen.has(entry.id));
+  diceFeed = { room, viewer, seen: new Set(rolls.map(({ id }) => id)) };
+  if (incoming) dice.animate(incoming.result, incoming.authorName);
 }
 
 async function refreshChat(room) {
@@ -1026,6 +1074,7 @@ async function refreshChat(room) {
     if (Array.isArray(result.messages) && result.revision >= chatRevision) {
       roomMessages = result.messages;
       chatRevision = result.revision;
+      showNewLiveRoll(room, viewer, result.messages);
       renderTableChat();
     }
   } catch (error) {
@@ -1077,7 +1126,7 @@ async function postChat(input) {
 async function postDiceRoll(expression, mode, label) {
   if (!canPostChat()) return evaluateRoll(expression, { mode });
   const audience = $('dice-audience').value;
-  const entry = await postChat({ kind: 'roll', audience, expression, mode, label });
+  const entry = await postChat({ kind: 'roll', audience, expression, mode, label, diceColor: dice.color() });
   return entry?.hidden ? null : entry?.result;
 }
 
@@ -1468,6 +1517,12 @@ function canMoveToken(token) {
     && (isGM || (onlineGuest && onlineRoom && !token.gmOnly && token.playerMovable)));
 }
 
+function tokenDisplayColor(token) {
+  if (onlineGuest) return token.playerMovable ? onlinePlayerColor ?? token.color : token.color;
+  const controller = tokenControllerId(token, state.characters);
+  return state.players.find(({ id }) => id === controller)?.color ?? token.color;
+}
+
 function renderTokens() {
   const list = $('token-list');
   const tokens = visibleTokens();
@@ -1492,7 +1547,7 @@ function renderTokens() {
       tokenButtons.set(token.id, row);
     }
     row.button.setAttribute('aria-pressed', String(token.id === state.selectedTokenId));
-    row.avatar.style.setProperty('--token-color', token.color);
+    row.avatar.style.setProperty('--token-color', tokenDisplayColor(token));
     row.name.textContent = token.name;
     const size = token.size === 1 ? '1 square' : `${token.size === 0.5 ? '½' : token.size} squares`;
     const controllerId = tokenControllerId(token, state.characters);

@@ -1,8 +1,9 @@
-import { evaluateRoll } from '../supabase/functions/tablewild-live/dice-engine.js';
+import { evaluateRoll, normalizePlayerColor } from '../supabase/functions/tablewild-live/dice-engine.js';
+import { setupDiceTray } from './dice-tray.js';
 export { evaluateRoll };
 
 const HISTORY_LIMIT = 40;
-export function setupDice({ panel, onChange, onRoll, initialHistory = [] }) {
+export function setupDice({ panel, onChange, onRoll, onPlayerColor, initialHistory = [] }) {
   const form = panel.querySelector("#dice-form");
   const input = panel.querySelector("#dice-expression");
   const error = panel.querySelector("#dice-error");
@@ -14,9 +15,60 @@ export function setupDice({ panel, onChange, onRoll, initialHistory = [] }) {
   const total = latest.querySelector("#dice-total");
   const detail = latest.querySelector("#dice-detail");
   const modeButtons = Array.from(panel.querySelectorAll("#dice-mode [data-roll-mode]"));
+  const tray = setupDiceTray(panel.ownerDocument.getElementById('dice-tray'));
+  const motion = panel.querySelector('#dice-animation');
+  const colorControls = panel.querySelector('#player-color-controls');
+  const picker = panel.querySelector('#dice-color');
+  const resetColor = panel.querySelector('#dice-color-reset');
+  const colorStatus = panel.querySelector('#player-color-status');
+  let preferredColor = null;
+  let effectiveColor = '#bfa5ff';
+  let savingColor = false;
   let history = initialHistory.slice(0, HISTORY_LIMIT);
   let sharedSignature = '';
   let mode = "normal";
+
+  try { motion.checked = localStorage.getItem('tablewild-3d-dice') !== 'off'; }
+  catch { motion.checked = true; }
+
+  motion.addEventListener('change', () => {
+    try { localStorage.setItem('tablewild-3d-dice', motion.checked ? 'on' : 'off'); } catch {}
+    if (!motion.checked) tray.hide();
+  });
+
+  function updateColorPicker() {
+    if (!savingColor) picker.value = effectiveColor;
+    picker.disabled = savingColor;
+    resetColor.disabled = savingColor || !preferredColor;
+  }
+
+  async function applyColor(next) {
+    if (savingColor || colorControls.hidden) return;
+    savingColor = true;
+    updateColorPicker();
+    try {
+      await onPlayerColor(next);
+      colorStatus.textContent = next ? 'Player color saved.' : 'Using your token’s original color.';
+    } catch (failure) { colorStatus.textContent = failure.message; }
+    finally { savingColor = false; updateColorPicker(); }
+  }
+
+  picker.addEventListener('change', () => void applyColor(picker.value));
+  resetColor.addEventListener('click', () => void applyColor(null));
+
+  function setColorContext(preferred, fallback, editable) {
+    const nextPreferred = normalizePlayerColor(preferred);
+    const nextColor = nextPreferred ?? normalizePlayerColor(fallback) ?? '#bfa5ff';
+    if (colorControls.hidden === !editable && nextPreferred === preferredColor && nextColor === effectiveColor) return;
+    preferredColor = nextPreferred;
+    effectiveColor = nextColor;
+    colorControls.hidden = !editable;
+    updateColorPicker();
+  }
+
+  function animate(result, name) {
+    if (motion.checked) tray.play(result, name);
+  }
 
   function makeElement(tag, className, value) {
     const element = panel.ownerDocument.createElement(tag);
@@ -74,6 +126,7 @@ export function setupDice({ panel, onChange, onRoll, initialHistory = [] }) {
     history = [{ ...result, timestamp: Date.now() }, ...history].slice(0, HISTORY_LIMIT);
     render();
     onChange?.(history);
+    animate({ ...result, color: result.color ?? effectiveColor });
     return result;
   }
 
@@ -137,5 +190,6 @@ export function setupDice({ panel, onChange, onRoll, initialHistory = [] }) {
   updateMode();
   showError();
   render();
-  return { setHistory, setSharedRolls, roll };
+  return { setHistory, setSharedRolls, setColorContext, animate, roll,
+    color: () => effectiveColor, animationsEnabled: () => motion.checked };
 }

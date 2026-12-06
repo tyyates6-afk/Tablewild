@@ -73,11 +73,15 @@ export function subscribeToMoves(config, onChange) {
   let socket, reconnect, notification;
   let retryDelay = 1000;
   let stopped = false;
+  let chatChanged = false;
 
-  function notify() {
+  function notify(event) {
+    chatChanged ||= event === 'chat-changed';
     notification ??= setTimeout(() => {
       notification = null;
-      if (!stopped) onChange();
+      const hasChat = chatChanged;
+      chatChanged = false;
+      if (!stopped) onChange(hasChat);
     }, 40);
   }
 
@@ -120,7 +124,9 @@ export function subscribeToMoves(config, onChange) {
         }, 20000);
         notify();
       }
-      if (joined && message.event === 'broadcast' && ['token-moved', 'combat-changed', 'chat-changed'].includes(message.payload?.event)) notify();
+      const change = message.payload?.event;
+      if (joined && message.event === 'broadcast'
+        && ['token-moved', 'combat-changed', 'chat-changed', 'player-color-changed'].includes(change)) notify(change);
     });
     connection.addEventListener('close', () => {
       clearTimeout(joinTimeout);
@@ -141,7 +147,7 @@ export function subscribeToMoves(config, onChange) {
 export const liveApi = {
   create: (room, name, state) => request(room, 'create', { method: 'POST', data: { name, state, inviteKey: room.inviteKey } }),
   invite: (room, player, inviteKey) => request(room, 'invite', {
-    method: 'POST', data: { playerId: player.id, name: player.name, inviteKey },
+    method: 'POST', data: { playerId: player.id, name: player.name, inviteKey, color: player.color },
   }),
   inviteFriend: (room, friendId, player) => request(room, 'invite-friend', {
     method: 'POST', signedIn: true, data: { friendId, player },
@@ -149,6 +155,7 @@ export const liveApi = {
   friendInvitations: () => request(null, 'friend-invitations', { signedIn: true }),
   state: (room, after = 0, viewer = undefined) => request(room, 'state', { query: viewer === undefined ? { after } : { after, viewer } }),
   claimPlayer: (room, accessToken) => request(room, 'claim-player', { method: 'POST', accessToken }),
+  setPlayerColor: (room, color) => request(room, 'player-color', { method: 'POST', data: { color } }),
   chat: (room) => request(room, 'chat'),
   postChat: (room, entry) => request(room, 'chat', { method: 'POST', data: entry }),
   call: (room, session) => request(room, 'call', { query: { session } }),

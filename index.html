@@ -346,6 +346,15 @@
           <strong id="dice-total">—</strong>
           <span id="dice-detail">Choose a die to roll</span>
         </div>
+        <div class="dice-appearance">
+          <label class="check-line"><input id="dice-animation" type="checkbox" checked> 3D dice</label>
+          <div class="player-color-controls" id="player-color-controls" hidden>
+            <label class="dice-color-label">Player color <input id="dice-color" type="color" value="#bfa5ff" aria-describedby="player-color-help"></label>
+            <button class="button quiet compact" id="dice-color-reset" type="button" disabled>Reset color</button>
+            <p class="field-help" id="player-color-help">Applies to your dice and controlled tokens.</p>
+            <p class="field-help" id="player-color-status" role="status"></p>
+          </div>
+        </div>
         <div id="macros-mount"></div>
         <div class="section-heading"><h3>Roll history</h3><button type="button" id="dice-clear" class="button quiet compact">Clear</button></div>
         <ol id="dice-history" class="dice-history"></ol>
@@ -529,6 +538,10 @@
       <button class="button" id="phone-controls" type="button" aria-controls="tabletop-controls" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-die"/></svg>Table tools</button>
     </nav>
     <div id="floating-windows"></div>
+    <div id="dice-tray" class="dice-tray" aria-hidden="true" hidden>
+      <canvas></canvas>
+      <output></output>
+    </div>
   </main>
 
   <template id="handout-window-template">

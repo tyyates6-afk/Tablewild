@@ -1,0 +1,236 @@
+const defaultColor = '#bfa5ff';
+const phi = (1 + Math.sqrt(5)) / 2;
+const supported = new Set([4, 6, 8, 10, 12, 20]);
+const meshes = new Map();
+const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
+const subtract = (a, b) => a.map((value, i) => value - b[i]);
+const cross = ([x, y, z], [a, b, c]) => [y * c - z * b, z * a - x * c, x * b - y * a];
+
+function unit(vector) {
+  const length = Math.hypot(...vector);
+  return length < 1e-8 ? [0, 0, 0] : vector.map((value) => value / length);
+}
+
+function verticesFor(sides) {
+  const shape = [];
+  const signs = [-1, 1];
+  if (sides === 4) return [[1, 1, 1], [-1, -1, 1], [-1, 1, -1], [1, -1, -1]];
+  if (sides === 8) return [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  if (sides === 10) {
+    const pole = 1.16;
+    const cosine = Math.cos(Math.PI / 5);
+    const height = pole * (1 - cosine) / (1 + cosine);
+    for (let i = 0; i < 10; i += 1) {
+      const angle = i * Math.PI / 5;
+      shape.push([Math.cos(angle), Math.sin(angle), i % 2 ? height : -height]);
+    }
+    return [...shape, [0, 0, pole], [0, 0, -pole]];
+  }
+  if (sides === 6 || sides === 12) {
+    for (const x of signs) for (const y of signs) for (const z of signs) shape.push([x, y, z]);
+  }
+  if (sides === 12 || sides === 20) {
+    const small = sides === 12 ? 1 / phi : 1;
+    for (const x of signs) for (const y of signs) {
+      const pair = sides === 12 ? [phi * x, small * y] : [small * x, phi * y];
+      shape.push([0, ...pair], [pair[1], 0, pair[0]], [...pair, 0]);
+    }
+  }
+  return shape;
+}
+
+function meshFor(sides) {
+  if (meshes.has(sides)) return meshes.get(sides);
+  const raw = verticesFor(sides);
+  const radius = Math.max(...raw.map(vertex => Math.hypot(...vertex)));
+  const points = raw.map(vertex => vertex.map(value => value / radius));
+  const faces = new Map();
+  // Locate each supporting plane of the convex solid and sort its vertices around the center.
+  for (let i = 0; i < points.length - 2; i += 1) for (let j = i + 1; j < points.length - 1; j += 1) {
+    for (let k = j + 1; k < points.length; k += 1) {
+      let normal = unit(cross(subtract(points[j], points[i]), subtract(points[k], points[i])));
+      if (!Math.hypot(...normal)) continue;
+      const distances = points.map(point => dot(normal, subtract(point, points[i])));
+      if (Math.max(...distances) > 1e-6 && Math.min(...distances) < -1e-6) continue;
+      if (dot(normal, points[i]) < 0) normal = normal.map(value => -value);
+      const ids = distances.flatMap((distance, index) => Math.abs(distance) < 1e-6 ? [index] : []);
+      const key = ids.join(',');
+      if (faces.has(key)) continue;
+      const center = normal.map((_, axis) => ids.reduce((sum, id) => sum + points[id][axis], 0) / ids.length);
+      const horizontal = unit(subtract(points[ids[0]], center));
+      const vertical = cross(normal, horizontal);
+      const angle = (id) => {
+        const vector = subtract(points[id], center);
+        return Math.atan2(dot(vector, vertical), dot(vector, horizontal));
+      };
+      ids.sort((a, b) => angle(a) - angle(b));
+      faces.set(key, { ids, normal, horizontal, vertical });
+    }
+  }
+  const mesh = { points, faces: [...faces.values()] };
+  meshes.set(sides, mesh);
+  return mesh;
+}
+
+function makeDie(sides, face, labels, kept) {
+  const mesh = meshFor(sides);
+  const surface = mesh.faces[face];
+  const align = vector => [dot(vector, surface.horizontal), dot(vector, surface.vertical), dot(vector, surface.normal)];
+  return {
+    points: mesh.points.map(align),
+    faces: mesh.faces.map(({ ids, normal }, index) => ({ ids, normal: align(normal), label: labels[index], result: index === face })),
+    kept,
+    spin: Array.from({ length: 3 }, () => (Math.random() < 0.5 ? 1 : -1) * (6 + Math.random() * 10)),
+  };
+}
+
+function visualDice(roll, limit) {
+  const result = [];
+  let omitted = Math.max(0, (roll.diceCount || 0) - (roll.dice?.length || 0));
+  for (const die of roll.dice ?? []) {
+    const { sides, value, kept } = die ?? {};
+    if (!Number.isInteger(sides) || !Number.isInteger(value) || value < 1 || value > sides) continue;
+    if (sides === 100 && result.length + 2 <= limit) {
+      const percentile = value % 100;
+      result.push(makeDie(10, Math.floor(percentile / 10), ['00','10','20','30','40','50','60','70','80','90'], kept),
+        makeDie(10, percentile % 10, ['0','1','2','3','4','5','6','7','8','9'], kept));
+    } else if (result.length < limit && sides !== 100) {
+      if (supported.has(sides)) result.push(makeDie(sides, value - 1, Array.from({ length: sides }, (_, index) => String(index + 1)), kept));
+      else result.push(makeDie(6, 0, [String(value), 'd' + sides], kept));
+    } else omitted += 1;
+  }
+  return { result, omitted };
+}
+
+function colorAt(color, shade) {
+  const rgb = [1, 3, 5].map(offset => Number.parseInt(color.slice(offset, offset + 2), 16));
+  return 'rgb(' + rgb.map(component => Math.round(shade < 0 ? component * (1 + shade) : component + (255 - component) * shade)).join(',') + ')';
+}
+
+function rotation(angles) {
+  const [cx, cy, cz] = angles.map(Math.cos);
+  const [sx, sy, sz] = angles.map(Math.sin);
+  return ([a, b, c]) => {
+    const horizontal = a * cy + (b * sx + c * cx) * sy;
+    const vertical = b * cx - c * sx;
+    return [horizontal * cz - vertical * sz, horizontal * sz + vertical * cz, -a * sy + (b * sx + c * cx) * cy];
+  };
+}
+
+function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled }) {
+  const transform = rotation;
+  const vertices = die.points.map(transform);
+  const projected = vertices.map(([a, b, z]) => {
+    const perspective = (4.4 / (4.4 - z)) * radius;
+    return [x + a * perspective, y - height - b * perspective];
+  });
+  ctx.globalAlpha = die.kept === false && settled ? 0.48 : 1;
+  ctx.beginPath();
+  ctx.ellipse(x + 4, y + radius * 0.72, radius * (0.86 - height / 450), radius * 0.3, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(5, 3, 10, 0.55)';
+  ctx.fill();
+  for (const face of die.faces) {
+    const normal = transform(face.normal);
+    const center = [0, 1, 2].map(axis => face.ids.reduce((sum, id) => sum + vertices[id][axis], 0) / face.ids.length);
+    if (dot(normal, [-center[0], -center[1], 4.4 - center[2]]) <= 0) continue;
+    const polygon = face.ids.map(id => projected[id]);
+    ctx.beginPath();
+    for (const [i, point] of polygon.entries()) {
+      if (i === 0) ctx.moveTo(...point);
+      else ctx.lineTo(...point);
+    }
+    ctx.closePath();
+    const light = Math.max(0, dot(normal, [-0.42, 0.61, 0.67]));
+    const tint = -0.67 + 0.63 * light + (settled && face.result ? 0.08 : 0);
+    const gradient = ctx.createLinearGradient(x - radius, y - height - radius, x + radius, y - height + radius);
+    gradient.addColorStop(0, colorAt(color, tint + 0.17));
+    gradient.addColorStop(1, colorAt(color, tint - 0.07));
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.lineWidth = Math.max(1, radius * 0.025);
+    ctx.strokeStyle = colorAt(color, -0.47);
+    ctx.stroke();
+
+    if (normal[2] < 0.35 || !face.label || (settled && !face.result)) continue;
+    const faceX = polygon.reduce((sum, point) => sum + point[0], 0) / polygon.length;
+    const faceY = polygon.reduce((sum, point) => sum + point[1], 0) / polygon.length;
+    const span = Math.min(Math.max(...polygon.map(p => p[0])) - Math.min(...polygon.map(p => p[0])),
+      Math.max(...polygon.map(p => p[1])) - Math.min(...polygon.map(p => p[1])));
+    ctx.font = '700 ' + Math.max(8, Math.min(span * 0.56, radius * 0.64)) + 'px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.strokeStyle = 'rgba(16, 10, 23, 0.92)';
+    ctx.lineWidth = 2;
+    ctx.strokeText(face.label, faceX, faceY, span * 0.73);
+    ctx.fillStyle = '#fff5ec';
+    ctx.fillText(face.label, faceX, faceY, span * 0.73);
+  }
+  ctx.globalAlpha = 1;
+}
+
+export function setupDiceTray(element) {
+  const canvas = element.querySelector('canvas');
+  const text = element.querySelector('output');
+  let request, dismiss, number = 0;
+  let context;
+
+  function hide() {
+    number += 1;
+    cancelAnimationFrame(request);
+    clearTimeout(dismiss);
+    element.hidden = true;
+  }
+
+  function play(roll, name = '') {
+    if (!Array.isArray(roll?.dice) || !roll.dice.length) return;
+    context ??= canvas.getContext('2d');
+    if (!context) return;
+    hide();
+    element.hidden = false;
+    const serial = number;
+    const { width, height } = canvas.getBoundingClientRect();
+    if (!width || !height) { hide(); return; }
+    const compact = width < 430;
+    const { result, omitted } = visualDice(roll, compact ? 8 : 12);
+    if (!result.length) { hide(); return; }
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    const color = /^#[\da-f]{6}$/i.test(roll.color) ? roll.color : defaultColor;
+    element.style.setProperty('--dice-roll-color', color);
+    text.value = '';
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const duration = reduced || document.hidden ? 0 : 1020;
+    const started = performance.now();
+    const columns = Math.min(result.length, compact ? 4 : 6);
+    const rows = Math.ceil(result.length / columns);
+    const radius = Math.min(compact ? 54 : 74, width / (columns * 2.65), height / (rows * 2.7));
+
+    function frame(now) {
+      if (serial !== number) return;
+      const time = duration ? Math.min(1, (now - started) / duration) : 1;
+      const remaining = (1 - time) ** 2;
+      context.clearRect(0, 0, width, height);
+      result.forEach((die, i) => {
+        const row = Math.floor(i / columns);
+        const column = i % columns;
+        const inRow = Math.min(columns, result.length - row * columns);
+        const x = width / 2 + (column - (inRow - 1) / 2) * radius * 2.44 - remaining * width * 0.27;
+        const y = height / 2 + (row - (rows - 1) / 2) * radius * 2.32;
+        const bounce = radius * Math.abs(Math.sin(time * Math.PI * 3.6)) * remaining;
+        const angles = [0.19 + die.spin[0] * remaining, -0.24 + die.spin[1] * remaining, (i % 3 - 1) * 0.12 + die.spin[2] * remaining];
+        drawDie(context, die, { x, y, radius, height: bounce, rotation: rotation(angles), color, settled: time === 1 });
+      });
+      if (time < 1) request = requestAnimationFrame(frame);
+      else {
+        text.value = [name, String(roll.total), omitted ? '+' + omitted + ' more ' + (omitted === 1 ? 'die' : 'dice') : ''].filter(Boolean).join(' · ');
+        dismiss = setTimeout(hide, 2300);
+      }
+    }
+    if (duration) request = requestAnimationFrame(frame);
+    else frame(started);
+  }
+
+  return { play, hide };
+}

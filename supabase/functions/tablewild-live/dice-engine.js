@@ -3,8 +3,13 @@ const SIDE_LIMIT = 1000;
 const MODIFIER_LIMIT = 100000;
 const EXPRESSION_LIMIT = 140;
 const EXTRA_ROLL_LIMIT = 100;
+const ANIMATION_DICE_LIMIT = 12;
 const ROLL_MODES = new Set(["normal", "advantage", "disadvantage"]);
 const SYNTAX_ERROR = "Enter dice notation such as 2d6 + 3 or d20 + d4.";
+
+export function normalizePlayerColor(value) {
+  return typeof value === 'string' && /^#[\da-f]{6}$/i.test(value) ? value.toLowerCase() : null;
+}
 
 function parseExpression(input) {
   const expression = String(input ?? "").trim();
@@ -82,6 +87,16 @@ export function evaluateRoll(input, { mode = "normal", random = Math.random } = 
   const rollDie = sides => 1 + Math.min(sides - 1, Math.max(0, Math.floor(random() * sides)));
   let total = 0;
   let extra = 0;
+  let diceCount = 0;
+  const dice = [];
+
+  function record(sides, values, kept) {
+    diceCount += values.length;
+    for (const value of values) {
+      if (dice.length >= ANIMATION_DICE_LIMIT) break;
+      dice.push({ sides, value, kept });
+    }
+  }
 
   function rollExtra(sides) {
     if (++extra > EXTRA_ROLL_LIMIT) throw new Error('This pool exceeded the reroll and explosion limit.');
@@ -92,6 +107,7 @@ export function evaluateRoll(input, { mode = "normal", random = Math.random } = 
     const { reroll, explode, selection } = term.rules;
     const dice = Array.from({ length: term.count }, () => {
       const figures = [];
+      const faces = [];
       function applyReroll(value) {
         while (reroll && value === reroll.amount) {
           figures.push(`${value}→`);
@@ -104,11 +120,13 @@ export function evaluateRoll(input, { mode = "normal", random = Math.random } = 
       let subtotal = 0;
       while (explode && value === term.sides) {
         figures.push(`${value}!+`);
+        faces.push(value);
         subtotal += value;
         value = applyReroll(rollExtra(term.sides));
       }
       figures.push(String(value));
-      return { total: subtotal + value, text: figures.join(''), kept: true };
+      faces.push(value);
+      return { total: subtotal + value, text: figures.join(''), kept: true, faces };
     });
     if (selection) {
       const sorted = [...dice].sort((a, b) => (selection.high ? b.total - a.total : a.total - b.total));
@@ -128,15 +146,18 @@ export function evaluateRoll(input, { mode = "normal", random = Math.random } = 
     if (appliedMode !== "normal") {
       const rolls = [rollDie(term.sides), rollDie(term.sides)];
       const kept = appliedMode === "advantage" ? Math.max(...rolls) : Math.min(...rolls);
+      const keptIndex = rolls.indexOf(kept);
+      rolls.forEach((value, index) => record(term.sides, [value], index === keptIndex));
       total += kept;
       return `${prefix}${term.notation} [${rolls.join(", ")}] (kept ${kept})`;
     }
 
     const rolls = rollPool(term);
+    for (const die of rolls) record(term.sides, die.faces, die.kept);
     total += term.sign * rolls.reduce((sum, die) => sum + (die.kept ? die.total : 0), 0);
     return `${prefix}${term.notation} [${rolls.map((die) => die.kept ? die.text : `(${die.text} dropped)`).join(", ")}]`;
   }).join("");
 
-  return { expression, total, detail, mode: appliedMode };
+  return { expression, total, detail, mode: appliedMode, dice, diceCount };
 }
 

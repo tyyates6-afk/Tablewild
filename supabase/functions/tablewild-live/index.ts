@@ -2,7 +2,8 @@ import { characterByteLimit, parseCharacters, tokenControllerId } from './charac
 import { hiddenGridCellLimit, parseHiddenGridCells } from './grid-shape.js';
 import { crossesWall, defaultVision, parseVision, visiblePoint } from './scene-vision.js';
 import { jukeboxForPlayer, parseJukebox } from './jukebox-data.js';
-import { applyChatReaction, chatForViewer, chatLimit, chatSpeaker, makeChatEntry } from './chat-data.js';
+import { applyChatReaction, chatForViewer, chatLimit, chatSpeaker, latestVisibleRollId, makeChatEntry } from './chat-data.js';
+import { normalizePlayerColor } from './dice-engine.js';
 import { annotationsForPlayer, parseAnnotations } from './annotations-data.js';
 import { parseRegions, regionsForPlayer } from './regions-data.js';
 import { callSessionId, callView, changeCall } from './call-data.js';
@@ -277,13 +278,15 @@ function projected(state, room) {
   const characterIds = new Set(characters.map(({ id }) => id));
   const publicTokens = state.tokens.filter((token) => !token.gmOnly);
   const controllers = new Map(publicTokens.map((token) => [token.id, tokenControllerId(token, state.characters)]));
+  const colors = new Map(room.player_invites.map(({ id, color }) => [id, normalizePlayerColor(color)]));
   const origins = publicTokens.filter(({ id }) => room.player ? controllers.get(id) === room.player.id : Boolean(controllers.get(id)));
   const visibleIds = new Set(origins.map(({ id }) => id));
   const vision = state.vision ?? defaultVision;
   const tokens = publicTokens.filter((token) => visibleIds.has(token.id) || visiblePoint(vision, state.grid.size, origins, token)).map((token) => {
     const { controllerId, characterId, partyMemberId, aura, ...visible } = token;
     const activeController = controllers.get(token.id);
-    return { ...visible, partyVision: Boolean(activeController), playerMovable: Boolean(room.player && activeController === room.player.id),
+    return { ...visible, color: colors.get(activeController) ?? visible.color,
+      partyVision: Boolean(activeController), playerMovable: Boolean(room.player && activeController === room.player.id),
       ...(aura?.visibility === 'players' && { aura }),
       ...(characterIds.has(characterId) && { characterId }) };
   });
@@ -361,7 +364,7 @@ async function roomChat(request, room, authorize) {
     }
     try {
       if (!entry || input?.kind !== 'roll') {
-        entry = makeChatEntry(input, { id: viewer, name: actor.player?.name ?? 'GM' }, (target) =>
+        entry = makeChatEntry(input, { id: viewer, name: actor.player?.name ?? 'GM', color: actor.player?.color }, (target) =>
           viewer === 'gm' ? actor.player_invites.some(({ id }) => id === target) : target === 'gm',
         (speakerId) => chatSpeaker(state.characters, speakerId, viewer));
       }
@@ -378,7 +381,7 @@ async function roomChat(request, room, authorize) {
 }
 
 async function registerInvite(request, room, authorize) {
-  const { playerId, name, inviteKey } = await readJson(request) ?? {};
+  const { playerId, name, inviteKey, color } = await readJson(request) ?? {};
   if (typeof playerId !== 'string' || !uuid.test(playerId) || typeof name !== 'string'
     || !name.trim() || name.trim().length > 60 || !keyFormat.test(inviteKey ?? '')) {
     throw new RequestError(400, 'Enter a valid player name and invite.');
@@ -394,10 +397,29 @@ async function registerInvite(request, room, authorize) {
     }
     const previous = invites.find((invite) => invite.id === id);
     if (previous?.hash === hash && previous.name === playerName) return json({ ready: true });
-    const next = [...invites.filter((invite) => invite.id !== id), { ...previous, id, name: playerName, hash }];
+    const next = [...invites.filter((invite) => invite.id !== id),
+      { color: normalizePlayerColor(color), ...previous, id, name: playerName, hash }];
     if (await update(room.id, record.revision, { player_invites: next })) return json({ ready: true });
   }
   throw new RequestError(409, 'The room is busy. Try copying the invite again.');
+}
+
+async function changePlayerColor(request, room, authorize) {
+  const { color } = await readJson(request, 1024) ?? {};
+  const selected = normalizePlayerColor(color);
+  if (color !== null && !selected) throw new RequestError(400, 'Choose a valid player color.');
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (attempt > 0) room = await authorize();
+    if (!room.player) throw new RequestError(403, 'Join as a named player to choose your color.');
+    if ((room.player.color ?? null) === selected) return json({ color: selected, revision: room.revision });
+    const invites = room.player_invites.map((invite) => invite.id === room.player.id ? { ...invite, color: selected } : invite);
+    const revision = await update(room.id, room.revision, { player_invites: invites });
+    if (revision) {
+      signalRoomUpdate(room, 'player-color-changed');
+      return json({ color: selected, revision });
+    }
+  }
+  throw new RequestError(409, 'The room is busy. Try setting your color again.');
 }
 
 async function claimPlayer(room, authorize, accountId) {
@@ -448,7 +470,8 @@ async function sendFriendInvite(request, room, authorize, accountId) {
     }
     const slot = { id: previous?.id ?? slotId, name: player?.name.trim() ?? previous?.name ?? handles.get(recipient) };
     if (previous?.friendInvite && previous.name === slot.name) return json({ player: slot });
-    const next = { ...previous, ...slot, accountId: recipient, friendInvite: true, inviter: handles.get(sender) };
+    const next = { color: normalizePlayerColor(player?.color), ...previous, ...slot,
+      accountId: recipient, friendInvite: true, inviter: handles.get(sender) };
     if (await update(room.id, room.revision, { player_invites: [...invites.filter(({ id }) => id !== slot.id), next] })) {
       return json({ player: slot });
     }
@@ -513,6 +536,7 @@ async function handle(request) {
   if (action === 'friend-invitations' && request.method === 'GET') return friendInvitations(accountId);
   const authorize = () => authorizedRoom(id, rawKey, accountId);
   const room = await authorize();
+  if (action === 'player-color' && request.method === 'POST') return changePlayerColor(request, room, authorize);
   if (action === 'claim-player' && request.method === 'POST') return claimPlayer(room, authorize, accountId);
   if (action === 'chat' && ['GET', 'POST'].includes(request.method)) return roomChat(request, room, authorize);
   if (action === 'call' && ['GET', 'POST'].includes(request.method)) return roomCall(request, room, authorize, params.get('session'));
@@ -524,6 +548,9 @@ async function handle(request) {
     const { state, revision, room: actor } = await currentState(room, authorize);
     return json({ name: actor.name, playerName: actor.player?.name ?? null, playerId: actor.player?.id ?? null,
       canLinkAccount: Boolean(actor.player && !actor.player.accountId), revision, state: projected(state, actor),
+      lastVisibleRoll: latestVisibleRollId(state.chat, chatViewer(actor)),
+      ...(actor.player && { playerColor: normalizePlayerColor(actor.player.color) }),
+      ...(actor.role === 'gm' && { playerColors: actor.player_invites.map(({ id, color }) => ({ id, color: normalizePlayerColor(color) })) }),
       ...(authKey && { realtime: { topic: await roomUpdateTopic(actor), apiKey: authKey } }) });
   }
   if (action === 'ping' && request.method === 'POST') {

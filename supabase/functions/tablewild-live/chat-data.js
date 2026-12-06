@@ -1,4 +1,4 @@
-import { evaluateRoll } from './dice-engine.js';
+import { evaluateRoll, normalizePlayerColor } from './dice-engine.js';
 
 export const chatLimit = 150;
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
@@ -31,6 +31,8 @@ export function makeChatEntry(input, author, canWhisper, allowSpeaker = () => ''
     const result = evaluateRoll(input.expression, {
       mode: input.mode, random: () => crypto.getRandomValues(randomWord)[0] / 4294967296,
     });
+    const color = normalizePlayerColor(author.color) ?? normalizePlayerColor(input.diceColor);
+    if (color) result.color = color;
     const label = typeof input.label === 'string' ? input.label.trim().slice(0, 140) : '';
     return { ...entry, result, label };
   }
@@ -44,6 +46,11 @@ function canReadEntry(entry, viewerId) {
     || (entry.audience === 'self' && own)
     || (entry.audience === 'gm' && (own || viewerId === 'gm'))
     || (entry.audience === 'blind' && viewerId === 'gm');
+}
+
+export function latestVisibleRollId(entries, viewerId) {
+  return (entries ?? []).findLast((entry) => entry.kind === 'roll' && !entry.hidden
+    && canReadEntry(entry, viewerId))?.id ?? null;
 }
 
 export function applyChatReaction(entries, input, viewerId) {

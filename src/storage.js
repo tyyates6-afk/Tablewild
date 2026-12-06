@@ -1,4 +1,5 @@
 import { parseHandouts } from './handout-data.js';
+import { normalizePlayerColor } from '../supabase/functions/tablewild-live/dice-engine.js';
 import { parseAssets } from './campaign-assets.js';
 import { characterIdPattern, parseCharacters } from '../supabase/functions/tablewild-live/character-data.js';
 import { parseHiddenGridCells } from '../supabase/functions/tablewild-live/grid-shape.js';
@@ -355,7 +356,8 @@ function parsePlayers(players) {
     const name = typeof player?.name === 'string' ? player.name.trim() : '';
     if (!PLAYER_ID.test(id) || ids.has(id) || !name || name.length > 60) throw new Error('The table has an invalid player.');
     ids.add(id);
-    return { id, name };
+    const color = normalizePlayerColor(player.color);
+    return { id, name, ...(color && { color }) };
   });
 }
 

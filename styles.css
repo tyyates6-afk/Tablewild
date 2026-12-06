@@ -728,6 +728,39 @@ input[aria-invalid="true"] { border-color: var(--danger); }
 .roll-illustration { position: absolute; z-index: -1; width: 105px; height: 105px; top: 4px; right: -14px; color: #c0a3e14a; stroke-width: .6; transform: rotate(-13deg); }
 #dice-total { align-self: center; color: #f9f3fe; font-size: clamp(2rem, 3.5vw, 2.6rem); line-height: 1.08; font-weight: 750; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dice-latest.is-empty #dice-total { color: #d0b8e0; }
+.dice-appearance { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; }
+.dice-appearance .check-line { margin: 0; }
+.player-color-controls { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.player-color-controls p { flex-basis: 100%; }
+#player-color-status:empty { display: none; }
+.dice-color-label { display: inline-flex; align-items: center; gap: 6px; }
+.dice-color-label input { width: 38px; min-height: 32px; padding: 3px; }
+.dice-tray {
+  position: fixed;
+  left: 50%;
+  top: 48%;
+  translate: -50% -50%;
+  z-index: 90;
+  width: min(760px, calc(100% - 24px));
+  border: 1px solid color-mix(in srgb, var(--dice-roll-color, #bfa5ff) 38%, transparent);
+  border-radius: 20px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 65%, #3a3048ea, #191525f2 72%);
+  box-shadow: 0 24px 75px #0906109c, inset 0 0 24px #0805126b;
+  pointer-events: none;
+}
+.dice-tray canvas { width: 100%; height: clamp(125px, 32dvh, 260px); display: block; }
+.dice-tray output {
+  display: block;
+  min-height: 37px;
+  padding: 4px 12px 10px;
+  text-align: center;
+  color: #fff2e6;
+  font-weight: 730;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
 #dice-detail { align-self: end; min-width: 0; max-width: 100%; color: #d3c4e1; font-size: .8125rem; overflow-wrap: anywhere; }
 .dice-history { margin-top: 7px; }
 .dice-history-empty, .empty-tokens { padding: 11px 1px; color: var(--faint); font-size: .875rem; }
