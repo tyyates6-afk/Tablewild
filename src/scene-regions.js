@@ -22,7 +22,7 @@ export function setupSceneRegions({ root, isGM, onChange, onTool, getOwnedTokenP
     const node = document.createElement(tag); Object.assign(node, attrs); node.textContent = text; return node;
   };
   const panel = el('section', { className: 'scene-regions-panel' });
-  const heading = el('h3', {}, 'Scene regions'); panel.append(heading);
+  const heading = el('h2', {}, 'Scene regions'); panel.append(heading);
   const error = el('p', { role: 'alert', className: 'input-error' }); error.hidden = true; panel.append(error);
   const controls = el('div', { className: 'region-controls' }); panel.append(controls);
   const areaButton = el('button', { type: 'button', className: 'button compact' }, 'Draw area');

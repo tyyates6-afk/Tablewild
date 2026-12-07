@@ -15,6 +15,7 @@ import { movementRestriction, parseTokenCombat } from '../supabase/functions/tab
 import { applyChatReaction, chatForViewer, chatLimit, chatSpeaker, makeChatEntry } from '../supabase/functions/tablewild-live/chat-data.js';
 import { applySheetAction, explainAction, runSheetAction } from '../supabase/functions/tablewild-live/sheet-actions.js';
 import { crossesWall, defaultVision, parseVision, visiblePoint } from '../supabase/functions/tablewild-live/scene-vision.js';
+import { crossesErasedGrid } from '../supabase/functions/tablewild-live/grid-shape.js';
 import { defaultSceneScale, parseSceneScale, parseSceneView } from '../supabase/functions/tablewild-live/scene-view.js';
 import { visionObjectAt } from './vision.js';
 import { defaultJukebox, jukeboxForPlayer, parseJukebox } from '../supabase/functions/tablewild-live/jukebox-data.js';
@@ -29,6 +30,7 @@ import { defaultLibrary, parseLibrary } from '../supabase/functions/tablewild-li
 import { setupFloatingWindows } from './floating-windows.js';
 import { setupCampaignHome } from './home.js';
 import { setupCampaignImports } from './campaign-imports.js';
+import { setupCampaignSearch } from './campaign-search.js';
 import { setupPlayerOptions } from './player-options.js';
 import { HANDOUT_IMAGE_LENGTH, parseHandouts, sharedHandouts } from './handout-data.js';
 import { setupHandouts } from './handouts.js';
@@ -106,9 +108,9 @@ const state = {
   selectedTokenId: null,
   alignmentPoints: [],
 };
-const tabNames = ['dice', 'chat', 'call', 'tokens', 'initiative', 'characters', 'handouts', 'jukebox', 'regions',
-  ...(isGM ? ['grid', 'vision', 'annotate', 'library'] : ['player-options'])];
-const tabs = tabNames.map((name) => $(`${name}-tab`));
+const tabs = [...$('table-panel-tabs').querySelectorAll('[role="tab"]')]
+  .filter((tab) => !tab.hasAttribute(isGM ? 'data-player-only' : 'data-gm-only'));
+const tabNames = tabs.map((tab) => tab.id.slice(0, -'-tab'.length));
 const tokenButtons = new Map();
 let activeTab = 'dice';
 let mode = 'select';
@@ -1965,6 +1967,10 @@ function moveToken(id, x, y) {
     toast('A wall or barrier blocks that move.');
     return;
   }
+  if (!isGM && crossesErasedGrid(state.grid, original, { x, y })) {
+    toast('That move crosses an erased grid square.');
+    return;
+  }
   const mapVersion = state.map.version;
   const sceneId = state.sceneId;
   state.tokens = state.tokens.map((token) => token.id === id ? { ...token, x, y } : token);
@@ -2447,6 +2453,7 @@ function updateSceneControls() {
   $('scene-edit').disabled = index < 0;
   $('scene-duplicate').disabled = index < 0;
   $('scene-preload').disabled = index < 0 || selectedSceneId() === state.sceneId;
+  $('scene-preview-open').disabled = index < 0;
   $('scene-switch-form').querySelector('button[type="submit"]').disabled = index < 0;
   $('scene-delete').disabled = index < 0;
   $('scene-sequence-add').disabled = index < 0;
@@ -2488,6 +2495,8 @@ function renderSceneSequence() {
 
   const nextName = titles[next] ?? '';
   $('scene-next').hidden = !nextName;
+  $('scene-next-preview').hidden = !nextName;
+  $('scene-next-preview').title = nextName ? `Preview ${nextName}` : '';
   $('scene-next').title = nextName ? `Next scene: ${nextName}` : '';
   $('scene-next-name').textContent = nextName;
   $('scene-sequence-next').disabled = !nextName;
@@ -2801,6 +2810,70 @@ async function duplicateScene() {
   });
 }
 
+const scenePreview = $('scene-preview-dialog');
+const scenePreviewImage = $('scene-preview-map').querySelector('img');
+let previewRequest = 0;
+let previewMapUrl;
+
+function releaseScenePreview() {
+  scenePreviewImage.removeAttribute('src');
+  if (previewMapUrl) URL.revokeObjectURL(previewMapUrl);
+  previewMapUrl = undefined;
+}
+
+scenePreview.addEventListener('close', () => {
+  if (scenePreview.open) return;
+  previewRequest++;
+  releaseScenePreview();
+  $('scene-preview-tokens').replaceChildren();
+});
+
+async function previewScene(id) {
+  if (!canManageScenes() || id === undefined || scenePreview.open) return;
+  const current = id === state.sceneId;
+  const scene = current ? { tokens: state.tokens } : state.scenes.find(({ sceneId }) => sceneId === id);
+  if (!scene) return;
+  const request = ++previewRequest;
+  const frame = $('scene-preview-map');
+  const status = $('scene-preview-status');
+  const roster = $('scene-preview-roster');
+  releaseScenePreview();
+  frame.hidden = true;
+  status.textContent = 'Loading preview…';
+  roster.textContent = '';
+  $('scene-preview-title').textContent = current ? state.map.name : sceneMapDetails(scene).name;
+  scenePreview.showModal();
+  try {
+    const map = current && state.mapFile
+      ? { ...state.map, url: URL.createObjectURL(state.mapFile) }
+      : current ? state.map : await prepareSceneMap(scene);
+    const ownsUrl = map.kind === 'upload';
+    if (!scenePreview.open || request !== previewRequest) {
+      if (ownsUrl) URL.revokeObjectURL(map.url);
+      return;
+    }
+    previewMapUrl = ownsUrl ? map.url : undefined;
+    if (map.url) scenePreviewImage.src = map.url;
+    scenePreviewImage.hidden = !map.url;
+    frame.style.aspectRatio = `${map.width} / ${map.height}`;
+    const tokens = scene.tokens ?? [];
+    $('scene-preview-tokens').replaceChildren(...tokens.map((token) => {
+      const marker = document.createElement('span');
+      marker.textContent = initials(token.name);
+      marker.title = token.name;
+      marker.style.left = `${Math.max(0, Math.min(100, token.x / map.width * 100))}%`;
+      marker.style.top = `${Math.max(0, Math.min(100, token.y / map.height * 100))}%`;
+      marker.style.borderColor = token.color;
+      return marker;
+    }));
+    roster.textContent = tokens.length ? tokens.map(({ name, gmOnly }) => gmOnly ? `${name} (GM only)` : name).join(' · ') : 'No tokens placed.';
+    status.textContent = map.url ? '' : 'No map assigned.';
+    frame.hidden = !map.url && !tokens.length;
+  } catch (error) {
+    if (scenePreview.open && request === previewRequest) status.textContent = error.message;
+  }
+}
+
 function takePreloadedScene(target) {
   if (preloadedScene?.id !== target.sceneId || preloadedScene.sourceVersion !== (target.mapVersion ?? null)) return null;
   const { map } = preloadedScene;
@@ -2906,11 +2979,77 @@ async function openScene(selection, { deleteCurrent = false, partyPresetId = '',
   });
 }
 
-$('scenes-open').addEventListener('click', () => {
-  renderScenes();
+function openScenes(id = state.sceneId, folder) {
+  renderScenes(id, folder);
   $('scene-message').textContent = '';
   $('scenes-dialog').showModal();
+}
+
+$('scenes-open').addEventListener('click', () => openScenes());
+
+if (isGM) setupCampaignSearch({
+  trigger: $('campaign-search-open'), dialog: $('campaign-search-dialog'), canOpen: canManageScenes,
+  getItems() {
+    const items = listedScenes().map((scene) => {
+      const current = scene.sceneId === state.sceneId;
+      const folder = scene.sceneFolder?.replaceAll('/', ' / ');
+      return {
+        title: sceneMapDetails(scene).name, kind: 'Scene',
+        detail: [current ? 'Current scene' : 'Select in Scenes', folder].filter(Boolean).join(' · '),
+        keywords: 'map', suggested: current,
+        open() {
+          if (!listedScenes().some(({ sceneId }) => sceneId === scene.sceneId)) return toast('That scene was removed.');
+          openScenes(scene.sceneId, '');
+          $('scene-choice').focus();
+        },
+      };
+    });
+    for (const { id, fields } of state.characters) {
+      items.push({ title: fields.name, kind: 'Character sheet', detail: fields.className,
+        open: () => characters.openSheet(id) });
+    }
+    for (const { id, title, quest, shared, pages = [] } of state.handouts) {
+      const visibility = shared ? 'Shared' : 'GM only';
+      const kind = quest ? 'Quest' : pages.length ? 'Journal' : 'Handout';
+      const progress = quest === 'completed' ? 'Completed' : quest ? 'Active' : '';
+      items.push({ title, kind, detail: [progress, visibility].filter(Boolean).join(' · '), keywords: 'handout',
+        open: () => handouts.openWindow(id, { page: 0 }) });
+      pages.forEach((page, index) => {
+        items.push({ title: page.title, kind: 'Journal page', detail: `${title} · ${visibility}`, keywords: 'handout',
+          open() {
+            const latest = state.handouts.find((entry) => entry.id === id)?.pages;
+            const pageIndex = latest?.[index]?.title === page.title ? index : latest?.findIndex((entry) => entry.title === page.title);
+            if (pageIndex == null || pageIndex < 0) return toast('That journal page was removed or renamed.');
+            handouts.openWindow(id, { page: pageIndex + 1 });
+          },
+        });
+      });
+    }
+    for (const token of visibleTokens()) {
+      const sceneId = state.sceneId;
+      items.push({ title: token.name, kind: 'Token', detail: token.gmOnly ? 'Current scene · GM only' : 'Current scene',
+        open() {
+          const current = sceneId === state.sceneId && visibleTokens().find(({ id }) => id === token.id);
+          if (!current) return toast('That token is no longer on the current map.');
+          selectToken(current.id);
+          revealMap();
+          board.centerOn(current.x, current.y);
+        },
+      });
+    }
+    const suggestedTabs = ['initiative', 'characters', 'handouts', 'library'];
+    for (const name of tabNames) {
+      items.push({ title: $(`${name}-tab`).textContent.trim(), kind: 'Panel', suggested: suggestedTabs.includes(name),
+        open() {
+          setTab(name);
+          revealControls();
+        },
+      });
+    }
+    return items;
+  },
 });
+
 $('scenes-dialog').addEventListener('cancel', (event) => {
   if ($('scenes-dialog').inert) event.preventDefault();
 });
@@ -2965,9 +3104,14 @@ function advanceSceneSequence() {
   if (advance.next < advance.entries.length) void openScene(advance.entries[advance.next], { advance });
 }
 $('scene-next').addEventListener('click', advanceSceneSequence);
+$('scene-next-preview').addEventListener('click', () => {
+  const { entries, next } = state.sceneSequence;
+  if (next < entries.length) void previewScene(entries[next]);
+});
 $('scene-sequence-next').addEventListener('click', advanceSceneSequence);
 $('scene-duplicate').addEventListener('click', () => void duplicateScene());
 $('scene-preload').addEventListener('click', () => void preloadScene());
+$('scene-preview-open').addEventListener('click', () => void previewScene(selectedSceneId()));
 $('scene-view-save').addEventListener('click', () => void changeStartingView(true));
 $('scene-view-clear').addEventListener('click', () => void changeStartingView(false));
 $('scene-up').addEventListener('click', () => moveScene(-1));

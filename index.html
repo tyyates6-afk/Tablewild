@@ -38,6 +38,16 @@
     <symbol id="icon-edit" viewBox="0 0 24 24"><path d="m4 15-1 6 6-1L20 9l-5-5L4 15Zm9-9 5 5"/></symbol>
     <symbol id="icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></symbol>
     <symbol id="icon-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 6 12 6s9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 5 5"/></symbol>
+    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M20 5H4v12h4v3l4-3h8ZM8 9h8m-8 4h5"/></symbol>
+    <symbol id="icon-call" viewBox="0 0 24 24"><rect x="3" y="6" width="12" height="12" rx="2"/><path d="m15 10 6-3v10l-6-3"/></symbol>
+    <symbol id="icon-initiative" viewBox="0 0 24 24"><path d="M4 5h2m-2 7h2m-2 7h2M10 5h10m-10 7h7m-7 7h5"/></symbol>
+    <symbol id="icon-sheet" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6ZM14 3v5h4M9 12h6m-6 4h6"/></symbol>
+    <symbol id="icon-journal" viewBox="0 0 24 24"><path d="M4 5h7l1 2 1-2h7v14h-6l-2 1-2-1H4Zm8 2v13M7 9h2m-2 4h2m6-4h2m-2 4h2"/></symbol>
+    <symbol id="icon-library" viewBox="0 0 24 24"><path d="M3 20h18M5 4h4v16H5Zm4 0h4v16H9Zm5 2 4-1 3 14-4 1Z"/></symbol>
+    <symbol id="icon-audio" viewBox="0 0 24 24"><path d="M8 17V6l12-3v13M8 9l12-3"/><ellipse cx="5" cy="17.5" rx="3" ry="2.5"/><ellipse cx="17" cy="16.5" rx="3" ry="2.5"/></symbol>
+    <symbol id="icon-region" viewBox="0 0 24 24"><path d="m4 8 8-5 8 5v9l-8 4-8-4Z" stroke-dasharray="2.5 3"/><circle cx="12" cy="12" r="1.5"/></symbol>
+    <symbol id="icon-sliders" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16M9 3v4m6 3v4m-7 3v4"/></symbol>
   </svg>
 
   <header class="masthead" inert>
@@ -49,6 +59,7 @@
     <nav class="mast-actions table-actions" id="table-actions" aria-label="Campaign navigation" hidden>
       <a class="button backup-action" id="campaign-home-link" href="./" title="Campaign home"><svg class="icon"><use href="#icon-folder"/></svg><span>Campaigns</span></a>
       <span id="table-mode" class="table-mode"></span>
+      <button class="button backup-action" id="campaign-search-open" type="button" data-gm-only aria-label="Search campaign" aria-haspopup="dialog" aria-keyshortcuts="Control+k Meta+k" title="Search campaign (Ctrl/⌘+K)"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg><span>Search</span></button>
       <button class="button compact" id="link-room-account" type="button" hidden>Link my account</button>
       <a class="button backup-action" id="player-window" target="_blank" rel="noopener" data-gm-only title="Open Player mode in a new tab"><svg class="icon"><use href="#icon-eye"/></svg><span>Player view</span></a>
       <span id="save-status" class="save-status" role="status"><span></span><span id="save-text">Local table</span></span>
@@ -153,6 +164,7 @@
         <div class="scene-actions" data-gm-only>
           <button id="scenes-open" class="button" type="button" aria-haspopup="dialog">Scenes</button>
           <button id="scene-next" class="button scene-next" type="button" hidden><span>Next scene</span><small id="scene-next-name"></small></button>
+          <button id="scene-next-preview" class="button compact" type="button" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg>Preview next</button>
           <button id="live-open" class="button" type="button" aria-haspopup="dialog">Go live</button>
           <button id="upload-map" class="button" type="button" title="Import an image or Universal VTT file"><svg class="icon"><use href="#icon-upload"/></svg><span>Import map</span></button>
           <button id="new-token" class="button primary" type="button"><svg class="icon"><use href="#icon-plus"/></svg><span>Add token</span></button>
@@ -284,31 +296,34 @@
     </section>
 
     <aside class="sidebar" id="tabletop-controls" aria-label="Tabletop controls">
-      <div class="tablist" role="tablist" aria-label="Tabletop controls">
-        <button class="tab" id="dice-tab" role="tab" aria-controls="dice-panel" aria-selected="true" type="button"><svg class="icon"><use href="#icon-die"/></svg>Dice</button>
-        <button class="tab" id="chat-tab" role="tab" aria-controls="chat-panel" aria-selected="false" tabindex="-1" type="button">Chat</button>
-        <button class="tab" id="call-tab" role="tab" aria-controls="call-panel" aria-selected="false" tabindex="-1" type="button">Call</button>
-        <button class="tab" id="tokens-tab" role="tab" aria-controls="tokens-panel" aria-selected="false" tabindex="-1" type="button"><svg class="icon"><use href="#icon-token"/></svg>Tokens</button>
-        <button class="tab" id="initiative-tab" role="tab" aria-controls="initiative-panel" aria-selected="false" tabindex="-1" type="button">Initiative</button>
-        <button class="tab" id="characters-tab" role="tab" aria-controls="characters-panel" aria-selected="false" tabindex="-1" type="button">Characters</button>
-        <button class="tab" id="handouts-tab" role="tab" aria-controls="handouts-panel" aria-selected="false" tabindex="-1" type="button">Handouts</button>
-        <button class="tab" id="jukebox-tab" role="tab" aria-controls="jukebox-panel" aria-selected="false" tabindex="-1" type="button">Jukebox</button>
-        <button class="tab" id="grid-tab" role="tab" aria-controls="grid-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only><svg class="icon"><use href="#icon-grid"/></svg>Grid</button>
-        <button class="tab" id="vision-tab" role="tab" aria-controls="vision-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Vision</button>
-        <button class="tab" id="annotate-tab" role="tab" aria-controls="annotate-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Map notes</button>
-        <button class="tab" id="regions-tab" role="tab" aria-controls="regions-panel" aria-selected="false" tabindex="-1" type="button">Regions</button>
-        <button class="tab" id="player-options-tab" role="tab" aria-controls="player-options-panel" aria-selected="false" tabindex="-1" type="button" data-player-only>Player tools</button>
-        <button class="tab" id="library-tab" role="tab" aria-controls="library-panel" aria-selected="false" tabindex="-1" type="button" data-gm-only>Library</button>
+      <div class="tablist" id="table-panel-tabs" role="tablist" aria-label="Tabletop controls">
+        <button class="tab" id="chat-tab" role="tab" aria-controls="chat-panel" aria-selected="false" tabindex="-1" type="button" title="Chat"><svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg><span class="campaign-sr-only">Chat</span></button>
+        <button class="tab" id="dice-tab" role="tab" aria-controls="dice-panel" aria-selected="true" type="button" title="Dice"><svg class="icon" aria-hidden="true"><use href="#icon-die"/></svg><span class="campaign-sr-only">Dice</span></button>
+        <button class="tab" id="initiative-tab" role="tab" aria-controls="initiative-panel" aria-selected="false" tabindex="-1" type="button" title="Initiative"><svg class="icon" aria-hidden="true"><use href="#icon-initiative"/></svg><span class="campaign-sr-only">Initiative</span></button>
+        <button class="tab" id="tokens-tab" role="tab" aria-controls="tokens-panel" aria-selected="false" tabindex="-1" type="button" title="Tokens"><svg class="icon" aria-hidden="true"><use href="#icon-token"/></svg><span class="campaign-sr-only">Tokens</span></button>
+        <button class="tab" id="characters-tab" role="tab" aria-controls="characters-panel" aria-selected="false" tabindex="-1" type="button" title="Characters"><svg class="icon" aria-hidden="true"><use href="#icon-sheet"/></svg><span class="campaign-sr-only">Characters</span></button>
+        <button class="tab" id="handouts-tab" role="tab" aria-controls="handouts-panel" aria-selected="false" tabindex="-1" type="button" title="Handouts"><svg class="icon" aria-hidden="true"><use href="#icon-journal"/></svg><span class="campaign-sr-only">Handouts</span></button>
+        <button class="tab" id="library-tab" role="tab" aria-controls="library-panel" aria-selected="false" tabindex="-1" type="button" title="Library" data-gm-only><svg class="icon" aria-hidden="true"><use href="#icon-library"/></svg><span class="campaign-sr-only">Library</span></button>
+        <button class="tab" id="vision-tab" role="tab" aria-controls="vision-panel" aria-selected="false" tabindex="-1" type="button" title="Vision" data-gm-only><svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg><span class="campaign-sr-only">Vision</span></button>
+        <button class="tab" id="grid-tab" role="tab" aria-controls="grid-panel" aria-selected="false" tabindex="-1" type="button" title="Grid" data-gm-only><svg class="icon" aria-hidden="true"><use href="#icon-grid"/></svg><span class="campaign-sr-only">Grid</span></button>
+        <button class="tab" id="annotate-tab" role="tab" aria-controls="annotate-panel" aria-selected="false" tabindex="-1" type="button" title="Map notes" data-gm-only><svg class="icon" aria-hidden="true"><use href="#icon-edit"/></svg><span class="campaign-sr-only">Map notes</span></button>
+        <button class="tab" id="regions-tab" role="tab" aria-controls="regions-panel" aria-selected="false" tabindex="-1" type="button" title="Regions"><svg class="icon" aria-hidden="true"><use href="#icon-region"/></svg><span class="campaign-sr-only">Regions</span></button>
+        <button class="tab" id="jukebox-tab" role="tab" aria-controls="jukebox-panel" aria-selected="false" tabindex="-1" type="button" title="Jukebox"><svg class="icon" aria-hidden="true"><use href="#icon-audio"/></svg><span class="campaign-sr-only">Jukebox</span></button>
+        <button class="tab" id="call-tab" role="tab" aria-controls="call-panel" aria-selected="false" tabindex="-1" type="button" title="Call"><svg class="icon" aria-hidden="true"><use href="#icon-call"/></svg><span class="campaign-sr-only">Call</span></button>
+        <button class="tab" id="player-options-tab" role="tab" aria-controls="player-options-panel" aria-selected="false" tabindex="-1" type="button" title="Player tools" data-player-only><svg class="icon" aria-hidden="true"><use href="#icon-sliders"/></svg><span class="campaign-sr-only">Player tools</span></button>
       </div>
       <section id="chat-panel" class="panel chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden>
         <div class="section-heading first"><h2>Table chat</h2><button class="button quiet compact" id="chat-export" type="button">Export chat</button></div>
         <ol id="chat-list" class="chat-list" aria-live="polite" aria-label="Messages"></ol>
         <form id="chat-form" class="chat-compose">
           <label>Send to<select id="chat-recipient"><option value="">Everyone</option></select></label>
-          <label id="chat-speaker-field" hidden>Speak as<select id="chat-speaker"><option value="">Your table name</option></select></label>
           <label>Message style<select id="chat-style"><option value="text">Say</option><option value="emote">Emote</option></select></label>
-          <label>Message<textarea id="chat-text" maxlength="2000" rows="2" required></textarea></label>
-          <button class="button primary compact" type="submit">Send</button>
+          <label id="chat-speaker-field" hidden>Speak as<select id="chat-speaker"><option value="">Your table name</option></select></label>
+          <div class="chat-compose-message">
+            <label class="campaign-sr-only" for="chat-text">Message</label>
+            <textarea id="chat-text" placeholder="Write a message…" maxlength="2000" rows="2" required></textarea>
+            <button class="button primary compact" type="submit">Send</button>
+          </div>
         </form>
         <p id="chat-status" class="field-help" role="status"></p>
       </section>
@@ -494,40 +509,54 @@
       </section>
       <section id="regions-panel" class="panel" role="tabpanel" aria-labelledby="regions-tab" hidden></section>
       <section id="library-panel" class="panel" role="tabpanel" aria-labelledby="library-tab" data-gm-only hidden>
-        <section id="campaign-assets" class="campaign-assets" aria-labelledby="campaign-assets-title">
-          <h2 id="campaign-assets-title">Artwork</h2>
-          <form>
-            <label>Name<input name="assetName" maxlength="80" required></label>
-            <label>Collection<input name="collection" maxlength="60"></label>
-            <label>Image<input name="artwork" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" required></label>
-            <button class="button compact" type="submit">Save artwork</button>
-          </form>
-          <p class="field-help" role="status"></p>
-          <label>Collection<select><option value="">All collections</option></select></label>
-          <p class="field-help" data-assets-empty>No saved artwork.</p>
-          <ul></ul>
-        </section>
+        <h2>Campaign library</h2>
         <div id="library-content"></div>
+        <details id="campaign-assets" class="campaign-assets library-directory">
+          <summary>Artwork</summary>
+          <div class="library-directory-body">
+            <label>Collection<select><option value="">All collections</option></select></label>
+            <p class="field-help" data-assets-empty>No saved artwork.</p>
+            <ul></ul>
+            <details class="library-art-add">
+              <summary>Add artwork</summary>
+              <form>
+                <label>Name<input name="assetName" maxlength="80" required></label>
+                <label>Collection<input name="collection" maxlength="60"></label>
+                <label>Image<input name="artwork" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" required></label>
+                <button class="button compact" type="submit">Save artwork</button>
+              </form>
+            </details>
+            <p class="field-help" role="status"></p>
+          </div>
+        </details>
       </section>
       <section id="vision-panel" class="panel" role="tabpanel" aria-labelledby="vision-tab" data-gm-only hidden>
         <h2>Scene vision</h2>
-        <div class="vision-settings">
+        <section class="vision-settings" aria-labelledby="vision-visibility-title">
+          <h3 id="vision-visibility-title">Visibility</h3>
           <label class="switch-row"><span>Fog of war</span><input id="vision-fog" type="checkbox" role="switch"><span class="switch-track" aria-hidden="true"></span></label>
           <label class="switch-row"><span>Ambient light</span><input id="vision-ambient" type="checkbox" role="switch" checked><span class="switch-track" aria-hidden="true"></span></label>
-          <label class="switch-row"><span>Preview player vision</span><input id="vision-preview" type="checkbox" role="switch"><span class="switch-track" aria-hidden="true"></span></label>
           <label>Sight range (ft)<input id="vision-sight" type="number" min="5" max="1000" value="60" required></label>
-        </div>
-        <div class="vision-tools" role="group" aria-label="Place scene vision objects">
-          <button class="button compact" type="button" data-vision-tool="wall" aria-pressed="false">Draw wall</button>
-          <button class="button compact" type="button" data-vision-tool="barrier" aria-pressed="false">Draw barrier</button>
-          <button class="button compact" type="button" data-vision-tool="door" aria-pressed="false">Draw door</button>
-          <button class="button compact" type="button" data-vision-tool="toggle-door" aria-pressed="false">Toggle door</button>
-          <button class="button compact" type="button" data-vision-tool="light" aria-pressed="false">Place light</button>
-          <button class="button compact" type="button" data-vision-tool="remove" aria-pressed="false">Remove object</button>
-          <button class="button compact" type="button" data-vision-tool="reveal" aria-pressed="false">Reveal area</button>
-          <button class="button compact" type="button" data-vision-tool="hide" aria-pressed="false">Hide area</button>
-        </div>
-        <p id="vision-count" class="field-help"></p>
+          <label class="switch-row vision-preview"><span><svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg>Preview player vision</span><input id="vision-preview" type="checkbox" role="switch"><span class="switch-track" aria-hidden="true"></span></label>
+        </section>
+        <section class="vision-tools" aria-labelledby="vision-geometry-title">
+          <h3 id="vision-geometry-title">Walls and doors</h3>
+          <div class="vision-tool-grid">
+            <button class="button compact" type="button" data-vision-tool="wall" aria-pressed="false">Draw wall</button>
+            <button class="button compact" type="button" data-vision-tool="barrier" aria-pressed="false">Draw barrier</button>
+            <button class="button compact" type="button" data-vision-tool="door" aria-pressed="false">Draw door</button>
+            <button class="button compact" type="button" data-vision-tool="toggle-door" aria-pressed="false">Toggle door</button>
+          </div>
+        </section>
+        <section class="vision-tools" aria-labelledby="vision-lighting-title">
+          <h3 id="vision-lighting-title">Light and fog</h3>
+          <div class="vision-tool-grid">
+            <button class="button compact" type="button" data-vision-tool="light" aria-pressed="false">Place light</button>
+            <button class="button compact" type="button" data-vision-tool="reveal" aria-pressed="false">Reveal area</button>
+            <button class="button compact" type="button" data-vision-tool="hide" aria-pressed="false">Hide area</button>
+          </div>
+        </section>
+        <div class="vision-footer"><button class="button quiet compact" type="button" data-vision-tool="remove" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-trash"/></svg>Remove object</button><p id="vision-count" class="field-help"></p></div>
       </section>
       <section id="grid-panel" class="panel" role="tabpanel" aria-labelledby="grid-tab" data-gm-only hidden>
         <h2>Grid alignment</h2>
@@ -661,6 +690,17 @@
   <input type="file" id="map-file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif,.uvtt,.dd2vtt,.df2vtt" hidden>
   <input type="file" id="table-file" accept=".vtt,application/json" hidden>
 
+  <dialog id="campaign-search-dialog" class="dialog campaign-search-dialog" aria-labelledby="campaign-search-title" data-gm-only>
+    <div class="dialog-content">
+      <div class="section-heading first"><h2 id="campaign-search-title">Search campaign</h2><button class="icon-button" type="button" data-close="campaign-search-dialog" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
+      <input id="campaign-search-query" type="text" role="combobox" aria-label="Search scenes, sheets, handouts, tokens, and tools" aria-autocomplete="list" aria-controls="campaign-search-results" aria-expanded="false" placeholder="Search scenes, sheets, handouts, tokens…" maxlength="120" autocomplete="off" spellcheck="false" autofocus>
+      <ul id="campaign-search-results" class="campaign-search-results" role="listbox" aria-label="Campaign search results"></ul>
+      <p id="campaign-search-empty" class="campaign-search-empty" hidden>No matching items.</p>
+      <p id="campaign-search-status" class="campaign-sr-only" role="status"></p>
+      <div class="campaign-search-help"><span><kbd>↑</kbd> <kbd>↓</kbd> Select</span><span><kbd>Enter</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div>
+    </div>
+  </dialog>
+
   <dialog id="scenes-dialog" class="dialog" aria-labelledby="scenes-title" data-gm-only>
     <div class="dialog-content">
       <div class="section-heading first"><h2 id="scenes-title">Campaign scenes</h2><button class="icon-button" type="button" data-close="scenes-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
@@ -677,6 +717,7 @@
       <div class="scene-management" role="group" aria-label="Manage selected scene">
         <button id="scene-edit" class="button compact" type="button" aria-controls="scene-edit-form" aria-expanded="false">Edit scene</button>
         <button id="scene-duplicate" class="button compact" type="button">Duplicate scene</button>
+        <button id="scene-preview-open" class="button compact" type="button" aria-haspopup="dialog">Preview scene</button>
         <button id="scene-preload" class="button compact" type="button">Preload scene</button>
         <button id="scene-delete" class="button compact danger" type="button">Delete scene</button>
       </div>
@@ -723,6 +764,19 @@
       </form>
       <p id="scene-message" class="field-help" role="status"></p>
       <button id="campaign-imports-open" class="button" type="button" aria-haspopup="dialog">Campaign imports</button>
+    </div>
+  </dialog>
+
+  <dialog id="scene-preview-dialog" class="dialog scene-preview-dialog" aria-labelledby="scene-preview-title" data-gm-only>
+    <div class="dialog-content">
+      <div class="section-heading first"><h2 id="scene-preview-title"></h2><button class="icon-button" type="button" data-close="scene-preview-dialog" aria-label="Close preview"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
+      <p class="field-help">GM preview</p>
+      <p id="scene-preview-status" class="field-help" role="status"></p>
+      <div id="scene-preview-map" class="scene-preview-map" hidden>
+        <img alt="">
+        <div id="scene-preview-tokens"></div>
+      </div>
+      <p id="scene-preview-roster" class="field-help"></p>
     </div>
   </dialog>
 
@@ -860,7 +914,7 @@
   <dialog id="shortcuts-dialog" class="dialog" aria-labelledby="shortcuts-dialog-title">
     <div class="dialog-content">
       <div class="section-heading first"><h2 id="shortcuts-dialog-title">Keyboard shortcuts</h2><button class="icon-button" type="button" data-close="shortcuts-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
-      <dl class="shortcut-list"><div><dt>Select and move tokens</dt><dd><kbd>V</kbd></dd></div><div><dt>Pan map</dt><dd><kbd>H</kbd></dd></div><div><dt>Ruler and spell shapes</dt><dd><kbd>R</kbd></dd></div><div data-gm-only><dt>Grid settings</dt><dd><kbd>G</kbd></dd></div><div><dt>Fit map to view</dt><dd><kbd>F</kbd></dd></div><div><dt>Zoom map</dt><dd><kbd>+</kbd> <kbd>−</kbd></dd></div><div><dt>Move a selected token<span data-gm-only> or adjust a grid handle</span></dt><dd><kbd>Arrow keys</kbd></dd></div><div><dt>Exit the ruler<span data-gm-only> or cancel grid tools</span></dt><dd><kbd>Esc</kbd></dd></div></dl>
+      <dl class="shortcut-list"><div data-gm-only><dt>Search campaign</dt><dd><kbd>Ctrl/⌘ + K</kbd></dd></div><div><dt>Select and move tokens</dt><dd><kbd>V</kbd></dd></div><div><dt>Pan map</dt><dd><kbd>H</kbd></dd></div><div><dt>Ruler and spell shapes</dt><dd><kbd>R</kbd></dd></div><div data-gm-only><dt>Grid settings</dt><dd><kbd>G</kbd></dd></div><div><dt>Fit map to view</dt><dd><kbd>F</kbd></dd></div><div><dt>Zoom map</dt><dd><kbd>+</kbd> <kbd>−</kbd></dd></div><div><dt>Move a selected token<span data-gm-only> or adjust a grid handle</span></dt><dd><kbd>Arrow keys</kbd></dd></div><div><dt>Exit the ruler<span data-gm-only> or cancel grid tools</span></dt><dd><kbd>Esc</kbd></dd></div></dl>
     </div>
   </dialog>
 </body>

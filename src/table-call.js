@@ -53,7 +53,8 @@ export function setupTableCall(panel) {
     microphone.setAttribute('aria-pressed', String(audioOn));
     camera.setAttribute('aria-pressed', String(videoOn));
     tab.dataset.callActive = String(joined);
-    tab.textContent = joined ? 'Call •' : 'Call';
+    tab.title = joined ? 'Call (connected)' : 'Call';
+    tab.setAttribute('aria-label', tab.title);
     const text = message || (joined ? 'In the table call.' : current ? 'Joining the table call…'
       : !room ? 'Start or join a live room to use voice and video.'
         : !canJoin ? 'A named player invite is required to join the call.'

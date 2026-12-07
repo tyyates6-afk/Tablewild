@@ -135,6 +135,8 @@ export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave 
   function message(entry, canReact, openDisclosures, target, saveCharacter) {
     const row = document.createElement('li');
     row.dataset.entryId = entry.id;
+    row.dataset.kind = entry.action ? 'action' : entry.kind;
+    row.dataset.audience = entry.audience;
     const header = document.createElement('header');
     const author = element('strong', entry.speakerName || entry.authorName);
     if (entry.speakerName) author.title = `Played by ${entry.authorName}`;
@@ -191,7 +193,13 @@ export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave 
     const focused = document.activeElement;
     const focusEntry = focused?.closest('[data-entry-id]')?.dataset.entryId;
     const focusReaction = focused?.dataset.reaction;
-    list.replaceChildren(...(entries.length ? entries.map((entry) => message(entry, canPost, openDisclosures, target, saveCharacter)) : [element('li', 'No messages yet.')]));
+    if (entries.length) {
+      list.replaceChildren(...entries.map((entry) => message(entry, canPost, openDisclosures, target, saveCharacter)));
+    } else {
+      const empty = element('li', 'No messages yet.');
+      empty.className = 'chat-empty';
+      list.replaceChildren(empty);
+    }
     if (focusEntry && focusReaction) {
       list.querySelector(`[data-entry-id="${CSS.escape(focusEntry)}"] [data-reaction="${CSS.escape(focusReaction)}"]`)?.focus({ preventScroll: true });
     }

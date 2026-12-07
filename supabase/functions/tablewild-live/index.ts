@@ -1,7 +1,7 @@
 import { characterByteLimit, parseCharacters, tokenControllerId } from './character-data.js';
 import { preserveActionRulings } from './action-data.js';
 import { applySheetAction, runSheetAction } from './sheet-actions.js';
-import { hiddenGridCellLimit, parseHiddenGridCells } from './grid-shape.js';
+import { crossesErasedGrid, hiddenGridCellLimit, parseHiddenGridCells } from './grid-shape.js';
 import { crossesWall, defaultVision, parseVision, visiblePoint } from './scene-vision.js';
 import { jukeboxForPlayer, parseJukebox } from './jukebox-data.js';
 import { applyChatReaction, chatForViewer, chatLimit, chatSpeaker, latestVisibleRollId, makeChatEntry } from './chat-data.js';
@@ -672,6 +672,9 @@ async function handle(request) {
       }
       if (actor.role === 'player' && crossesWall(state.vision ?? defaultVision, token, { x, y })) {
         throw new RequestError(400, 'A wall or barrier blocks that move.');
+      }
+      if (actor.role === 'player' && crossesErasedGrid(state.grid, token, { x, y })) {
+        throw new RequestError(400, 'That move crosses an erased grid square.');
       }
       token.x = x;
       token.y = y;

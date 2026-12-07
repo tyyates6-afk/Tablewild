@@ -126,11 +126,11 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
     }
   }
 
-  function updateWindow(element, handout) {
+  function updateWindow(element, handout, page) {
     element.querySelector('h2').textContent = handout.title;
     const select = element.querySelector('[data-journal-page]');
     const pages = handout.pages ?? [];
-    const index = Math.min(Number(select.value), pages.length);
+    const index = Math.min(page ?? Number(select.value), pages.length);
     select.replaceChildren(new Option('Overview', '0'), ...pages.map(({ title }, i) => new Option(title, i + 1)));
     select.value = String(index);
     select.parentElement.hidden = !pages.length;
@@ -162,12 +162,13 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
     element.querySelector('[data-handout-share]').textContent = handout.shared ? 'Unshare' : 'Share';
   }
 
-  function openWindow(id, drop) {
+  function openWindow(id, { point, page } = {}) {
     const handout = entries.get(id);
     if (!handout) return;
     const existing = windows.get(id);
     if (existing) {
-      if (drop) floatingWindows.move(existing, drop.x, drop.y);
+      if (page !== undefined) updateWindow(existing, handout, page);
+      if (point) floatingWindows.move(existing, point.x, point.y);
       floatingWindows.focus(existing);
       return;
     }
@@ -176,9 +177,9 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
     const heading = element.querySelector('h2');
     heading.id = 'handout-heading-' + id;
     element.setAttribute('aria-labelledby', heading.id);
-    updateWindow(element, handout);
+    updateWindow(element, handout, page);
     windows.set(id, element);
-    floatingWindows.mount(element, { point: drop, onClose: () => closeWindow(id, true) });
+    floatingWindows.mount(element, { point, onClose: () => closeWindow(id, true) });
     element.querySelector('[data-handout-edit]').addEventListener('click', () => editHandout(id));
     element.querySelector('[data-handout-share]').addEventListener('click', async () => {
       if (!isGM) return;
@@ -365,7 +366,7 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
   viewport.addEventListener('drop', (event) => {
     if (!event.dataTransfer.types.includes(dragType)) return;
     event.preventDefault();
-    openWindow(event.dataTransfer.getData(dragType), { x: event.clientX, y: event.clientY });
+    openWindow(event.dataTransfer.getData(dragType), { point: { x: event.clientX, y: event.clientY } });
   });
 
   return { render, openWindow };

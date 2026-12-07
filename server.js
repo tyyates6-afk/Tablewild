@@ -43,6 +43,7 @@ const files = {
   '/src/characters.js': ['src/characters.js', 'text/javascript; charset=utf-8'],
   '/src/sheet-actions.js': ['src/sheet-actions.js', 'text/javascript; charset=utf-8'],
   '/src/campaign-imports.js': ['src/campaign-imports.js', 'text/javascript; charset=utf-8'],
+  '/src/campaign-search.js': ['src/campaign-search.js', 'text/javascript; charset=utf-8'],
   '/src/player-options.js': ['src/player-options.js', 'text/javascript; charset=utf-8'],
   '/src/live-map.js': ['src/live-map.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/character-data.js': ['supabase/functions/tablewild-live/character-data.js', 'text/javascript; charset=utf-8'],

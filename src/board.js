@@ -1,4 +1,4 @@
-import { hiddenGridCellLimit } from '../supabase/functions/tablewild-live/grid-shape.js';
+import { gridOffset, hiddenGridCellLimit } from '../supabase/functions/tablewild-live/grid-shape.js';
 import { createVisionRenderer } from './vision.js';
 
 const MIN_SCALE = 0.05;
@@ -35,11 +35,6 @@ function isBoardControl(target) {
 
 function gridCellOrigin(value, offset, size) {
   return offset + Math.floor((value - offset) / size) * size;
-}
-
-function gridOffset(offset, size) {
-  const remainder = offset % size;
-  return remainder < 0 ? remainder + size : remainder;
 }
 
 function walkGridCells(from, to, visit) {
