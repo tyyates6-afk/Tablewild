@@ -2513,7 +2513,9 @@ function renderSceneSequence() {
     row.querySelector('[data-scene-name]').textContent = title;
     row.querySelector('[data-scene-status]').textContent = index < next ? 'Opened' : index === next ? 'Next' : '';
     if (index === next) row.setAttribute('aria-current', 'step');
-    const [up, down, remove] = row.querySelectorAll('[data-sequence-action]');
+    const [makeNext, up, down, remove] = row.querySelectorAll('[data-sequence-action]');
+    makeNext.hidden = index <= next;
+    makeNext.setAttribute('aria-label', `Make ${title} next`);
     up.disabled = index <= next;
     down.disabled = index < next || index === entries.length - 1;
     up.setAttribute('aria-label', `Move ${title} up`);
@@ -3135,19 +3137,28 @@ $('scene-sequence-add').addEventListener('click', async () => {
 });
 $('scene-sequence-list').addEventListener('click', async (event) => {
   const button = event.target.closest('[data-sequence-action]');
-  if (!button || button.disabled) return;
+  if (!button || button.disabled || button.hidden) return;
   const index = Number(button.closest('li').dataset.sequenceIndex);
   const action = button.dataset.sequenceAction;
-  const destination = index + (action === 'up' ? -1 : 1);
+  const destination = action === 'next' ? state.sceneSequence.next : index + (action === 'up' ? -1 : 1);
   const saved = await changeSceneSequence(({ entries, next }) => {
     if (action === 'remove') {
       entries.splice(index, 1);
       return { entries, next: next - Number(index < next) };
     }
-    [entries[index], entries[destination]] = [entries[destination], entries[index]];
+    if (action === 'next') {
+      const [selected] = entries.splice(index, 1);
+      entries.splice(next, 0, selected);
+    } else {
+      [entries[index], entries[destination]] = [entries[destination], entries[index]];
+    }
     return { entries, next };
   });
   if (!saved) return;
+  if (action === 'next') {
+    $('scene-sequence-next').focus();
+    return;
+  }
   const focusIndex = action === 'remove' ? Math.min(index, state.sceneSequence.entries.length - 1) : destination;
   const row = $('scene-sequence-list').children[focusIndex];
   (row?.querySelector(`[data-sequence-action="${action}"]:enabled`) ?? row?.querySelector('button:enabled')
@@ -3217,7 +3228,11 @@ $('scene-delete').addEventListener('click', deleteScene);
 async function handleTableFiles(input, callback) {
   const file = input.files[0];
   input.value = '';
-  if (!isGM || !activeCampaign || !file || tableFileBusy) return;
+  await handleTableFile(file, callback);
+}
+
+async function handleTableFile(file, callback) {
+  if (!isGM || !activeCampaign || workspace.inert || !file || tableFileBusy) return;
   tableFileBusy = true;
   $('upload-map').disabled = true;
   $('import-table').disabled = true;
@@ -3467,6 +3482,27 @@ for (const [id, key] of [['grid-size', 'size'], ['grid-x', 'offsetX'], ['grid-y'
 $('grid-opacity').addEventListener('input', () => updateGrid({ opacity: $('grid-opacity').valueAsNumber / 100 }));
 
 $('upload-map').addEventListener('click', () => $('map-file').click());
+const mapDropTarget = $('viewport');
+mapDropTarget.addEventListener('dragover', (event) => {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  const canImport = Boolean(canManageScenes());
+  event.dataTransfer.dropEffect = canImport ? 'copy' : 'none';
+  mapDropTarget.classList.toggle('map-drop-ready', canImport);
+});
+mapDropTarget.addEventListener('dragleave', (event) => {
+  if (!mapDropTarget.contains(event.relatedTarget)) mapDropTarget.classList.remove('map-drop-ready');
+});
+mapDropTarget.addEventListener('drop', (event) => {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  mapDropTarget.classList.remove('map-drop-ready');
+  if (!canManageScenes()) return;
+  const files = event.dataTransfer.files;
+  if (files.length !== 1) return toast('Drop one map file at a time.');
+  if (state.map.kind !== 'blank' && !window.confirm(`Replace the map for “${state.map.name}”?`)) return;
+  void handleTableFile(files[0], uploadMap);
+});
 $('share-view').addEventListener('click', shareMapView);
 $('follow-view').addEventListener('click', () => {
   followSharedView = !followSharedView;

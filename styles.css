@@ -217,6 +217,7 @@ body[data-view="gm"] [data-player-only] { display: none !important; }
   cursor: grab;
 }
 .viewport:focus-visible { outline-offset: -3px; }
+.viewport.map-drop-ready { outline: 3px dashed var(--accent-strong); outline-offset: -5px; }
 .viewport[data-mode="align"], .viewport[data-mode="ping"], .viewport[data-mode="ping"] .board-token,
 .viewport[data-mode="ruler"], .viewport[data-mode="ruler"] .board-token,
 .viewport[data-mode="vision"], .viewport[data-mode="vision"] .board-token,
