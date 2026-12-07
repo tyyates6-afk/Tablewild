@@ -2500,6 +2500,7 @@ function renderSceneSequence() {
   $('scene-next').title = nextName ? `Next scene: ${nextName}` : '';
   $('scene-next-name').textContent = nextName;
   $('scene-sequence-next').disabled = !nextName;
+  $('scene-sequence-defer').disabled = entries.length - next < 2;
   $('scene-sequence-restart').disabled = next === 0;
   $('scene-sequence-clear').disabled = entries.length === 0;
   $('scene-sequence-status').textContent = nextName ? `Up next: ${nextName}`
@@ -2526,7 +2527,7 @@ function checkSceneSequence(table, expected) {
   const sequence = readSceneSequence(table);
   if (sequence.next !== expected.next || sequence.entries.length !== expected.entries.length
     || sequence.entries.some((id, index) => id !== expected.entries[index])) {
-    throw new Error('The session sequence changed. Try again.');
+    throw new Error('The session changed. Try again.');
   }
   return sequence;
 }
@@ -2814,6 +2815,54 @@ const scenePreview = $('scene-preview-dialog');
 const scenePreviewImage = $('scene-preview-map').querySelector('img');
 let previewRequest = 0;
 let previewMapUrl;
+let previewCameraScene;
+const previewCamera = $('scene-preview-camera');
+const previewFocus = $('scene-preview-focus');
+
+function drawPreviewFocus() {
+  previewFocus.style.left = `${previewCamera.elements.x.valueAsNumber}%`;
+  previewFocus.style.top = `${previewCamera.elements.y.valueAsNumber}%`;
+}
+
+previewCamera.addEventListener('input', drawPreviewFocus);
+$('scene-preview-map').addEventListener('click', (event) => {
+  if (previewCamera.hidden) return;
+  const bounds = event.currentTarget.getBoundingClientRect();
+  previewCamera.elements.x.value = Math.max(0, Math.min(100, Math.round(100 * (event.clientX - bounds.left) / bounds.width)));
+  previewCamera.elements.y.value = Math.max(0, Math.min(100, Math.round(100 * (event.clientY - bounds.top) / bounds.height)));
+  drawPreviewFocus();
+});
+
+previewCamera.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const scene = previewCameraScene;
+  if (!scene || !canManageScenes() || !scenePreview.open) return;
+  const button = previewCamera.querySelector('button');
+  const status = $('scene-preview-status');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    const initialView = parseSceneView({
+      x: previewCamera.elements.x.valueAsNumber / 100,
+      y: previewCamera.elements.y.valueAsNumber / 100,
+      zoom: previewCamera.elements.zoom.valueAsNumber / 100,
+    });
+    await markChanged((table) => {
+      const target = table.scenes?.find(({ sceneId }) => sceneId === scene.sceneId);
+      if (!target || (target.mapVersion ?? null) !== (scene.mapVersion ?? null)) {
+        throw new Error('The scene or its map changed. Reopen the preview and try again.');
+      }
+      return { scenes: table.scenes.map((entry) => entry === target ? { ...entry, initialView } : entry) };
+    });
+    state.scenes = state.scenes.map((entry) => entry.sceneId === scene.sceneId
+      && (entry.mapVersion ?? null) === (scene.mapVersion ?? null) ? { ...entry, initialView } : entry);
+    if (scenePreview.open && previewCameraScene === scene) status.textContent = 'Starting view saved.';
+  } catch (error) {
+    if (scenePreview.open && previewCameraScene === scene) status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
 
 function releaseScenePreview() {
   scenePreviewImage.removeAttribute('src');
@@ -2839,6 +2888,8 @@ async function previewScene(id) {
   const roster = $('scene-preview-roster');
   releaseScenePreview();
   frame.hidden = true;
+  previewCameraScene = undefined;
+  previewCamera.hidden = previewFocus.hidden = true;
   status.textContent = 'Loading preview…';
   roster.textContent = '';
   $('scene-preview-title').textContent = current ? state.map.name : sceneMapDetails(scene).name;
@@ -2869,6 +2920,15 @@ async function previewScene(id) {
     roster.textContent = tokens.length ? tokens.map(({ name, gmOnly }) => gmOnly ? `${name} (GM only)` : name).join(' · ') : 'No tokens placed.';
     status.textContent = map.url ? '' : 'No map assigned.';
     frame.hidden = !map.url && !tokens.length;
+    if (!current && map.url) {
+      previewCameraScene = scene;
+      const view = scene.initialView ?? { x: 0.5, y: 0.5, zoom: 1 };
+      previewCamera.elements.x.value = view.x * 100;
+      previewCamera.elements.y.value = view.y * 100;
+      previewCamera.elements.zoom.value = view.zoom * 100;
+      drawPreviewFocus();
+      previewCamera.hidden = previewFocus.hidden = false;
+    }
   } catch (error) {
     if (scenePreview.open && request === previewRequest) status.textContent = error.message;
   }
@@ -3095,7 +3155,7 @@ $('scene-sequence-list').addEventListener('click', async (event) => {
 });
 $('scene-sequence-restart').addEventListener('click', () => void changeSceneSequence((sequence) => ({ ...sequence, next: 0 })));
 $('scene-sequence-clear').addEventListener('click', () => {
-  if (canManageScenes() && window.confirm('Clear all entries from the session sequence?')) {
+  if (canManageScenes() && window.confirm('Clear all scenes from the session?')) {
     void changeSceneSequence(() => ({ entries: [], next: 0 }));
   }
 });
@@ -3109,6 +3169,18 @@ $('scene-next-preview').addEventListener('click', () => {
   if (next < entries.length) void previewScene(entries[next]);
 });
 $('scene-sequence-next').addEventListener('click', advanceSceneSequence);
+$('scene-sequence-defer').addEventListener('click', async () => {
+  const { entries, next } = state.sceneSequence;
+  if (entries.length - next < 2) return;
+  const name = $('scene-next-name').textContent;
+  const saved = await changeSceneSequence(({ entries: latest, next: index }) => ({
+    entries: [...latest.slice(0, index), ...latest.slice(index + 1), latest[index]],
+    next: index,
+  }));
+  if (saved && $('scenes-dialog').open) {
+    $('scene-message').textContent = `Moved ${name} to the end of the session.`;
+  }
+});
 $('scene-duplicate').addEventListener('click', () => void duplicateScene());
 $('scene-preload').addEventListener('click', () => void preloadScene());
 $('scene-preview-open').addEventListener('click', () => void previewScene(selectedSceneId()));
