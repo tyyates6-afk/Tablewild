@@ -121,7 +121,9 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
     element.remove();
     windows.delete(id);
     if (returnFocus || hadFocus) {
-      const target = $('handouts-panel').hidden ? $('viewport') : $('handouts-panel').querySelector(`[data-handout-id="${id}"]`) ?? $('handouts-tab');
+      const panel = $('handouts-panel');
+      const row = panel.querySelector(`[data-handout-id="${id}"]`);
+      const target = panel.hidden ? $('viewport') : row?.getClientRects().length ? row : $('handouts-tab');
       target.focus({ preventScroll: true });
     }
   }
@@ -201,6 +203,42 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
 
   }
 
+  const filter = $('handout-filter');
+  const clearFilter = $('handout-filter-clear');
+  const questSection = $('quest-section');
+  const questList = $('quest-list');
+  let questWasOpen;
+
+  function filterRows() {
+    const query = filter.value.trim().toLocaleLowerCase();
+    let matchingQuests = 0;
+    for (const [rows, empty, item] of [[list, $('handouts-empty'), 'handouts'], [questList, $('quest-empty'), 'quests']]) {
+      let matches = 0;
+      for (const row of rows.children) {
+        row.hidden = !row.querySelector('span').textContent.toLocaleLowerCase().includes(query);
+        if (!row.hidden) matches++;
+      }
+      empty.hidden = matches > 0;
+      empty.textContent = rows.children.length ? `No matching ${item}.` : `No ${item} yet.`;
+      if (rows === questList) matchingQuests = matches;
+    }
+    clearFilter.disabled = !filter.value;
+    if (query) {
+      questWasOpen ??= questSection.open;
+      if (matchingQuests) questSection.open = true;
+    } else if (questWasOpen !== undefined) {
+      questSection.open = questWasOpen;
+      questWasOpen = undefined;
+    }
+  }
+
+  filter.addEventListener('input', filterRows);
+  clearFilter.addEventListener('click', () => {
+    filter.value = '';
+    filterRows();
+    filter.focus();
+  });
+
   function render(handouts) {
     const unchanged = handouts.length === entries.size && handouts.every((handout) => {
       const previous = entries.get(handout.id);
@@ -218,8 +256,6 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
     }
     const ordinary = handouts.filter((entry) => !entry.quest);
     const quests = handouts.filter((entry) => entry.quest);
-    $('handouts-empty').hidden = ordinary.length > 0;
-    $('quest-empty').hidden = quests.length > 0;
     const focusedId = document.activeElement?.dataset.handoutId;
     const makeRow = (handout) => {
       const row = document.createElement('li');
@@ -246,8 +282,9 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
       return row;
     };
     list.replaceChildren(...ordinary.map(makeRow));
-    $('quest-list').replaceChildren(...quests.map(makeRow));
-    if (focusedId) ($('handouts-panel').querySelector(`[data-handout-id="${focusedId}"]`) ?? $('handouts-tab')).focus({ preventScroll: true });
+    questList.replaceChildren(...quests.map(makeRow));
+    filterRows();
+    if (focusedId) ($('handouts-panel').querySelector(`li:not([hidden]) [data-handout-id="${focusedId}"]`) ?? $('handouts-tab')).focus({ preventScroll: true });
   }
 
   function showError(message = '') {

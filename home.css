@@ -66,7 +66,8 @@ body:has(.campaign-home:not([hidden])) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   margin-bottom: 15px;
 }
 .campaign-library-header h2 {
@@ -77,6 +78,7 @@ body:has(.campaign-home:not([hidden])) {
   letter-spacing: -.018em;
 }
 .campaign-library-header .button { min-height: 40px; padding-inline: 13px; }
+.campaign-library-actions { display: flex; flex-wrap: wrap; gap: 7px; }
 
 .campaign-loading, .campaign-home-error {
   padding: 13px 15px;

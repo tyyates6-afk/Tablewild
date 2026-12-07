@@ -18,7 +18,7 @@ export function chatTranscript(entries) {
   }).join('\n\n') + '\n';
 }
 
-export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave }) {
+export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onActionSave }) {
   const list = panel.querySelector('#chat-list');
   const form = panel.querySelector('#chat-form');
   const text = panel.querySelector('#chat-text');
@@ -28,10 +28,16 @@ export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave 
   const style = panel.querySelector('#chat-style');
   const exportButton = panel.querySelector('#chat-export');
   const status = panel.querySelector('#chat-status');
+  const latest = panel.querySelector('#chat-latest');
   let previous = '';
   let previousRecipients = '';
   let previousSpeakers = '';
   let messages = [];
+  let scope = null;
+  let initialized = false;
+  let following = true;
+  let position = null;
+  const unread = new Set();
   let sending = false;
   const pendingReactions = new Set();
   const pendingActions = new Set();
@@ -41,6 +47,54 @@ export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave 
     element.textContent = content;
     return element;
   }
+
+  function isVisible() {
+    return !panel.hidden && list.clientHeight > 0 && getComputedStyle(panel).visibility === 'visible';
+  }
+
+  function updateNavigation() {
+    latest.hidden = following && unread.size === 0;
+    latest.textContent = unread.size ? `${unread.size} new ${unread.size === 1 ? 'message' : 'messages'} · Jump to latest` : 'Jump to latest';
+    if (unread.size) {
+      tab.dataset.unread = 'true';
+      tab.setAttribute('aria-label', `Chat, ${unread.size} unread`);
+    } else {
+      delete tab.dataset.unread;
+      tab.removeAttribute('aria-label');
+    }
+  }
+
+  function rememberPosition() {
+    const top = list.getBoundingClientRect().top;
+    const row = [...list.children].find((entry) => entry.getBoundingClientRect().bottom > top);
+    position = { id: row?.dataset.entryId, offset: (row?.getBoundingClientRect().top ?? top) - top, scroll: list.scrollTop };
+  }
+
+  function syncViewport() {
+    if (!isVisible()) return;
+    if (following) {
+      unread.clear();
+      updateNavigation();
+      list.scrollTop = list.scrollHeight;
+    } else if (position) {
+      list.scrollTop = position.scroll;
+      const row = position.id && list.querySelector(`[data-entry-id="${CSS.escape(position.id)}"]`);
+      if (row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - position.offset;
+    }
+  }
+
+  list.addEventListener('scroll', () => {
+    if (!isVisible()) return;
+    following = list.scrollHeight - list.scrollTop - list.clientHeight < 36;
+    if (following) unread.clear();
+    else rememberPosition();
+    updateNavigation();
+  });
+  latest.addEventListener('click', () => {
+    following = true;
+    syncViewport();
+    list.focus({ preventScroll: true });
+  });
 
   function reactionControls(entry, canReact) {
     const badges = Object.entries(chatReactions).flatMap(([name, [symbol]]) =>
@@ -163,7 +217,26 @@ export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave 
     return row;
   }
 
-  function render(entries, { canPost, recipients, speakers, target, saveCharacter, roomStatus = '' }) {
+  function render(entries, { canPost, recipients, speakers, target, saveCharacter,
+    roomStatus = '', chatScope = null, viewer = null, historyReady = true }) {
+    if (scope !== chatScope) {
+      scope = chatScope;
+      previous = '';
+      messages = [];
+      initialized = false;
+      following = true;
+      position = null;
+      unread.clear();
+    }
+    if (initialized && (!isVisible() || !following)) {
+      const previousIds = new Set(messages.map(({ id }) => id));
+      for (const entry of entries) {
+        if (!entry.hidden && entry.authorId !== viewer && !previousIds.has(entry.id)) unread.add(entry.id);
+      }
+    }
+    const present = new Set(entries.map(({ id }) => id));
+    for (const id of unread) if (!present.has(id)) unread.delete(id);
+    initialized ||= historyReady;
     messages = entries;
     exportButton.disabled = !entries.length;
     form.hidden = !canPost;
@@ -187,7 +260,7 @@ export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave 
       entries.map(({ id, reactions, hidden, action }) => [id, reactions, hidden, action?.applied])]);
     if (previous === signature && list.childElementCount) return;
     previous = signature;
-    const atEnd = list.scrollHeight - list.scrollTop - list.clientHeight < 36;
+    if (isVisible() && !following) rememberPosition();
     const openDisclosures = new Set([...list.querySelectorAll('details[open]')].map((details) =>
       `${details.closest('[data-entry-id]').dataset.entryId}:${details.dataset.disclosure}`));
     const focused = document.activeElement;
@@ -203,7 +276,8 @@ export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave 
     if (focusEntry && focusReaction) {
       list.querySelector(`[data-entry-id="${CSS.escape(focusEntry)}"] [data-reaction="${CSS.escape(focusReaction)}"]`)?.focus({ preventScroll: true });
     }
-    if (atEnd) list.scrollTop = list.scrollHeight;
+    updateNavigation();
+    syncViewport();
   }
 
   form.addEventListener('submit', async (event) => {
@@ -236,5 +310,5 @@ export function setupChat({ panel, onSend, onReact, onApplyAction, onActionSave 
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-  return { render };
+  return { render, syncViewport };
 }

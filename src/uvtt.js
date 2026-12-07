@@ -32,7 +32,7 @@ function decodeImage(encoded) {
   return new Blob([bytes], { type: detected.mime });
 }
 
-function clipSegment(a, b, size) {
+export function clipSegment(a, b, size) {
   let first = 0;
   let last = 1;
   for (const [axis, limit] of [['x', size.width], ['y', size.height]]) {

@@ -488,20 +488,30 @@ export function readSceneSequence(table) {
   };
 }
 
-async function encodeScene(scene) {
-  const mapData = scene.mapFile ? await readDataUrl(scene.mapFile) : null;
-  return { ...parseContents(scene), sceneId: parseSceneId(scene.sceneId), mapData };
+// Each non-final slice must contain a whole number of base64 groups.
+const BACKUP_IMAGE_CHUNK_SIZE = 3 * 256 * 1024;
+
+async function encodeBackupImage(image) {
+  if (!image) return 'null';
+  if (!IMAGE_TYPES.has(image.type) || !image.size) throw new Error('The map must be a supported embedded image.');
+  const parts = [`"data:${image.type};base64,`];
+  for (let offset = 0; offset < image.size; offset += BACKUP_IMAGE_CHUNK_SIZE) {
+    const slice = image.slice(offset, offset + BACKUP_IMAGE_CHUNK_SIZE, image.type);
+    const { base64 } = parseImageUrl(await readDataUrl(slice), 'The map');
+    parts.push(new Blob([base64]));
+  }
+  parts.push('"');
+  return new Blob(parts);
 }
 
-export async function exportTable(snapshot) {
+export async function exportTable(snapshot, { onProgress = () => {} } = {}) {
   const contents = parseContents(snapshot);
-  const mapData = snapshot.mapFile ? await readDataUrl(snapshot.mapFile) : null;
-  if (mapData !== null) parseImageUrl(mapData, 'The map');
-
-  return new Blob([JSON.stringify({
+  const scenes = snapshot.scenes ?? [];
+  if (!Array.isArray(scenes)) throw new Error('The campaign has an invalid scene list.');
+  const total = scenes.length + 1;
+  const metadata = JSON.stringify({
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
-    mapData,
     ...contents,
     handouts: parseHandouts(snapshot.handouts ?? []),
     characters: parseCharacters(snapshot.characters ?? []),
@@ -514,8 +524,18 @@ export async function exportTable(snapshot) {
     scenePosition: snapshot.scenePosition,
     sceneFolders: parseSceneFolders(snapshot.sceneFolders),
     sceneSequence: readSceneSequence(snapshot),
-    scenes: await Promise.all((snapshot.scenes ?? []).map(encodeScene)),
-  })], { type: 'application/json' });
+  });
+  onProgress({ completed: 0, total });
+  const parts = [metadata.slice(0, -1), ',"mapData":', await encodeBackupImage(snapshot.mapFile), ',"scenes":['];
+  onProgress({ completed: 1, total });
+  for (const [index, scene] of scenes.entries()) {
+    const record = JSON.stringify({ ...parseContents(scene), sceneId: parseSceneId(scene.sceneId) });
+    if (index > 0) parts.push(',');
+    parts.push(record.slice(0, -1), ',"mapData":', await encodeBackupImage(scene.mapFile), '}');
+    onProgress({ completed: index + 2, total });
+  }
+  parts.push(']}');
+  return new Blob(parts, { type: 'application/json' });
 }
 
 export async function importTable(file) {

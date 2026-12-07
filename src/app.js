@@ -7,6 +7,7 @@ import { setupChat } from './chat.js';
 import { setupMacros } from './macros.js';
 import { setupTableCall } from './table-call.js';
 import { parseUvtt } from './uvtt.js';
+import { setupFoundrySceneImport } from './scene-import-dialog.js';
 import { setupFriends } from './friends.js';
 import { accountApi } from './account-api.js';
 import { advanceConditionRound, createConditionEditor, renderConditionBadges } from './token-conditions.js';
@@ -135,6 +136,7 @@ let chatRoomId = null;
 let chatRevision = 0;
 let roomMessages = [];
 let chatLoading = null;
+let lastChatRefresh = { room: null, at: 0 };
 let diceFeed = { room: null, viewer: null, seen: new Set() };
 let editingTokenId = null;
 let tokenDialogSession = 0;
@@ -158,6 +160,7 @@ let pendingCharacterWrites = 0;
 let pendingPlayerMoves = 0;
 const onlineChanges = [];
 let tableFileBusy = false;
+let backupExporting = false;
 let toastTimeout;
 const workspace = document.querySelector('.workspace');
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tablewild-campaigns') : null;
@@ -228,7 +231,7 @@ const dice = setupDice({
     markChanged({ [rollHistoryKey]: history });
   },
 });
-const chat = setupChat({ panel: $('chat-panel'), onSend: postChat, onReact: (reaction) => postChat({ kind: 'reaction', ...reaction }),
+const chat = setupChat({ panel: $('chat-panel'), tab: $('chat-tab'), onSend: postChat, onReact: (reaction) => postChat({ kind: 'reaction', ...reaction }),
   onApplyAction: isGM ? (entryId, tokenId, portion) => postChat({ kind: 'apply-sheet-action', entryId, tokenId, portion }) : null,
   onActionSave: async (id, save, name) => {
     const character = state.characters.find((entry) => entry.id === id);
@@ -610,7 +613,7 @@ function watchMoves(room, config) {
   if (!config || realtimeUpdates?.room === room) return;
   const close = subscribeToMoves(config, (chatChanged) => {
     if (onlineRoom !== room) return;
-    if (chatChanged && (dice.animationsEnabled() || activeTab === 'chat' || activeTab === 'dice')) void refreshChat(room);
+    if (chatChanged) void refreshChat(room);
     requestOnlinePull();
   });
   if (close) realtimeUpdates = { room, close };
@@ -735,7 +738,8 @@ function syncPendingRoomWrites(room) {
 async function pullOnline() {
   const room = onlineRoom;
   if (!room || onlinePulling) return;
-  if (activeTab === 'chat' || activeTab === 'dice') void refreshChat(room);
+  if (activeTab === 'chat' || activeTab === 'dice' || lastChatRefresh.room !== room
+    || Date.now() - lastChatRefresh.at >= 15000) void refreshChat(room);
   clearTimeout(onlineTimer);
   onlinePulling = true;
   try {
@@ -1071,6 +1075,7 @@ function setTab(name, focus = false) {
     if (selected && focus) tab.focus();
   }
   $('grid-tool').setAttribute('aria-pressed', String(name === 'grid'));
+  if (name === 'chat') chat.syncViewport();
   if ((name === 'chat' || name === 'dice') && onlineRoom) void refreshChat(onlineRoom);
   if (updateVisionView) renderBoard();
 }
@@ -1196,6 +1201,9 @@ function renderTableChat(roomStatus) {
     speakers: speakerChoices,
     target: isGM ? target : null,
     saveCharacter,
+    chatScope: JSON.stringify([activeCampaign?.id, onlineRoom?.id, viewer]),
+    viewer,
+    historyReady: !onlineRoom || chatRevision > 0,
     roomStatus: roomStatus ?? (onlineGuest && !onlineRoom ? 'Room ended.'
       : !canPostChat() && onlineGuest ? 'Spectator chat is view-only.' : ''),
   });
@@ -1227,6 +1235,7 @@ function showNewLiveRoll(room, viewer, entries) {
 async function refreshChat(room) {
   if (chatLoading === room) return;
   chatLoading = room;
+  lastChatRefresh = { room, at: Date.now() };
   const viewer = chatAuthorId();
   try {
     const result = await liveApi.chat(room);
@@ -1586,6 +1595,7 @@ function setPhoneView(view) {
   workspace.dataset.phoneView = view;
   $('phone-map').setAttribute('aria-pressed', String(view === 'map'));
   $('phone-controls').setAttribute('aria-pressed', String(view === 'controls'));
+  if (activeTab === 'chat') chat.syncViewport();
 }
 
 function revealControls() {
@@ -2333,7 +2343,7 @@ function mapImportStatus({ bundle }, ordinaryMessage) {
 async function uploadMap(file) {
   const sceneId = state.sceneId;
   const version = state.map.version;
-  const name = file.name.replace(/\.[^.]+$/u, '').replace(/[_-]+/gu, ' ').trim().slice(0, 160) || 'Imported map';
+  const name = mapFileName(file);
   const imported = await prepareMapImport(file, sceneId ? state.map.name : name);
   try {
     if (!confirmMapSetup(state, imported.bundle)) return;
@@ -2345,6 +2355,10 @@ async function uploadMap(file) {
   } finally {
     if (imported.map.url !== state.map.url) URL.revokeObjectURL(imported.map.url);
   }
+}
+
+function mapFileName(file) {
+  return file.name.replace(/\.[^.]+$/u, '').replace(/[_-]+/gu, ' ').trim().slice(0, 160) || 'Imported map';
 }
 
 async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
@@ -2594,14 +2608,79 @@ function newScene(name) {
   return { ...sceneSnapshot(emptyTable(BLANK_MAP)), mapName: name, sceneId: crypto.randomUUID() };
 }
 
+async function sceneFromMapFile(file, title) {
+  const imported = await prepareMapImport(file, title);
+  try {
+    return { scene: { ...newScene(title), ...mapImportPatch({}, imported) }, importResult: imported };
+  } finally {
+    URL.revokeObjectURL(imported.map.url);
+  }
+}
+
+async function importNewSceneMaps() {
+  const input = $('scene-map-file');
+  const files = [...input.files];
+  input.value = '';
+  if (!files.length || !canManageScenes()) return;
+  const folder = $('scene-folder-filter').value;
+  await runSceneOperation(async () => {
+    const scenes = [];
+    const messages = [];
+    for (const file of files) {
+      try {
+        const { scene, importResult } = await sceneFromMapFile(file, mapFileName(file));
+        scenes.push(scene);
+        for (const warning of importResult.bundle?.warnings ?? []) messages.push(`${file.name}: ${warning}`);
+      } catch (error) {
+        messages.push(`Skipped ${file.name}. ${error.message}`);
+      }
+    }
+    if (scenes.length) {
+      await saveScenePatch((table) => {
+        const sceneFolder = sceneFolderPaths(table).has(folder) ? folder : '';
+        return { scenes: [...(table.scenes ?? []), ...scenes.map((scene) => ({ ...scene, sceneFolder }))] };
+      });
+      renderScenes(scenes[0].sceneId);
+    }
+    const summary = scenes.length === 1 ? `Added ${scenes[0].mapName} as a new scene.` : `Added ${scenes.length} new scenes.`;
+    $('scene-message').textContent = [scenes.length ? summary : 'No scenes imported.', ...messages].join(' ');
+  });
+}
+
+if (isGM) setupFoundrySceneImport({
+  dialog: $('foundry-import-dialog'),
+  trigger: $('foundry-import-open'),
+  canOpen: canManageScenes,
+  async loadImage(file) {
+    const blob = imageBlob(file, MAP_LIMIT);
+    const map = await makeUploadMap(blob, mapFileName(file), crypto.randomUUID());
+    return { blob, map };
+  },
+  async onImport({ scene: imported, map, blob }) {
+    const { name, grid, vision, tokens, sceneScale } = imported;
+    const folder = $('scene-folder-filter').value;
+    const scene = {
+      ...newScene(name), mapName: name, mapKind: 'upload', mapVersion: map.version, mapFile: blob,
+      grid, vision, tokens, sceneScale,
+    };
+    const saved = await runSceneOperation(async () => {
+      await saveScenePatch((table) => ({
+        scenes: [...(table.scenes ?? []), { ...scene, sceneFolder: sceneFolderPaths(table).has(folder) ? folder : '' }],
+      }));
+      renderScenes(scene.sceneId);
+      $('scene-message').textContent = `Imported ${name} as a new scene.`;
+    });
+    if (!saved) throw new Error($('scene-message').textContent || 'The campaign is busy. Try importing again.');
+  },
+});
+
 async function applyCampaignImport(entry, file) {
   if (!canManageScenes()) throw new Error('Open a campaign in GM mode to import this item.');
   const { id, title, kind } = entry;
   let update;
   if (kind === 'map') {
-    const imported = await prepareMapImport(file, title);
-    const scene = { ...newScene(title), ...mapImportPatch({}, imported), sceneId: id };
-    URL.revokeObjectURL(imported.map.url);
+    const { scene } = await sceneFromMapFile(file, title);
+    scene.sceneId = id;
     update = (table) => (table.sceneId === id || table.scenes?.some(({ sceneId }) => sceneId === id))
       ? null : { scenes: [...(table.scenes ?? []), scene] };
   } else if (kind === 'sheet') {
@@ -3116,6 +3195,8 @@ $('scenes-dialog').addEventListener('cancel', (event) => {
   if ($('scenes-dialog').inert) event.preventDefault();
 });
 $('scene-add-form').addEventListener('submit', addScene);
+$('scene-import-map').addEventListener('click', () => $('scene-map-file').click());
+$('scene-map-file').addEventListener('change', importNewSceneMaps);
 $('scene-folder-form').addEventListener('submit', addSceneFolder);
 $('scene-folder-remove').addEventListener('click', removeSceneFolder);
 $('scene-folder-filter').addEventListener('change', ({ currentTarget }) => renderScenes(state.sceneId, currentTarget.value));
@@ -3225,55 +3306,161 @@ $('scene-edit-cancel').addEventListener('click', () => {
 $('scene-edit-form').addEventListener('submit', editScene);
 $('scene-delete').addEventListener('click', deleteScene);
 
-async function handleTableFiles(input, callback) {
+async function handleTableFiles(input, callback, options) {
   const file = input.files[0];
   input.value = '';
-  await handleTableFile(file, callback);
+  await handleTableFile(file, callback, options);
 }
 
-async function handleTableFile(file, callback) {
-  if (!isGM || !activeCampaign || workspace.inert || !file || tableFileBusy) return;
+async function handleTableFile(file, callback, { fromHome = false } = {}) {
+  const allowed = fromHome ? !activeCampaign && !$('campaign-home').hidden
+    : isGM && activeCampaign && !workspace.inert;
+  if (!allowed || !file || tableFileBusy) return;
   tableFileBusy = true;
+  if (fromHome) home.setError('');
+  $('home-import-backup').disabled = true;
   $('upload-map').disabled = true;
   $('import-table').disabled = true;
   $('export-table').disabled = true;
   try {
     await callback(file);
   } catch (error) {
-    toast(error.message);
+    if (fromHome) home.setError(error.message);
+    else toast(error.message);
   } finally {
     tableFileBusy = false;
+    $('home-import-backup').disabled = false;
     $('upload-map').disabled = false;
     $('import-table').disabled = false;
-    $('export-table').disabled = false;
+    $('export-table').disabled = backupExporting;
   }
 }
 
 async function openBackup(file) {
-  const table = await importTable(file);
-  if (!window.confirm('Replace the current campaign table with this backup?')) return;
-  workspace.inert = true;
+  const contents = await importTable(file);
+  const table = {
+    ...emptyTable(BLANK_MAP), ...contents,
+    mapVersion: contents.mapFile ? crypto.randomUUID() : null,
+    initialView: contents.initialView ?? null,
+    sceneFolder: contents.sceneFolder ?? '',
+    sceneScale: contents.sceneScale ?? defaultSceneScale,
+    vision: contents.vision ?? defaultVision,
+    annotations: contents.annotations ?? defaultAnnotations,
+    regions: contents.regions ?? defaultRegions,
+  };
+  const preparedMap = await prepareSceneMap(table);
   try {
-    await restoreTable({ ...table, mapVersion: table.mapFile ? crypto.randomUUID() : null });
-    if (!board.applyView(state.initialView)) board.fit();
+    await reviewBackup(file.name, { ...table, mapName: preparedMap.name }, preparedMap);
   } finally {
-    workspace.inert = false;
+    if (table.mapFile && preparedMap.url !== state.map.url) URL.revokeObjectURL(preparedMap.url);
   }
-  markChanged(snapshot());
-  toast('Table backup opened');
+}
+
+async function reviewBackup(filename, table, preparedMap) {
+  const dialog = $('backup-review-dialog');
+  const close = $('backup-review-close');
+  const copy = $('backup-review-copy');
+  const replace = $('backup-review-replace');
+  const canReplace = Boolean(isGM && activeCampaign);
+  const name = $('backup-review-name');
+  const openCopy = $('backup-review-open-copy');
+  const status = $('backup-review-status');
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  let saving = false;
+  let savedCopy = false;
+  const suffix = ' (restored)';
+  const count = (quantity, noun) => `${quantity} ${noun}${quantity === 1 ? '' : 's'}`;
+  $('backup-review-file').textContent = filename;
+  $('backup-review-summary').textContent = [
+    `Active scene: ${table.mapName}`,
+    count(1 + table.scenes.length, 'scene'),
+    count(table.characters.length, 'character sheet'),
+    count(table.handouts.length, 'handout'),
+  ].join(' · ');
+  name.value = (activeCampaign?.name ?? table.mapName).slice(0, name.maxLength - suffix.length) + suffix;
+  replace.hidden = $('backup-review-replace-help').hidden = !canReplace;
+  status.textContent = onlineRoom ? 'Replacing the campaign updates its live room. Existing invitations stay tied to that room.' : '';
+  openCopy.hidden = true;
+  openCopy.removeAttribute('href');
+  name.disabled = copy.disabled = replace.disabled = close.disabled = false;
+
+  async function applyBackup(asCopy) {
+    if (saving || savedCopy || (asCopy ? !name.reportValidity() : !canReplace)) return;
+    saving = true;
+    name.disabled = copy.disabled = replace.disabled = close.disabled = true;
+    status.textContent = 'Saving campaign…';
+    try {
+      if (asCopy) {
+        const campaign = await createCampaign(name.value, { ...table, onlineRoom: null });
+        channel?.postMessage({ id: campaign.id });
+        if (!canReplace) await refreshLibrary();
+        openCopy.href = `?campaign=${encodeURIComponent(campaign.id)}&mode=gm`;
+        openCopy.hidden = false;
+        savedCopy = true;
+        status.textContent = `Created ${campaign.name}.`;
+        openCopy.focus();
+      } else {
+        workspace.inert = true;
+        try {
+          await saveScenePatch(table, preparedMap);
+          if (!board.applyView(state.initialView)) board.fit();
+        } finally {
+          workspace.inert = false;
+          void synchronizeCampaign();
+        }
+        dialog.close();
+        toast('Campaign restored from backup.');
+      }
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      saving = false;
+      close.disabled = false;
+      name.disabled = copy.disabled = replace.disabled = savedCopy;
+    }
+  }
+
+  close.addEventListener('click', () => { if (!saving) dialog.close(); }, { signal });
+  dialog.addEventListener('cancel', (event) => { if (saving) event.preventDefault(); }, { signal });
+  copy.addEventListener('click', () => void applyBackup(true), { signal });
+  replace.addEventListener('click', () => void applyBackup(false), { signal });
+  name.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    void applyBackup(true);
+  }, { signal });
+  const closed = new Promise((resolve) => dialog.addEventListener('close', resolve, { once: true, signal }));
+  try {
+    dialog.showModal();
+    await closed;
+  } finally {
+    listeners.abort();
+  }
 }
 
 async function downloadBackup() {
-  if (!isGM || !activeCampaign) return;
+  if (!isGM || !activeCampaign || tableFileBusy || backupExporting) return;
   const button = $('export-table');
+  const label = $('export-table-label');
+  const progress = $('backup-export-progress');
+  backupExporting = true;
   button.disabled = true;
+  button.setAttribute('aria-busy', 'true');
+  label.textContent = progress.textContent = 'Preparing backup…';
   try {
     await writeQueue;
-    const blob = await exportTable(snapshot());
+    const table = structuredClone(snapshot());
+    const blob = await exportTable(table, {
+      onProgress({ completed, total }) {
+        label.textContent = `Backup ${completed}/${total}`;
+        progress.textContent = `Preparing backup. ${completed} of ${total} scenes.`;
+      },
+    });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    const basename = state.map.name.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '');
+    const basename = table.mapName.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '');
     link.download = `${basename || 'table'}.vtt`;
     document.body.append(link);
     link.click();
@@ -3283,6 +3470,10 @@ async function downloadBackup() {
   } catch (error) {
     toast(error.message);
   } finally {
+    backupExporting = false;
+    button.removeAttribute('aria-busy');
+    label.textContent = 'Save backup';
+    progress.textContent = '';
     button.disabled = tableFileBusy;
   }
 }
@@ -3511,6 +3702,8 @@ $('follow-view').addEventListener('click', () => {
   followMapView();
 });
 $('import-table').addEventListener('click', () => $('table-file').click());
+$('home-import-backup').addEventListener('click', () => $('home-backup-file').click());
+$('home-backup-file').addEventListener('change', () => handleTableFiles($('home-backup-file'), openBackup, { fromHome: true }));
 $('export-table').addEventListener('click', downloadBackup);
 $('map-file').addEventListener('change', () => handleTableFiles($('map-file'), uploadMap));
 $('table-file').addEventListener('change', () => handleTableFiles($('table-file'), openBackup));
