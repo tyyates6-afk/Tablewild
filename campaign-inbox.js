@@ -107,8 +107,7 @@ async function list(directory) {
   return rows.filter(Boolean).sort((a, b) => a.createdAt - b.createdAt);
 }
 
-export async function stageImport({ inbox, kind, title, path, text = '' }) {
-  const directory = join(root, checkedId(inbox));
+async function prepareImport({ kind, title, path, text = '' }) {
   if (!Object.hasOwn(types, kind) || typeof title !== 'string' || !title.trim() || title.trim().length > 80
     || typeof text !== 'string' || text.length > 12000 || path != null && typeof path !== 'string') {
     throw new Error('Choose a valid import type and title. Keep notes to 12,000 characters.');
@@ -127,15 +126,37 @@ export async function stageImport({ inbox, kind, title, path, text = '' }) {
       if (file.bytes.length > limits[kind]) throw new Error('Choose a smaller file.');
     } finally { await reader.close(); }
   }
-  if ((await list(directory)).length >= 24) throw new Error('Review the pending imports before staging more.');
-  const id = randomUUID();
-  const entry = { id, kind, title: title.trim(), text: text.trim(), createdAt: Date.now(),
+  const entry = { id: randomUUID(), kind, title: title.trim(), text: text.trim(), createdAt: Date.now(),
     ...(file && { file: { name: file.name, type: file.type } }) };
-  const target = join(directory, id);
+  return { entry, file };
+}
+
+export async function stageImport({ inbox, ...input }) {
+  const directory = join(root, checkedId(inbox));
+  const { entry, file } = await prepareImport(input);
+  if ((await list(directory)).length >= 24) throw new Error('Review the pending imports before staging more.');
+  const target = join(directory, entry.id);
   await mkdir(target, { recursive: true });
   if (file) await writeFile(join(target, 'asset'), file.bytes, { flag: 'wx' });
   await writeFile(join(target, 'entry.json'), JSON.stringify(entry), { flag: 'wx' });
-  return { id, kind, title: entry.title, queued: true };
+  return { id: entry.id, kind: entry.kind, title: entry.title, queued: true };
+}
+
+export async function createImportPackage(input) {
+  const { entry, file } = await prepareImport(input);
+  if (file && (!file.bytes.length || file.name.length > 255)) throw new Error('Choose a nonempty file with a shorter name.');
+  const directory = join(root, 'packages');
+  const packagePath = join(directory, `${entry.id}.tablewild-import`);
+  const temporary = join(directory, `${entry.id}.tmp`);
+  const data = { format: 'tablewild-campaign-import', version: 1, entry,
+    ...(file && { asset: file.bytes.toString('base64') }) };
+
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  try {
+    await writeFile(temporary, JSON.stringify(data), { flag: 'wx', mode: 0o600 });
+    await rename(temporary, packagePath);
+  } finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; }); }
+  return { id: entry.id, kind: entry.kind, title: entry.title, packagePath };
 }
 
 export async function serveCampaignInbox(request, response, url) {

@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { createServer } = require('node:http');
-const { readFile, writeFile, mkdir, mkdtemp, rm } = require('node:fs/promises');
+const { readFile, writeFile, mkdir, mkdtemp, rm, unlink } = require('node:fs/promises');
 const { createInterface } = require('node:readline');
 const { join, resolve, dirname } = require('node:path');
 
@@ -67,8 +67,11 @@ async function main() {
   });
   try {
     await until(async () => (await fetch('http://127.0.0.1:' + mainPort).catch(() => null))?.ok, 'Static preview did not start');
-    const origin = 'http://127.0.0.1:' + await listen(proxy);
-    chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', ['--headless=new', '--no-sandbox', '--disable-background-timer-throttling', '--remote-debugging-port=0', '--remote-allow-origins=*', '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore' });
+    const port = await listen(proxy);
+    const origin = `http://127.0.0.1:${port}`;
+    const hostedOrigin = `http://tablewild.test:${port}`;
+    chrome = spawn('C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe', ['--headless=new', '--no-sandbox', '--disable-background-timer-throttling', '--remote-debugging-port=0', '--remote-allow-origins=*', '--user-data-dir=' + profile,
+      '--no-proxy-server', '--host-resolver-rules=MAP tablewild.test 127.0.0.1', '--unsafely-treat-insecure-origin-as-secure=' + hostedOrigin, 'about:blank'], { stdio: 'ignore' });
     const cdpPort = await until(async () => Number((await readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => '')).split(/\r?\n/)[0]), 'Chrome debug port unavailable', 20000);
     const browser = await fetch('http://127.0.0.1:' + cdpPort + '/json/version').then((reply) => reply.json());
     socket = new WebSocket(browser.webSocketDebuggerUrl);
@@ -265,6 +268,8 @@ async function main() {
     await playerQuery("document.querySelector('#follow-view').click()");
     await until(async () => (await playerZoom()) > playerFit, 'The opted-in player did not follow the shared view');
     console.log('The GM shared a view across different viewport sizes. The player camera stayed put until Follow GM was enabled.');
+    await cdp('Target.closeTarget', { targetId: playerTarget.result.targetId });
+    await cdp('Page.bringToFront', {}, sessionId);
 
     await click('#scenes-open');
     await click('#campaign-imports-open');
@@ -290,6 +295,7 @@ async function main() {
       replies.set(id, (packet) => { clearTimeout(timeout); packet.error ? reject(Error(packet.error.message)) : resolve(packet.result); });
       helper.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
     });
+    let packagePath;
     try {
       const initialized = await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'synthetic-qa', version: '1' } });
       assert.equal(initialized.serverInfo.name, 'tablewild-campaign-helper');
@@ -313,32 +319,70 @@ async function main() {
       assert.deepEqual(staged, before, 'Staging unexpectedly changed campaign records before approval');
       const importStaged = async (title) => {
         await js(`Array.from(document.querySelectorAll('.campaign-inbox-list li')).find(x=>x.innerText.includes(${JSON.stringify(title)})).querySelector('button').click()`);
-        await text('#campaign-imports-dialog [role="status"]', `Imported ${title}.`);
+        await text('#campaign-inbox-status', `Imported ${title}.`);
       };
       await importStaged('QA Import Map');
       await see("Array.from(document.querySelectorAll('#scene-choice option')).some(x=>x.textContent.includes('QA Import Map'))", 'Approved map was not added to the scene list');
       await importStaged('QA Import Ranger');
       await see("Array.from(document.querySelectorAll('#character-list [data-character-id]')).some(x=>x.innerText.includes('QA Import Ranger') && x.innerText.includes('GM only'))", 'Imported sheet was not GM only');
       await importStaged('QA Private Note');
-      await see("Array.from(document.querySelectorAll('#handout-list .handout-visibility')).some(x=>x.textContent==='GM only')", 'Imported note was not private by default');
+      const privateNote = "Array.from(document.querySelectorAll('#handout-list [data-handout-id]')).some(x=>x.textContent.includes('QA Private Note') && x.querySelector('small')?.textContent==='GM only')";
+      await see(privateNote, 'Imported note was not private by default');
       console.log('Staged items stayed unapplied until Import; approved map, GM-only character sheet, and GM-only note appeared.');
-      await cdp('Page.reload', {}, sessionId);
-      await see("!document.querySelector('.workspace')?.inert && document.querySelector('#map-title')", 'GM campaign did not reopen after reload');
+      const campaignUrl = await query('location.href');
+
+      const packageTool = listed.tools.find(({ name }) => name === 'create_campaign_import_package');
+      assert.deepEqual(packageTool?.inputSchema.required, ['kind', 'title']);
+      const result = await rpc('tools/call', { name: packageTool.name,
+        arguments: { kind: 'sheet', title: 'QA Hosted Sheet', path: sheetPath } });
+      assert.equal(result.isError, undefined, result.content[0].text);
+      ({ packagePath } = JSON.parse(result.content[0].text));
+      assert.ok(packagePath.endsWith('.tablewild-import'));
+
+      await cdp('Network.setBlockedURLs', { urls: ['*supabase.co*', '*/campaign-helper*'] }, sessionId);
+      await cdp('Page.navigate', { url: hostedOrigin + '/' }, sessionId);
+      await see("location.hostname === 'tablewild.test' && document.querySelector('[data-campaign-mode=gm]')?.href", 'Static campaign did not boot');
+      await click('[data-campaign-mode=gm]');
+      await see("!document.querySelector('.workspace')?.inert && !document.querySelector('.workspace')?.hidden", 'Static GM tabletop did not open');
+      await click('#scenes-open');
+      await click('#campaign-imports-open');
+      await text('#campaign-imports-dialog', 'Open a package prepared by your assistant');
+      assert.equal(await query("document.querySelector('#campaign-inbox-local').hidden"), true);
+      const { result: { root: documentRoot } } = await cdp('DOM.getDocument', {}, sessionId);
+      const { result: { nodeId } } = await cdp('DOM.querySelector', { nodeId: documentRoot.nodeId, selector: '#campaign-package-file' }, sessionId);
+      const selected = await cdp('DOM.setFileInputFiles', { nodeId, files: [packagePath] }, sessionId);
+      assert.equal(selected.error, undefined);
+      await text('#campaign-inbox-status', 'Package ready to review.');
+      assert.equal(await query("document.querySelector('#character-list').textContent.includes('QA Import Ranger')"), false);
+      await importStaged('QA Hosted Sheet');
+      await see("Array.from(document.querySelectorAll('#character-list [data-character-id]')).some(x=>x.innerText.includes('QA Import Ranger') && x.innerText.includes('GM only'))", 'Packaged sheet was not imported as GM only');
+      console.log('The static site reviewed and imported an MCP-generated sheet package with the local inbox blocked.');
+
+      await cdp('Network.setBlockedURLs', { urls: ['*supabase.co*'] }, sessionId);
+      const reopened = await cdp('Page.navigate', { url: campaignUrl }, sessionId);
+      assert.equal(reopened.error || reopened.result?.errorText, undefined);
+      try {
+        await see("location.hostname === '127.0.0.1' && document.querySelector('.workspace')?.inert === false && !document.querySelector('.workspace')?.hidden", 'GM campaign did not reopen');
+      } catch (error) {
+        const status = await query(`({ route: location.pathname + location.search, view: document.body?.dataset.view,
+          state: document.readyState, error: document.querySelector('#campaign-home-error')?.textContent })`);
+        throw new Error(`${error.message}. ${JSON.stringify(status)}`);
+      }
       await click('#scenes-open');
       await see("Array.from(document.querySelectorAll('#scene-choice option')).some(x=>x.textContent.includes('QA Import Map'))", 'Imported map did not persist after reload');
       await click('#characters-tab');
       await see("Array.from(document.querySelectorAll('#character-list [data-character-id]')).some(x=>x.innerText.includes('QA Import Ranger') && x.innerText.includes('GM only'))", 'Private imported sheet did not persist after reload');
       await click('#handouts-tab');
-      await see("Array.from(document.querySelectorAll('#handout-list .handout-visibility')).some(x=>x.textContent==='GM only')", 'Private imported note did not persist after reload');
+      await see(privateNote, 'Private imported note did not persist after reload');
       await click('#scenes-open');
       await click('#campaign-imports-open');
-      await click('#campaign-inbox-refresh');
-      await text('#campaign-imports-dialog', 'No imports waiting.');
-      console.log('Reload preserved all three approved imports and their GM-only defaults; inbox was empty.');
+      await text('#campaign-inbox-status', 'No imports waiting.');
+      console.log('Reopening preserved all three approved imports and their GM-only defaults; inbox was empty.');
     } finally {
       helper.stdin.end();
       helper.kill();
       helperLines.close();
+      if (packagePath) await unlink(packagePath);
       await rm(fixtureDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
       if (/^[0-9a-f-]{36}$/i.test(inbox)) await rm(join(root, '.tablewild-inbox', inbox), { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
     }
