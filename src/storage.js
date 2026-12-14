@@ -20,6 +20,7 @@ const CAMPAIGN_STORE = 'campaigns';
 const TABLE_KEY = 'current';
 const INITIALIZED_KEY = 'campaigns-initialized';
 const CAMPAIGN_NAME_LIMIT = 80;
+const SCENE_NOTES_LIMIT = 8000;
 const PLAYER_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const BACKUP_FORMAT = 'ultimate-vtt-table';
 const BACKUP_VERSION = 1;
@@ -378,6 +379,14 @@ function parseDiceHistory(history) {
   });
 }
 
+export function parseSceneNotes(value) {
+  if (value == null) return '';
+  if (typeof value !== 'string' || value.length > SCENE_NOTES_LIMIT) {
+    throw new Error(`GM notes must be text of up to ${SCENE_NOTES_LIMIT} characters.`);
+  }
+  return value;
+}
+
 function parseContents(contents) {
   const { mapName = null, grid, tokens, players, diceHistory, playerDiceHistory } = contents;
   if (mapName !== null && typeof mapName !== 'string') throw new Error('The table has an invalid map name.');
@@ -388,7 +397,7 @@ function parseContents(contents) {
     throw new Error('The table has an invalid map type.');
   }
 
-  const result = { mapName, mapKind };
+  const result = { mapName, mapKind, gmNotes: parseSceneNotes(contents.gmNotes) };
   if (contents.initialView !== undefined) result.initialView = parseSceneView(contents.initialView);
   if (contents.sceneScale !== undefined) result.sceneScale = parseSceneScale(contents.sceneScale);
   if (contents.sceneFolder !== undefined) result.sceneFolder = parseSceneFolder(contents.sceneFolder);

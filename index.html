@@ -23,6 +23,7 @@
     <symbol id="icon-map" viewBox="0 0 24 24"><path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3V6Zm6-3v15m6-12v15"/></symbol>
     <symbol id="icon-token" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.2"/><path d="M5 20v-2a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v2Z"/></symbol>
     <symbol id="icon-grid" viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M9 3.5v17m6-17v17M3.5 9h17m-17 6h17"/></symbol>
+    <symbol id="icon-pause" viewBox="0 0 24 24"><path d="M9 5v14m6-14v14"/></symbol>
     <symbol id="icon-select" viewBox="0 0 24 24"><path d="m5 3 14 9-7 1.5-3 7L5 3Z"/></symbol>
     <symbol id="icon-hand" viewBox="0 0 24 24"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v5a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7l-3.1-4.6a1.5 1.5 0 0 1 2.4-1.8L8 14"/></symbol>
     <symbol id="icon-ruler" viewBox="0 0 24 24"><path d="m3 16 13-13 5 5L8 21Zm6-6 2 2m1-5 2 2m1-5 2 2"/></symbol>
@@ -170,6 +171,7 @@
         </div>
         <div class="scene-actions" data-gm-only>
           <button id="scenes-open" class="button" type="button" aria-haspopup="dialog">Scenes</button>
+          <button id="gm-notes-open" class="button compact" type="button" aria-haspopup="dialog" data-gm-only><svg class="icon" aria-hidden="true"><use href="#icon-edit"/></svg>GM notes</button>
           <button id="scene-next" class="button scene-next" type="button" hidden><span>Next scene</span><small id="scene-next-name"></small></button>
           <button id="scene-next-preview" class="button compact" type="button" aria-haspopup="dialog" hidden><svg class="icon" aria-hidden="true"><use href="#icon-eye"/></svg>Preview next</button>
           <button id="live-open" class="button" type="button" aria-haspopup="dialog">Go live</button>
@@ -226,6 +228,7 @@
           <button class="icon-button tool-button" id="ruler-tool" type="button" aria-label="Ruler (R)" title="Ruler (R)" aria-pressed="false" aria-controls="ruler-settings"><svg class="icon"><use href="#icon-ruler"/></svg></button>
           <span class="tool-divider" data-gm-only></span>
           <button class="icon-button tool-button" id="grid-tool" type="button" aria-label="Grid settings (G)" title="Grid settings (G)" aria-pressed="false" data-gm-only><svg class="icon"><use href="#icon-grid"/></svg></button>
+          <button class="icon-button tool-button" id="pause-board-movement" type="button" aria-label="Pause player movement" title="Pause player movement" aria-pressed="false" data-gm-only><svg class="icon" aria-hidden="true"><use href="#icon-pause"/></svg></button>
         </div>
         <div id="ruler-settings" class="ruler-settings" role="group" aria-label="Ruler settings" hidden>
           <label class="ruler-field" for="ruler-mode">Mode
@@ -295,7 +298,10 @@
         </div>
       </footer>
       <section id="character-hotbar" class="character-hotbar" aria-label="Character hotbar" hidden>
-        <strong>Hotbar</strong>
+        <div class="hotbar-heading">
+          <strong>Hotbar</strong>
+          <button id="character-hotbar-arrange" class="button quiet compact" type="button" aria-haspopup="dialog" aria-controls="character-hotbar-dialog" hidden>Arrange</button>
+        </div>
         <span class="hotbar-empty">Drag a sheet action here or use Pin.</span>
         <ul></ul>
         <output role="status"></output>
@@ -320,7 +326,19 @@
         <button class="tab" id="player-options-tab" role="tab" aria-controls="player-options-panel" aria-selected="false" tabindex="-1" type="button" title="Player tools" data-player-only><svg class="icon" aria-hidden="true"><use href="#icon-sliders"/></svg><span class="campaign-sr-only">Player tools</span></button>
       </div>
       <section id="chat-panel" class="panel chat-panel" role="tabpanel" aria-labelledby="chat-tab" hidden>
-        <div class="section-heading first"><h2>Table chat</h2><button class="button quiet compact" id="chat-export" type="button">Export chat</button></div>
+        <div class="section-heading first">
+          <h2>Table chat</h2>
+          <div class="chat-header-actions">
+            <button id="chat-search-toggle" class="icon-button" type="button" aria-label="Search chat" title="Search chat" aria-expanded="false" aria-controls="chat-search-bar"><svg class="icon" aria-hidden="true"><use href="#icon-search"/></svg></button>
+            <button class="button quiet compact" id="chat-export" type="button">Export chat</button>
+          </div>
+        </div>
+        <div id="chat-search-bar" class="chat-search-bar" role="search" aria-label="Table chat" hidden>
+          <label class="campaign-sr-only" for="chat-search-query">Search chat</label>
+          <input id="chat-search-query" type="search" aria-controls="chat-list" placeholder="Search chat…" maxlength="200" autocomplete="off">
+          <button id="chat-search-clear" class="button quiet compact" type="button" aria-label="Clear chat search">Clear</button>
+          <p id="chat-search-status" class="field-help" role="status" hidden></p>
+        </div>
         <ol id="chat-list" class="chat-list" aria-live="polite" aria-label="Messages" tabindex="0"></ol>
         <button id="chat-latest" class="button compact quiet" type="button" aria-controls="chat-list" hidden>Jump to latest</button>
         <form id="chat-form" class="chat-compose">
@@ -617,6 +635,21 @@
     </div>
   </main>
 
+  <template id="gm-notes-window-template">
+    <section id="gm-notes-window" class="floating-window gm-notes-window" role="dialog" aria-modal="false" aria-labelledby="gm-notes-window-title" data-gm-only>
+      <header class="floating-window-bar" tabindex="0" aria-label="Move GM notes with the arrow keys">
+        <h2 id="gm-notes-window-title" data-gm-notes-title>GM notes</h2>
+        <button class="icon-button" type="button" data-window-close aria-label="Close GM notes"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button>
+      </header>
+      <div class="handout-window-content" tabindex="0" aria-label="Scene notes">
+        <p data-gm-notes-body></p>
+      </div>
+      <footer class="handout-window-actions">
+        <button class="button compact" type="button" data-gm-notes-edit>Edit notes</button>
+      </footer>
+    </section>
+  </template>
+
   <template id="handout-window-template">
     <section class="floating-window handout-window" role="dialog" aria-modal="false">
       <header class="floating-window-bar" tabindex="0" aria-label="Move handout with the arrow keys">
@@ -832,6 +865,14 @@
       <div class="section-heading first"><h2 id="scene-preview-title"></h2><button class="icon-button" type="button" data-close="scene-preview-dialog" aria-label="Close preview"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
       <p class="field-help">GM preview</p>
       <p id="scene-preview-status" class="field-help" role="status"></p>
+      <form id="scene-preview-notes-form" class="scene-preview-notes-form" hidden>
+        <label for="scene-preview-notes">GM notes</label>
+        <textarea id="scene-preview-notes" name="notes" rows="3" maxlength="8000"></textarea>
+        <div class="scene-preview-notes-actions">
+          <button id="scene-preview-notes-save" class="button compact" type="submit">Save notes</button>
+          <p id="scene-preview-notes-status" class="field-help" role="status" aria-live="polite"></p>
+        </div>
+      </form>
       <div id="scene-preview-map" class="scene-preview-map" hidden>
         <img alt="">
         <div id="scene-preview-tokens"></div>
@@ -982,10 +1023,19 @@
     </form>
   </dialog>
 
+  <dialog id="character-hotbar-dialog" class="dialog hotbar-dialog" aria-labelledby="character-hotbar-title" aria-describedby="character-hotbar-help">
+    <div class="dialog-content">
+      <div class="section-heading first"><h2 id="character-hotbar-title">Arrange hotbar</h2><button class="icon-button" type="button" data-close="character-hotbar-dialog" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#icon-close"/></svg></button></div>
+      <p id="character-hotbar-help" class="field-help">Move pins to change their number keys.</p>
+      <ol id="character-hotbar-order" class="hotbar-order" role="list"></ol>
+      <p id="character-hotbar-order-status" class="field-help" role="status"></p>
+    </div>
+  </dialog>
+
   <dialog id="shortcuts-dialog" class="dialog" aria-labelledby="shortcuts-dialog-title">
     <div class="dialog-content">
       <div class="section-heading first"><h2 id="shortcuts-dialog-title">Keyboard shortcuts</h2><button class="icon-button" type="button" data-close="shortcuts-dialog" aria-label="Close"><svg class="icon"><use href="#icon-close"/></svg></button></div>
-      <dl class="shortcut-list"><div data-gm-only><dt>Search campaign</dt><dd><kbd>Ctrl/⌘ + K</kbd></dd></div><div><dt>Select and move tokens</dt><dd><kbd>V</kbd></dd></div><div><dt>Pan map</dt><dd><kbd>H</kbd></dd></div><div><dt>Ruler and spell shapes</dt><dd><kbd>R</kbd></dd></div><div data-gm-only><dt>Grid settings</dt><dd><kbd>G</kbd></dd></div><div><dt>Fit map to view</dt><dd><kbd>F</kbd></dd></div><div><dt>Zoom map</dt><dd><kbd>+</kbd> <kbd>−</kbd></dd></div><div><dt>Move a selected token<span data-gm-only> or adjust a grid handle</span></dt><dd><kbd>Arrow keys</kbd></dd></div><div><dt>Exit the ruler<span data-gm-only> or cancel grid tools</span></dt><dd><kbd>Esc</kbd></dd></div></dl>
+      <dl class="shortcut-list"><div data-gm-only><dt>Search campaign</dt><dd><kbd>Ctrl/⌘ + K</kbd></dd></div><div><dt>Select and move tokens</dt><dd><kbd>V</kbd></dd></div><div><dt>Pan map</dt><dd><kbd>H</kbd></dd></div><div><dt>Ruler and spell shapes</dt><dd><kbd>R</kbd></dd></div><div data-gm-only><dt>Grid settings</dt><dd><kbd>G</kbd></dd></div><div><dt>Fit map to view</dt><dd><kbd>F</kbd></dd></div><div><dt>Zoom map</dt><dd><kbd>+</kbd> <kbd>−</kbd></dd></div><div><dt>Run pinned hotbar actions</dt><dd><kbd>1–0</kbd></dd></div><div><dt>Move a selected token<span data-gm-only> or adjust a grid handle</span></dt><dd><kbd>Arrow keys</kbd></dd></div><div><dt>Exit the ruler<span data-gm-only> or cancel grid tools</span></dt><dd><kbd>Esc</kbd></dd></div></dl>
     </div>
   </dialog>
 </body>

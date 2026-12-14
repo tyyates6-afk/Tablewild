@@ -36,7 +36,7 @@ import { setupPlayerOptions } from './player-options.js';
 import { HANDOUT_IMAGE_LENGTH, parseHandouts, sharedHandouts } from './handout-data.js';
 import { setupHandouts } from './handouts.js';
 import { handoffLink, inviteLink, liveApi, liveDelta, makePlayerInviteKey, makeRoom, readHandoff, readInvite, subscribeToMoves, toLiveState } from './live.js';
-import { archiveCampaign, copyCampaign, createCampaign, deleteSceneFolder, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, parseSceneFolder, patchCampaign, readSceneSequence, sceneFolderPaths } from './storage.js';
+import { archiveCampaign, copyCampaign, createCampaign, deleteSceneFolder, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, parseSceneFolder, parseSceneNotes, patchCampaign, readSceneSequence, sceneFolderPaths } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
 const STARTER_MAP = {
@@ -98,6 +98,7 @@ const state = {
   scenes: [],
   scenePosition: 0,
   sceneFolder: '',
+  gmNotes: '',
   sceneFolders: [],
   sceneSequence: { entries: [], next: 0 },
   sceneScale: defaultSceneScale,
@@ -162,6 +163,7 @@ let pendingPlayerMoves = 0;
 const onlineChanges = [];
 let tableFileBusy = false;
 let backupExporting = false;
+let movementPauseSaving = false;
 let toastTimeout;
 const workspace = document.querySelector('.workspace');
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tablewild-campaigns') : null;
@@ -286,6 +288,7 @@ const playerOptions = setupPlayerOptions({ root: $('personal-options-mount'), is
 });
 const jukebox = setupJukebox({ isGM, onChange: changeJukebox, getPreferences: playerOptions.preferences });
 const floatingWindows = setupFloatingWindows($('floating-windows'));
+let gmNotesWindow = null;
 const handouts = setupHandouts({ isGM, onChange: changeHandout, prepareImage: prepareHandoutImage, floatingWindows, getAssets: () => state.assets,
   confirmShare: playerOptions.confirmShare,
   getShareLinks(id) {
@@ -363,7 +366,7 @@ function snapshot() {
     scenePosition: state.scenePosition,
     sceneFolder: state.sceneFolder,
     sceneFolders: state.sceneFolders,
-    ...(isGM && { sceneSequence: state.sceneSequence }),
+    ...(isGM && { sceneSequence: state.sceneSequence, gmNotes: state.gmNotes }),
     sceneScale: state.sceneScale,
     initialView: state.initialView,
     grid: state.grid,
@@ -1003,6 +1006,7 @@ function setError(id, message = '') {
 }
 
 function render() {
+  renderGMNotesWindow();
   $('map-title').textContent = state.map.name;
   const mapDetail = state.mapFile
     ? `${state.map.width.toLocaleString()} × ${state.map.height.toLocaleString()} px`
@@ -1010,6 +1014,7 @@ function render() {
   $('map-detail').textContent = activeCampaign ? `${activeCampaign.name} · ${mapDetail}` : mapDetail;
   $('blank-map-message').hidden = state.map.kind !== 'blank' || visibleTokens().length > 0;
   $('follow-view').hidden = role !== 'player';
+  renderMovementPause();
   renderGridSettings();
   renderVisionSettings();
   jukebox.render(state.jukebox);
@@ -1851,6 +1856,37 @@ function updateInitiativeRoll() {
   control.disabled = !initiativeRollToken();
 }
 
+function renderMovementPause() {
+  const paused = state.movementPaused;
+  for (const id of ['pause-player-movement', 'pause-board-movement']) {
+    const button = $(id);
+    button.setAttribute('aria-pressed', String(paused));
+    button.disabled = movementPauseSaving;
+    button.title = paused ? 'Resume player movement' : 'Pause player movement';
+  }
+  const status = $('movement-pause-status');
+  status.textContent ||= 'Player movement paused';
+  status.hidden = !paused;
+}
+
+async function toggleMovementPause() {
+  if (!isGM || !activeCampaign || workspace.inert || movementPauseSaving) return;
+  const previous = state.movementPaused;
+  const paused = !previous;
+  movementPauseSaving = true;
+  state.movementPaused = paused;
+  renderMovementPause();
+  try {
+    await markChanged({ movementPaused: paused });
+  } catch (error) {
+    if (state.movementPaused === paused) state.movementPaused = previous;
+    toast(error.message);
+  } finally {
+    movementPauseSaving = false;
+    renderMovementPause();
+  }
+}
+
 function renderInitiative() {
   const tokens = visibleTokens();
   const order = initiativeOrder(tokens);
@@ -1861,11 +1897,6 @@ function renderInitiative() {
     ? `${yourTurn ? 'Your turn' : current.name + '’s turn'} · Round ${current.turnRound}` : '';
   if (notice.textContent !== turnText) notice.textContent = turnText;
   notice.hidden = !turnText;
-  const pause = $('pause-player-movement');
-  pause.setAttribute('aria-pressed', String(state.movementPaused));
-  const pauseStatus = $('movement-pause-status');
-  pauseStatus.textContent ||= 'Player movement paused';
-  pauseStatus.hidden = !state.movementPaused;
   const select = $('initiative-token');
   if (isGM) {
     const selected = select.value;
@@ -2392,6 +2423,7 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
   state.scenes = table.scenes ?? [];
   state.scenePosition = scenePosition(table);
   state.sceneFolder = table.sceneFolder ?? '';
+  state.gmNotes = isGM ? parseSceneNotes(table.gmNotes) : '';
   state.sceneFolders = table.sceneFolders ?? [];
   state.sceneScale = parseSceneScale(table.sceneScale);
   updateRulerUnit();
@@ -2608,6 +2640,7 @@ function sceneSnapshot(table) {
     mapKind: kind,
     initialView: table.initialView ?? null,
     sceneFolder: table.sceneFolder ?? '',
+    gmNotes: parseSceneNotes(table.gmNotes),
     sceneScale: table.sceneScale ?? defaultSceneScale,
     grid: table.grid ?? defaultGrid(),
     vision: table.vision ?? defaultVision,
@@ -2907,11 +2940,91 @@ async function duplicateScene() {
 
 const scenePreview = $('scene-preview-dialog');
 const scenePreviewImage = $('scene-preview-map').querySelector('img');
+const gmNotesOpen = $('gm-notes-open');
+gmNotesOpen.addEventListener('click', openGMNotesWindow);
+
+function renderGMNotesWindow() {
+  if (!gmNotesWindow) return;
+  const title = gmNotesWindow.querySelector('[data-gm-notes-title]');
+  const body = gmNotesWindow.querySelector('[data-gm-notes-body]');
+  const heading = `GM notes · ${state.map.name}`;
+  const content = state.gmNotes || 'No notes for this scene.';
+  if (title.textContent !== heading) title.textContent = heading;
+  if (body.textContent !== content) {
+    body.textContent = content;
+    body.scrollTop = 0;
+  }
+}
+
+function openGMNotesWindow() {
+  if (!isGM || !activeCampaign || workspace.inert) return;
+  if (gmNotesWindow) {
+    floatingWindows.focus(gmNotesWindow);
+    return;
+  }
+  const panel = $('gm-notes-window-template').content.firstElementChild.cloneNode(true);
+  gmNotesWindow = panel;
+  gmNotesOpen.setAttribute('aria-expanded', 'true');
+  panel.querySelector('[data-gm-notes-edit]').addEventListener('click', async () => {
+    await previewScene(state.sceneId);
+    if (scenePreview.open) previewNotes.focus({ preventScroll: true });
+  });
+  renderGMNotesWindow();
+  floatingWindows.mount(panel, {
+    point: { x: $('floating-windows').clientWidth, y: 88 },
+    onClose() {
+      panel.remove();
+      gmNotesWindow = null;
+      gmNotesOpen.setAttribute('aria-expanded', 'false');
+      gmNotesOpen.focus({ preventScroll: true });
+    },
+  });
+}
+
 let previewRequest = 0;
 let previewMapUrl;
 let previewCameraScene;
 const previewCamera = $('scene-preview-camera');
 const previewFocus = $('scene-preview-focus');
+const previewNotesForm = $('scene-preview-notes-form');
+const previewNotes = $('scene-preview-notes');
+const previewNotesSave = $('scene-preview-notes-save');
+const previewNotesStatus = $('scene-preview-notes-status');
+let previewNotesDraft;
+
+previewNotesForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const draft = previewNotesDraft;
+  if (!draft || !scenePreview.open || !canManageScenes() || previewNotesSave.disabled) return;
+  previewNotesSave.disabled = previewNotes.readOnly = true;
+  previewNotesStatus.textContent = 'Saving notes…';
+  try {
+    const gmNotes = parseSceneNotes(previewNotes.value);
+    const { id, savedNotes } = draft;
+    await markChanged((table) => {
+      const onActiveScene = (table.sceneId ?? null) === id;
+      const target = onActiveScene ? table : table.scenes?.find(({ sceneId }) => sceneId === id);
+      if (!target || parseSceneNotes(target.gmNotes) !== savedNotes) {
+        throw new Error('The scene or its notes changed. Reopen the preview before saving.');
+      }
+      return onActiveScene ? { gmNotes }
+        : { scenes: table.scenes.map((scene) => scene === target ? { ...scene, gmNotes } : scene) };
+    });
+    if (state.sceneId === id) state.gmNotes = gmNotes;
+    else state.scenes = state.scenes.map((scene) => scene.sceneId === id ? { ...scene, gmNotes } : scene);
+    renderGMNotesWindow();
+    if (scenePreview.open && previewNotesDraft === draft) {
+      draft.savedNotes = gmNotes;
+      previewNotesStatus.textContent = 'Notes saved.';
+    }
+  } catch (error) {
+    if (scenePreview.open && previewNotesDraft === draft) previewNotesStatus.textContent = error.message;
+  } finally {
+    if (previewNotesDraft === draft) previewNotesSave.disabled = previewNotes.readOnly = false;
+  }
+});
+
+previewNotes.addEventListener('input', () => { previewNotesStatus.textContent = ''; });
 
 function drawPreviewFocus() {
   previewFocus.style.left = `${previewCamera.elements.x.valueAsNumber}%`;
@@ -2969,12 +3082,14 @@ scenePreview.addEventListener('close', () => {
   previewRequest++;
   releaseScenePreview();
   $('scene-preview-tokens').replaceChildren();
+  previewNotesDraft = undefined;
+  previewNotes.value = '';
 });
 
 async function previewScene(id) {
   if (!canManageScenes() || id === undefined || scenePreview.open) return;
   const current = id === state.sceneId;
-  const scene = current ? { tokens: state.tokens } : state.scenes.find(({ sceneId }) => sceneId === id);
+  const scene = current ? { tokens: state.tokens, gmNotes: state.gmNotes } : state.scenes.find(({ sceneId }) => sceneId === id);
   if (!scene) return;
   const request = ++previewRequest;
   const frame = $('scene-preview-map');
@@ -2986,6 +3101,11 @@ async function previewScene(id) {
   previewCamera.hidden = previewFocus.hidden = true;
   status.textContent = 'Loading preview…';
   roster.textContent = '';
+  previewNotesDraft = { id, savedNotes: parseSceneNotes(scene.gmNotes) };
+  previewNotes.value = previewNotesDraft.savedNotes;
+  previewNotesSave.disabled = previewNotes.readOnly = false;
+  previewNotesStatus.textContent = '';
+  previewNotesForm.hidden = false;
   $('scene-preview-title').textContent = current ? state.map.name : sceneMapDetails(scene).name;
   scenePreview.showModal();
   try {
@@ -3531,12 +3651,8 @@ $('zoom-in').addEventListener('click', () => board.zoomBy(1.2));
 $('zoom-fit').addEventListener('click', board.fit);
 $('show-shortcuts').addEventListener('click', () => $('shortcuts-dialog').showModal());
 $('new-token').addEventListener('click', () => openTokenDialog());
-$('pause-player-movement').addEventListener('click', () => {
-  if (!isGM || !activeCampaign || workspace.inert) return;
-  state.movementPaused = !state.movementPaused;
-  render();
-  void markChanged({ movementPaused: state.movementPaused });
-});
+$('pause-player-movement').addEventListener('click', toggleMovementPause);
+$('pause-board-movement').addEventListener('click', toggleMovementPause);
 $('live-open').addEventListener('click', () => {
   updateOnlineControls();
   $('live-dialog').showModal();
@@ -3747,6 +3863,10 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+  if (mode === 'select' && !event.isComposing && characters.runHotbarShortcut(key, event.repeat)) {
+    event.preventDefault();
+    return;
+  }
   const actions = {
     v: () => selectTool('select'),
     h: () => selectTool('pan'),

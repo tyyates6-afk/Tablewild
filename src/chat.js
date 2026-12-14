@@ -2,6 +2,7 @@ import { chatReactions } from '../supabase/functions/tablewild-live/chat-data.js
 import { explainAction } from '../supabase/functions/tablewild-live/sheet-actions.js';
 
 const audienceLabels = { public: 'Public', gm: 'GM and roller', blind: 'Blind', self: 'Private', whisper: 'Whisper' };
+const normalizedSearch = (text) => text.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '');
 
 export function chatTranscript(entries) {
   return entries.map((entry) => {
@@ -29,6 +30,11 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
   const exportButton = panel.querySelector('#chat-export');
   const status = panel.querySelector('#chat-status');
   const latest = panel.querySelector('#chat-latest');
+  const searchToggle = panel.querySelector('#chat-search-toggle');
+  const searchBar = panel.querySelector('#chat-search-bar');
+  const searchQuery = panel.querySelector('#chat-search-query');
+  const searchClear = panel.querySelector('#chat-search-clear');
+  const searchStatus = panel.querySelector('#chat-search-status');
   let previous = '';
   let previousRecipients = '';
   let previousSpeakers = '';
@@ -37,6 +43,7 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
   let initialized = false;
   let following = true;
   let position = null;
+  let searchTerms = [];
   const unread = new Set();
   let sending = false;
   const pendingReactions = new Set();
@@ -53,7 +60,7 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
   }
 
   function updateNavigation() {
-    latest.hidden = following && unread.size === 0;
+    latest.hidden = !searchTerms.length && following && unread.size === 0;
     latest.textContent = unread.size ? `${unread.size} new ${unread.size === 1 ? 'message' : 'messages'} · Jump to latest` : 'Jump to latest';
     if (unread.size) {
       tab.dataset.unread = 'true';
@@ -71,7 +78,7 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
   }
 
   function syncViewport() {
-    if (!isVisible()) return;
+    if (searchTerms.length || !isVisible()) return;
     if (following) {
       unread.clear();
       updateNavigation();
@@ -84,7 +91,7 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
   }
 
   list.addEventListener('scroll', () => {
-    if (!isVisible()) return;
+    if (searchTerms.length || !isVisible()) return;
     following = list.scrollHeight - list.scrollTop - list.clientHeight < 36;
     if (following) unread.clear();
     else rememberPosition();
@@ -92,8 +99,66 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
   });
   latest.addEventListener('click', () => {
     following = true;
-    syncViewport();
+    if (!searchBar.hidden) closeSearch();
+    else syncViewport();
     list.focus({ preventScroll: true });
+  });
+
+  function applySearch() {
+    let count = 0;
+    for (const [index, row] of Array.from(list.children).entries()) {
+      const entry = messages[index];
+      let matches = !searchTerms.length;
+      if (!matches && entry) {
+        const transcript = normalizedSearch(chatTranscript([entry]));
+        matches = searchTerms.every((term) => transcript.includes(term));
+      }
+      row.hidden = !matches;
+      if (matches && entry) count++;
+    }
+    searchClear.disabled = !searchQuery.value;
+    searchStatus.hidden = !searchTerms.length;
+    searchStatus.textContent = count ? `${count} ${count === 1 ? 'match' : 'matches'}` : 'No messages match.';
+  }
+
+  function updateSearch() {
+    const terms = normalizedSearch(searchQuery.value).trim().split(/\s+/u).filter(Boolean);
+    if (!searchTerms.length && terms.length && isVisible() && !following) rememberPosition();
+    searchTerms = terms;
+    applySearch();
+    updateNavigation();
+    if (terms.length) list.scrollTop = 0;
+    else syncViewport();
+  }
+
+  function closeSearch() {
+    searchBar.hidden = true;
+    searchToggle.setAttribute('aria-expanded', 'false');
+    searchQuery.value = '';
+    updateSearch();
+  }
+
+  searchToggle.addEventListener('click', () => {
+    if (!searchBar.hidden) {
+      closeSearch();
+      return;
+    }
+    searchBar.hidden = false;
+    searchToggle.setAttribute('aria-expanded', 'true');
+    syncViewport();
+    searchQuery.focus({ preventScroll: true });
+  });
+  searchQuery.addEventListener('input', updateSearch);
+  searchQuery.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.isComposing) return;
+    event.preventDefault();
+    closeSearch();
+    searchToggle.focus({ preventScroll: true });
+  });
+  searchClear.addEventListener('click', () => {
+    searchQuery.value = '';
+    updateSearch();
+    searchQuery.focus({ preventScroll: true });
   });
 
   function reactionControls(entry, canReact) {
@@ -226,9 +291,11 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
       initialized = false;
       following = true;
       position = null;
+      searchTerms = [];
+      searchQuery.value = '';
       unread.clear();
     }
-    if (initialized && (!isVisible() || !following)) {
+    if (initialized && (!isVisible() || !following || searchTerms.length)) {
       const previousIds = new Set(messages.map(({ id }) => id));
       for (const entry of entries) {
         if (!entry.hidden && entry.authorId !== viewer && !previousIds.has(entry.id)) unread.add(entry.id);
@@ -260,7 +327,8 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
       entries.map(({ id, reactions, hidden, action }) => [id, reactions, hidden, action?.applied])]);
     if (previous === signature && list.childElementCount) return;
     previous = signature;
-    if (isVisible() && !following) rememberPosition();
+    if (isVisible() && !following && !searchTerms.length) rememberPosition();
+    const searchScroll = searchTerms.length ? list.scrollTop : null;
     const openDisclosures = new Set([...list.querySelectorAll('details[open]')].map((details) =>
       `${details.closest('[data-entry-id]').dataset.entryId}:${details.dataset.disclosure}`));
     const focused = document.activeElement;
@@ -273,11 +341,13 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
       empty.className = 'chat-empty';
       list.replaceChildren(empty);
     }
+    applySearch();
     if (focusEntry && focusReaction) {
       list.querySelector(`[data-entry-id="${CSS.escape(focusEntry)}"] [data-reaction="${CSS.escape(focusReaction)}"]`)?.focus({ preventScroll: true });
     }
     updateNavigation();
-    syncViewport();
+    if (searchScroll !== null) list.scrollTop = searchScroll;
+    else syncViewport();
   }
 
   form.addEventListener('submit', async (event) => {

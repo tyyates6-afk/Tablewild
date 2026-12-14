@@ -352,7 +352,7 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
     }
   });
 
-  return { render, openSheet, has: (id) => entries.has(id),
+  return { render, openSheet, has: (id) => entries.has(id), runHotbarShortcut: hotbar.runShortcut,
     captureHandoff: () => ({ characterId: open.has(lastOpened) ? lastOpened : null, hotbarPins: hotbar.pins().slice(0, 12) }),
     restoreHandoff: ({ characterId, hotbarPins }) => {
       if (hotbarPins?.length) hotbar.restorePins(hotbarPins);

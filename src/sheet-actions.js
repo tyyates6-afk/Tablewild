@@ -261,7 +261,13 @@ export function setupSheetActions(sheet, characterId, { getFields, onEdit, onRun
 export function setupCharacterHotbar(mount, context, getAction, run) {
   const list = mount.querySelector('ul');
   const status = mount.querySelector('output');
+  const arrange = mount.querySelector('#character-hotbar-arrange');
+  const dialog = document.getElementById('character-hotbar-dialog');
+  const order = document.getElementById('character-hotbar-order');
+  const orderStatus = document.getElementById('character-hotbar-order-status');
+  const shortcuts = '1234567890';
   let signature;
+  let renderedContext;
 
   function storageKey() { return `tablewild-hotbar:${context()}`; }
   function pins() {
@@ -281,42 +287,138 @@ export function setupCharacterHotbar(mount, context, getAction, run) {
     if (!context() || !action) return;
     const current = pins();
     if (!current.some((item) => item.characterId === characterId && item.actionId === actionId)) {
-      save([...current.filter((item) => getAction(item.characterId, item.actionId)), { characterId, actionId }]);
+      save([...current, { characterId, actionId }]);
     }
     status.textContent = `${action.name} pinned.`;
   }
 
+  function unpin(characterId, actionId) {
+    save(pins().filter((item) => item.characterId !== characterId || item.actionId !== actionId));
+  }
+
+  function changeOrder(pinned, position, offset, label) {
+    try {
+      if (!offset) {
+        const { characterId, actionId } = pinned[position];
+        unpin(characterId, actionId);
+        orderStatus.textContent = `${label} unpinned.`;
+        const row = order.children[Math.min(position, order.children.length - 1)];
+        (row?.querySelector('button:not(:disabled)') ?? dialog.querySelector('[data-close]'))?.focus();
+        return;
+      }
+      const destination = position + offset;
+      const next = [...pinned];
+      [next[position], next[destination]] = [next[destination], next[position]];
+      save(next);
+      const row = order.children[destination];
+      const move = row.querySelector(`[data-offset="${offset}"]`);
+      (move.disabled ? row.querySelector('button:not(:disabled)') : move)?.focus();
+      const key = shortcuts[destination];
+      orderStatus.textContent = key ? `${label} moved to key ${key}.` : `${label} moved to position ${destination + 1}.`;
+    } catch (error) { orderStatus.textContent = error.message; }
+  }
+
+  function renderOrder(pinned, actions) {
+    order.replaceChildren(...actions.map((action, position) => {
+      const row = make('li');
+      const label = action ? `${action.character} · ${action.name}` : 'Unavailable action';
+      const title = make('span', label);
+      title.className = 'hotbar-order-label';
+      const key = shortcuts[position];
+      if (key) {
+        const cap = make('kbd', key);
+        cap.className = 'hotbar-key';
+        title.prepend(cap, ' ');
+      }
+      const controls = make('div');
+      controls.className = 'hotbar-order-controls';
+      const earlier = button('Move earlier', () => changeOrder(pinned, position, -1, label));
+      earlier.dataset.offset = '-1';
+      earlier.disabled = position === 0;
+      earlier.setAttribute('aria-label', `Move ${label} earlier`);
+      const later = button('Move later', () => changeOrder(pinned, position, 1, label));
+      later.dataset.offset = '1';
+      later.disabled = position === pinned.length - 1;
+      later.setAttribute('aria-label', `Move ${label} later`);
+      const remove = button('Unpin', () => changeOrder(pinned, position, 0, label));
+      remove.setAttribute('aria-label', `Unpin ${label}`);
+      controls.append(earlier, later, remove);
+      row.append(title, controls);
+      return row;
+    }));
+  }
+
   function render() {
     const key = context();
+    if (renderedContext !== key) {
+      renderedContext = key;
+      signature = null;
+      status.textContent = '';
+      if (dialog.open) dialog.close();
+    }
     mount.hidden = !key;
     if (!key) return;
-    const actions = pins().flatMap(({ characterId, actionId }) => {
-      const action = getAction(characterId, actionId);
-      return action ? [{ characterId, actionId, name: action.name, character: action.character }] : [];
-    });
-    const next = JSON.stringify([key, actions]);
+    const pinned = pins();
+    const actions = pinned.map(({ characterId, actionId }) => getAction(characterId, actionId));
+    const next = JSON.stringify([pinned, actions]);
     if (signature === next) return;
     signature = next;
-    list.replaceChildren(...actions.map(({ characterId, actionId, name, character }) => {
+    arrange.hidden = !pinned.length;
+    if (dialog.open) renderOrder(pinned, actions);
+    list.replaceChildren(...actions.flatMap((action, position) => {
+      if (!action) return [];
+      const { characterId, actionId } = pinned[position];
+      const { name, character } = action;
       const item = make('li');
-      const control = button(name, async () => {
+      const control = button('', async () => {
+        if (key !== context()) return;
         control.disabled = true;
-        try { status.textContent = await run(characterId, actionId); }
-        catch (error) { status.textContent = error.message; }
+        try {
+          const message = await run(characterId, actionId);
+          if (key === context()) status.textContent = message;
+        } catch (error) {
+          if (key === context()) status.textContent = error.message;
+        }
         finally { control.disabled = false; }
       });
-      control.title = character;
+      control.title = `${character} · ${name}`;
+      control.setAttribute('aria-label', `${name} · ${character}`);
       control.dataset.hotbarAction = actionId;
+      const label = make('span', name);
+      label.className = 'hotbar-action-label';
+      const shortcut = shortcuts[position];
+      if (shortcut) {
+        const cap = make('kbd', shortcut);
+        cap.className = 'hotbar-key';
+        cap.setAttribute('aria-hidden', 'true');
+        control.append(cap, ' ');
+        control.setAttribute('aria-keyshortcuts', shortcut);
+        control.dataset.hotbarShortcut = shortcut;
+      }
+      control.append(label);
       const remove = button('×', () => {
-        try { save(pins().filter((item) => item.characterId !== characterId || item.actionId !== actionId)); }
+        try { unpin(characterId, actionId); }
         catch (error) { status.textContent = error.message; }
       });
       remove.setAttribute('aria-label', `Unpin ${name}`);
       item.append(control, remove);
       return item;
     }));
-    mount.querySelector('.hotbar-empty').hidden = actions.length > 0;
+    mount.querySelector('.hotbar-empty').hidden = Boolean(list.children.length);
   }
+
+  arrange.addEventListener('click', () => {
+    if (!context()) return;
+    const pinned = pins();
+    if (!pinned.length) return;
+    renderOrder(pinned, pinned.map(({ characterId, actionId }) => getAction(characterId, actionId)));
+    orderStatus.textContent = '';
+    dialog.showModal();
+  });
+
+  window.addEventListener('storage', (event) => {
+    if (event.storageArea === localStorage && (event.key === storageKey() || event.key === null)) render();
+  });
 
   function accepts(event) { return event.dataTransfer.types.includes(actionTransfer); }
   mount.addEventListener('dragover', (event) => {
@@ -338,6 +440,13 @@ export function setupCharacterHotbar(mount, context, getAction, run) {
     } catch (error) { status.textContent = error.message; }
   });
   return { pin, render, pins,
+    runShortcut(key, repeat) {
+      if (!/^[0-9]$/.test(key) || !context() || mount.hidden || !mount.getClientRects().length) return false;
+      const control = list.querySelector(`[data-hotbar-shortcut="${key}"]`);
+      if (!control) return false;
+      if (!repeat && !control.disabled) control.click();
+      return true;
+    },
     restorePins(items) {
       if (!context()) return;
       try { save(items.filter(({ characterId, actionId }) => getAction(characterId, actionId)).slice(0, 12)); }
