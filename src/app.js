@@ -134,9 +134,10 @@ let latestSharedView = null;
 let lastSharedViewId = null;
 let chatRoomId = null;
 let chatRevision = 0;
+let chatHistoryReady = false;
 let roomMessages = [];
 let chatLoading = null;
-let lastChatRefresh = { room: null, at: 0 };
+let lastChatRefresh = { room: null, viewer: null, at: 0 };
 let diceFeed = { room: null, viewer: null, seen: new Set() };
 let editingTokenId = null;
 let tokenDialogSession = 0;
@@ -539,6 +540,7 @@ function updateRoomPlayer(packet) {
   if (previousPlayer !== onlinePlayerId) {
     roomMessages = [];
     chatRevision = 0;
+    chatHistoryReady = false;
   }
   $('table-mode').textContent = packet.playerName || 'Spectator';
   $('table-mode').title = packet.playerName ? 'Playing as ' + packet.playerName : 'Spectator mode';
@@ -613,7 +615,7 @@ function watchMoves(room, config) {
   if (!config || realtimeUpdates?.room === room) return;
   const close = subscribeToMoves(config, (chatChanged) => {
     if (onlineRoom !== room) return;
-    if (chatChanged) void refreshChat(room);
+    if (chatChanged) void refreshChat(room, { queueIfBusy: true });
     requestOnlinePull();
   });
   if (close) realtimeUpdates = { room, close };
@@ -738,7 +740,7 @@ function syncPendingRoomWrites(room) {
 async function pullOnline() {
   const room = onlineRoom;
   if (!room || onlinePulling) return;
-  if (activeTab === 'chat' || activeTab === 'dice' || lastChatRefresh.room !== room
+  if (activeTab === 'chat' || activeTab === 'dice' || lastChatRefresh.room !== room || lastChatRefresh.viewer !== chatAuthorId()
     || Date.now() - lastChatRefresh.at >= 15000) void refreshChat(room);
   clearTimeout(onlineTimer);
   onlinePulling = true;
@@ -1178,6 +1180,7 @@ function currentChatMessages() {
   if (roomId !== chatRoomId) {
     chatRoomId = roomId;
     chatRevision = 0;
+    chatHistoryReady = false;
     roomMessages = [];
   }
   return onlineRoom || onlineGuest ? roomMessages : chatForViewer(state.localChat, isGM ? 'gm' : 'local-player');
@@ -1203,7 +1206,7 @@ function renderTableChat(roomStatus) {
     saveCharacter,
     chatScope: JSON.stringify([activeCampaign?.id, onlineRoom?.id, viewer]),
     viewer,
-    historyReady: !onlineRoom || chatRevision > 0,
+    historyReady: !onlineRoom || chatHistoryReady,
     roomStatus: roomStatus ?? (onlineGuest && !onlineRoom ? 'Room ended.'
       : !canPostChat() && onlineGuest ? 'Spectator chat is view-only.' : ''),
   });
@@ -1232,25 +1235,35 @@ function showNewLiveRoll(room, viewer, entries) {
   if (incoming) dice.animate(incoming.result, incoming.authorName);
 }
 
-async function refreshChat(room) {
-  if (chatLoading === room) return;
-  chatLoading = room;
-  lastChatRefresh = { room, at: Date.now() };
+async function refreshChat(room, { queueIfBusy = false } = {}) {
   const viewer = chatAuthorId();
+  if (chatLoading?.room === room && chatLoading.viewer === viewer) {
+    chatLoading.refreshAgain ||= queueIfBusy;
+    return;
+  }
+  const request = { room, viewer, refreshAgain: false };
+  chatLoading = request;
+  lastChatRefresh = { room, viewer, at: Date.now() };
+  const isCurrent = () => onlineRoom === room && chatAuthorId() === viewer && chatLoading === request;
   try {
     const result = await liveApi.chat(room);
-    if (onlineRoom !== room || chatAuthorId() !== viewer) return;
+    if (!isCurrent()) return;
     currentChatMessages();
     if (Array.isArray(result.messages) && result.revision >= chatRevision) {
       roomMessages = result.messages;
       chatRevision = result.revision;
+      chatHistoryReady = true;
       showNewLiveRoll(room, viewer, result.messages);
       renderTableChat();
     }
   } catch (error) {
-    if (onlineRoom === room) renderTableChat(error.status === 404 ? 'Live chat requires the updated room function.' : error.message);
+    if (isCurrent()) renderTableChat(error.status === 404 ? 'Live chat requires the updated room function.' : error.message);
   } finally {
-    if (chatLoading === room) chatLoading = null;
+    if (chatLoading === request) {
+      const refreshAgain = request.refreshAgain && isCurrent();
+      chatLoading = null;
+      if (refreshAgain) void refreshChat(room);
+    }
   }
 }
 
@@ -1278,7 +1291,7 @@ async function postChat(input) {
         chatRevision = revision;
       }
       renderTableChat();
-      void refreshChat(room);
+      void refreshChat(room, { queueIfBusy: true });
       if (sheetAction) requestOnlinePull();
     }
     return entry;
