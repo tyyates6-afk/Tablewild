@@ -342,6 +342,7 @@ async function roomChat(request, room, authorize) {
   const viewer = chatViewer(room);
   if (!viewer) throw new RequestError(403, 'Spectators can read chat. Use a named player invite to send a message.');
   const input = await readJson(request, 16 * 1024);
+  if (input?.kind === 'handout' && viewer !== 'gm') throw new RequestError(403, 'Only the GM can post handouts to chat.');
   let actor = room;
   let entry;
   for (let attempt = 0; attempt < 5; attempt += 1) {
@@ -394,9 +395,11 @@ async function roomChat(request, room, authorize) {
         entry = used;
         patch = updates;
       } else if (!entry || input?.kind !== 'roll') {
-        entry = makeChatEntry(input, author, (target) =>
-          viewer === 'gm' ? actor.player_invites.some(({ id }) => id === target) : target === 'gm',
-        (speakerId) => chatSpeaker(state.characters, speakerId, viewer));
+        entry = makeChatEntry(input, author, {
+          canWhisper: (target) => viewer === 'gm' ? actor.player_invites.some(({ id }) => id === target) : target === 'gm',
+          allowSpeaker: (speakerId) => chatSpeaker(state.characters, speakerId, viewer),
+          handouts: state.handouts,
+        });
       }
     } catch (error) {
       if (error instanceof RequestError) throw error;

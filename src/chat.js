@@ -3,6 +3,7 @@ import { explainAction } from '../supabase/functions/tablewild-live/sheet-action
 
 const audienceLabels = { public: 'Public', gm: 'GM and roller', blind: 'Blind', self: 'Private', whisper: 'Whisper' };
 const normalizedSearch = (text) => text.normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '');
+const unavailableHandout = 'Handout unavailable.';
 
 export function chatTranscript(entries) {
   return entries.map((entry) => {
@@ -14,12 +15,13 @@ export function chatTranscript(entries) {
       (entry.action.ruling || entry.action.rulingTitle) && `${entry.action.rulingTitle ? `${entry.action.rulingTitle}${entry.action.ruling ? ': ' : ''}` : 'House ruling: '}${entry.action.ruling ?? ''}${entry.action.rulingDate ? ` (${entry.action.rulingDate})` : ''}`].filter(Boolean).join(' · ')}`;
     if (entry.kind === 'emote') return start + `${author} ${entry.text}`;
     if (entry.kind === 'text') return start + `${author} — ${entry.text}`;
+    if (entry.kind === 'handout') return start + `${author} — ${entry.handoutTitle ? `Handout: ${entry.handoutTitle}` : unavailableHandout}`;
     const { expression, total, detail } = entry.result;
     return start + `${author} — ${entry.label ? entry.label + ' · ' : ''}${expression} = ${total}\n${detail}`;
   }).join('\n\n') + '\n';
 }
 
-export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onActionSave }) {
+export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onActionSave, onOpenHandout }) {
   const list = panel.querySelector('#chat-list');
   const form = panel.querySelector('#chat-form');
   const text = panel.querySelector('#chat-text');
@@ -264,7 +266,20 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
     if (entry.hidden) row.append(element('p', 'A blind roll was sent to the GM.'));
     else if (entry.action) actionCard(row, entry, target, saveCharacter);
     else if (entry.kind === 'text') row.append(element('p', entry.text));
-    else if (entry.kind === 'emote') {
+    else if (entry.kind === 'handout') {
+      const { handoutId, handoutTitle } = entry;
+      const line = element('p', handoutTitle || unavailableHandout);
+      if (handoutTitle && handoutId && onOpenHandout) {
+        const open = element('button', handoutTitle);
+        open.type = 'button';
+        open.className = 'button compact';
+        open.dataset.openHandout = '';
+        open.setAttribute('aria-label', `Open handout ${handoutTitle}`);
+        open.addEventListener('click', () => onOpenHandout(handoutId));
+        line.replaceChildren(open);
+      }
+      row.append(line);
+    } else if (entry.kind === 'emote') {
       const line = element('p', `${entry.speakerName || entry.authorName} ${entry.text}`);
       line.className = 'chat-emote';
       row.append(line);
@@ -324,7 +339,7 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
       if ([...speaker.options].some(({ value }) => value === selected)) speaker.value = selected;
     }
     const signature = JSON.stringify([canPost, target?.id, target?.name, saveCharacter?.id, saveCharacter?.name,
-      entries.map(({ id, reactions, hidden, action }) => [id, reactions, hidden, action?.applied])]);
+      entries.map(({ id, reactions, hidden, action, handoutId, handoutTitle }) => [id, reactions, hidden, action?.applied, handoutId, handoutTitle])]);
     if (previous === signature && list.childElementCount) return;
     previous = signature;
     if (isVisible() && !following && !searchTerms.length) rememberPosition();
@@ -334,6 +349,7 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
     const focused = document.activeElement;
     const focusEntry = focused?.closest('[data-entry-id]')?.dataset.entryId;
     const focusReaction = focused?.dataset.reaction;
+    const focusHandout = focused?.hasAttribute('data-open-handout');
     if (entries.length) {
       list.replaceChildren(...entries.map((entry) => message(entry, canPost, openDisclosures, target, saveCharacter)));
     } else {
@@ -344,6 +360,9 @@ export function setupChat({ panel, tab, onSend, onReact, onApplyAction, onAction
     applySearch();
     if (focusEntry && focusReaction) {
       list.querySelector(`[data-entry-id="${CSS.escape(focusEntry)}"] [data-reaction="${CSS.escape(focusReaction)}"]`)?.focus({ preventScroll: true });
+    } else if (focusEntry && focusHandout) {
+      const row = list.querySelector(`[data-entry-id="${CSS.escape(focusEntry)}"]:not([hidden])`);
+      (row?.querySelector('[data-open-handout]') ?? list).focus({ preventScroll: true });
     }
     updateNavigation();
     if (searchScroll !== null) list.scrollTop = searchScroll;

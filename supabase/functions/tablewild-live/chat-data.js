@@ -13,10 +13,20 @@ export function chatSpeaker(characters, characterId, viewer) {
   return character?.fields?.name ?? '';
 }
 
-export function makeChatEntry(input, author, canWhisper, allowSpeaker = () => '') {
+export function makeChatEntry(input, author, { canWhisper = () => false, allowSpeaker = () => '', handouts = [] } = {}) {
   const { id, kind, audience } = input ?? {};
   if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Invalid chat entry.');
   const entry = { id, kind, audience, authorId: author.id, authorName: author.name, at: Date.now() };
+  if (kind === 'handout') {
+    if (author.id !== 'gm') throw new Error('Only the GM can post handouts to chat.');
+    const { handoutId } = input;
+    if (audience !== 'public' || typeof handoutId !== 'string' || !uuid.test(handoutId)
+      || !handouts.some(({ id, shared }) => id === handoutId && shared === true)) {
+      throw new Error('Share this handout before posting it to chat.');
+    }
+    // Older clients can display the generic message without reading the link.
+    return { ...entry, kind: 'text', text: 'Shared a handout.', handoutId };
+  }
   if (['text', 'emote'].includes(kind) && textAudiences.includes(audience)) {
     const text = typeof input.text === 'string' ? input.text.trim() : '';
     if (!text || text.length > 2000) throw new Error('Enter a message of up to 2,000 characters.');

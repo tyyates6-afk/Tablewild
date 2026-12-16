@@ -235,6 +235,9 @@ const dice = setupDice({
   },
 });
 const chat = setupChat({ panel: $('chat-panel'), tab: $('chat-tab'), onSend: postChat, onReact: (reaction) => postChat({ kind: 'reaction', ...reaction }),
+  onOpenHandout: (id) => {
+    if (state.handouts.some((handout) => handout.id === id && handout.shared === true)) handouts.openWindow(id);
+  },
   onApplyAction: isGM ? (entryId, tokenId, portion) => postChat({ kind: 'apply-sheet-action', entryId, tokenId, portion }) : null,
   onActionSave: async (id, save, name) => {
     const character = state.characters.find((entry) => entry.id === id);
@@ -290,6 +293,7 @@ const jukebox = setupJukebox({ isGM, onChange: changeJukebox, getPreferences: pl
 const floatingWindows = setupFloatingWindows($('floating-windows'));
 let gmNotesWindow = null;
 const handouts = setupHandouts({ isGM, onChange: changeHandout, prepareImage: prepareHandoutImage, floatingWindows, getAssets: () => state.assets,
+  onPostToChat: (id) => postChat({ kind: 'handout', audience: 'public', handoutId: id }),
   confirmShare: playerOptions.confirmShare,
   getShareLinks(id) {
     return [{ mapName: state.map.name, annotations: state.annotations }, ...state.scenes].flatMap((scene) => {
@@ -1203,7 +1207,9 @@ function renderTableChat(roomStatus) {
   const target = selectedToken();
   const saveCharacter = speakerChoices.find(({ id }) => id === target?.characterId)
     ?? (!isGM && speakerChoices.length === 1 ? speakerChoices[0] : null);
-  chat.render(messages, {
+  const sharedTitles = new Map(sharedHandouts(state.handouts).map(({ id, title }) => [id, title]));
+  chat.render(messages.map((entry) => entry.kind === 'text' && entry.authorId === 'gm' && entry.handoutId
+    ? { ...entry, kind: 'handout', handoutTitle: sharedTitles.get(entry.handoutId) } : entry), {
     canPost: Boolean(canPostChat()),
     recipients: chatRecipients(),
     speakers: speakerChoices,
@@ -1275,18 +1281,28 @@ async function refreshChat(room, { queueIfBusy = false } = {}) {
 async function postChat(input) {
   if (!canPostChat()) throw new Error('Chat posting requires a named invite.');
   const draft = { ...input, id: crypto.randomUUID() };
+  const handoutLink = draft.kind === 'handout';
+  if (handoutLink && (!isGM || workspace.inert)) throw new Error('Open the campaign in GM mode to post handouts.');
   const viewer = chatAuthorId();
   if (onlineRoom) {
     const room = onlineRoom;
     const sheetAction = draft.kind === 'sheet-action' || draft.kind === 'apply-sheet-action';
-    if (sheetAction) {
+    if (sheetAction || handoutLink) {
       if (isGM) {
         await writeQueue;
         await syncPendingRoomWrites(room);
       } else await onlinePlayerWrites;
       if (room !== onlineRoom) throw new Error('The live room changed.');
     }
-    const { entry, revision } = await liveApi.postChat(room, draft);
+    let response;
+    try { response = await liveApi.postChat(room, draft); }
+    catch (error) {
+      if (handoutLink && error.status === 400 && error.message === 'Choose a valid chat or roll mode.') {
+        throw new Error('Posting handouts to live chat requires an updated room service.');
+      }
+      throw error;
+    }
+    const { entry, revision } = response;
     if (onlineRoom === room && chatAuthorId() === viewer) {
       currentChatMessages();
       if (entry && revision >= chatRevision) {
@@ -1336,9 +1352,15 @@ async function postChat(input) {
     return;
   }
   const author = { id: viewer, name: isGM ? 'GM' : 'Player' };
-  const entry = makeChatEntry(draft, author, (target) => chatRecipients().some(({ id }) => id === target),
-    (speakerId) => chatSpeaker(state.characters, speakerId, viewer));
-  const saved = await markChanged((table) => ({ localChat: [...(table.localChat ?? []), entry].slice(-chatLimit) }));
+  let entry;
+  const saved = await markChanged((table) => {
+    entry = makeChatEntry(draft, author, {
+      canWhisper: (target) => chatRecipients().some(({ id }) => id === target),
+      allowSpeaker: (speakerId) => chatSpeaker(table.characters, speakerId, viewer),
+      handouts: table.handouts,
+    });
+    return { localChat: [...(table.localChat ?? []), entry].slice(-chatLimit) };
+  });
   state.localChat = saved.table.localChat;
   renderTableChat();
   return chatForViewer([entry], author.id)[0];
@@ -2168,6 +2190,7 @@ function changeHandout(id, update) {
   };
   state.handouts = apply(state.handouts);
   handouts.render(state.handouts);
+  renderTableChat();
   markChanged((table) => ({ handouts: apply(table.handouts ?? []) }));
 }
 

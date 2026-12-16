@@ -100,7 +100,7 @@ function openPdf(section, data) {
   };
 }
 
-export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, getAssets = () => [], confirmShare = confirmPublicShare, getShareLinks = () => [] }) {
+export function setupHandouts({ isGM, onChange, onPostToChat, prepareImage, floatingWindows, getAssets = () => [], confirmShare = confirmPublicShare, getShareLinks = () => [] }) {
   const list = $('handout-list');
   const editor = $('handout-editor');
   const form = $('handout-form');
@@ -108,6 +108,7 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
   const save = $('handout-save');
   const windows = new Map();
   const pdfViewers = new Map();
+  const posting = new Set();
   let entries = new Map();
   let editingId = null;
   let editorSession = 0;
@@ -125,6 +126,38 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
       const row = panel.querySelector(`[data-handout-id="${id}"]`);
       const target = panel.hidden ? $('viewport') : row?.getClientRects().length ? row : $('handouts-tab');
       target.focus({ preventScroll: true });
+    }
+  }
+
+  function updatePostButton(element, handout) {
+    const post = element.querySelector('[data-handout-post]');
+    post.hidden = !isGM || !onPostToChat || !handout.shared;
+    post.disabled = posting.has(handout.id);
+    post.textContent = post.disabled ? 'Posting…' : 'Post to chat';
+  }
+
+  async function postToChat(id) {
+    const handout = entries.get(id);
+    if (!isGM || !onPostToChat || !handout?.shared || posting.has(id)) return;
+    const element = windows.get(id);
+    if (!element) return;
+    posting.add(id);
+    updatePostButton(element, handout);
+    element.querySelector('[data-handout-post-status]').textContent = '';
+    let message = 'Handout posted to chat.';
+    try {
+      await onPostToChat(id);
+    } catch (failure) {
+      message = failure.message;
+    } finally {
+      posting.delete(id);
+    }
+    const current = windows.get(id);
+    if (current) {
+      updatePostButton(current, entries.get(id));
+      current.querySelector('[data-handout-post-status]').textContent = message;
+    } else {
+      $('handouts-status').textContent = message;
     }
   }
 
@@ -162,6 +195,7 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
     attachment.hidden = !handout.pdf || index !== 0;
     element.querySelector('.handout-visibility').textContent = handout.shared ? 'Shared' : 'GM only';
     element.querySelector('[data-handout-share]').textContent = handout.shared ? 'Unshare' : 'Share';
+    updatePostButton(element, handout);
   }
 
   function openWindow(id, { point, page } = {}) {
@@ -183,6 +217,7 @@ export function setupHandouts({ isGM, onChange, prepareImage, floatingWindows, g
     windows.set(id, element);
     floatingWindows.mount(element, { point, onClose: () => closeWindow(id, true) });
     element.querySelector('[data-handout-edit]').addEventListener('click', () => editHandout(id));
+    element.querySelector('[data-handout-post]').addEventListener('click', () => void postToChat(id));
     element.querySelector('[data-handout-share]').addEventListener('click', async () => {
       if (!isGM) return;
       try {
