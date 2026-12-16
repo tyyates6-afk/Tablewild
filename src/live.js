@@ -1,4 +1,4 @@
-import { sharedHandouts } from './handout-data.js';
+import { sharedHandouts, targetedHandouts } from './handout-data.js';
 import { defaultVision } from '../supabase/functions/tablewild-live/scene-vision.js';
 import { defaultJukebox } from '../supabase/functions/tablewild-live/jukebox-data.js';
 import { defaultAnnotations } from '../supabase/functions/tablewild-live/annotations-data.js';
@@ -9,7 +9,7 @@ import { lowDataMap } from './live-map.js';
 
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-live';
 const tokenKeys = ['name', 'x', 'y', 'size', 'color', 'image', 'gmOnly', 'controllerId', 'characterId', 'hp', 'maxHp', 'initiative', 'turnRound', 'partyMemberId',
-  'rotation', 'flipX', 'flipY', 'movementLocked'];
+  'rotation', 'flipX', 'flipY', 'movementLocked', 'tempHp'];
 
 export function makeRoom() {
   const secret = () => Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) => value.toString(16).padStart(2, '0')).join('');
@@ -65,13 +65,23 @@ async function request(room, action, { method = 'GET', data, image, query = {}, 
   if (token) headers.Authorization = 'Bearer ' + token;
   if (image) headers['Content-Type'] = image.type;
   else if (data) headers['Content-Type'] = 'application/json';
-  const response = await fetch(url, {
-    method, headers, body: image || (data && JSON.stringify(data)), keepalive,
-    cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(image ? 120000 : 15000),
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      method, headers, body: image || (data && JSON.stringify(data)), keepalive,
+      cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(image ? 120000 : 15000),
+    });
+  } catch (cause) {
+    const failure = new Error(cause.name === 'TimeoutError' ? 'The live room took too long to answer.'
+      : 'The live room could not be reached.', { cause });
+    failure.action = action;
+    failure.network = true;
+    throw failure;
+  }
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
     const failure = new Error(result.error || 'The live room could not be reached.');
+    failure.action = action;
     failure.status = response.status;
     failure.code = result.code;
     throw failure;
@@ -191,6 +201,17 @@ export const liveApi = {
   ping: (room, data) => request(room, 'ping', { method: 'POST', data }),
   shareView: (room, data) => request(room, 'share-view', { method: 'POST', data }),
   move: (room, tokenId, x, y, mapVersion, sceneId) => request(room, 'move', { method: 'POST', data: { tokenId, x, y, mapVersion, sceneId } }),
+  undoMove: (room, data) => request(room, 'undo-move', { method: 'POST', data }),
+  adjustTokenHealth: async (room, data) => {
+    try {
+      return await request(room, 'token-health', { method: 'POST', data: { id: crypto.randomUUID(), ...data } });
+    } catch (error) {
+      if (error.status === 404 && error.message === 'Unknown live room action.') {
+        throw new Error('Live token health changes require an updated room service.');
+      }
+      throw error;
+    }
+  },
   editCharacter: (room, id, field, value) => request(room, 'edit-character', { method: 'POST', data: { id, field, value } }),
   end: (room) => request(room, 'end', { method: 'DELETE' }),
 };
@@ -203,7 +224,7 @@ export function toLiveState(table, { width, height }) {
     sceneScale: table.sceneScale ?? defaultSceneScale,
     vision: table.vision ?? defaultVision, jukebox: table.jukebox ?? defaultJukebox,
     annotations: table.annotations ?? defaultAnnotations, regions: table.regions ?? defaultRegions,
-    handouts: sharedHandouts(table.handouts), characters: table.characters ?? [],
+    handouts: sharedHandouts(table.handouts), targetedHandouts: targetedHandouts(table.handouts), characters: table.characters ?? [],
   };
 }
 
@@ -285,9 +306,11 @@ export function liveDelta(before, after, dimensions) {
       properties[key] = after[key] ?? defaults;
     }
   }
-  const handouts = sharedHandouts(after.handouts);
-  if (before.handouts !== after.handouts && JSON.stringify(sharedHandouts(before.handouts)) !== JSON.stringify(handouts)) {
-    properties.handouts = handouts;
+  if (before.handouts !== after.handouts) {
+    for (const [key, select] of [['handouts', sharedHandouts], ['targetedHandouts', targetedHandouts]]) {
+      const handouts = select(after.handouts);
+      if (JSON.stringify(select(before.handouts)) !== JSON.stringify(handouts)) properties[key] = handouts;
+    }
   }
   const newMap = before.mapVersion !== after.mapVersion || before.mapKind !== after.mapKind;
   if (newMap) {

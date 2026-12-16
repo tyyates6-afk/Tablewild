@@ -1,3 +1,5 @@
+import { handoutsForPlayer } from './handout-data.js';
+
 // Personal settings and visit summaries never mutate the shared table.
 const defaults = Object.freeze({ portraitMode: 'original', muteJukebox: false, muteAmbient: false, tokenModes: {}, mutedTracks: [], mutedEmitters: [] });
 export function personalScopeKey(scope) {
@@ -16,7 +18,7 @@ function fingerprint(value) {
 }
 export function authorizedCatchupItems(projection, playerId) {
   if (!playerId) return [];
-  const handouts = (projection.handouts ?? []).filter((entry) => entry.shared === true).map((entry) => ({
+  const handouts = handoutsForPlayer(projection.handouts, playerId).map((entry) => ({
     key: `handout:${entry.id}`, title: entry.title,
     kind: entry.quest ? 'Quest' : entry.pages?.length ? 'Journal' : 'Shared clue', fingerprint: fingerprint(entry),
   }));
@@ -36,24 +38,46 @@ function node(tag, text, attrs = {}) {
   return element;
 }
 
-export async function confirmPublicShare({ kind = 'Handout', item, linked = [], audience = [] }) {
-  if (!item) return false;
+function reviewSharing({ kind = 'Handout', item, linked = [], audience = [], players }) {
+  const targeted = Array.isArray(players);
+  const cancelled = targeted ? null : false;
+  if (!item) return Promise.resolve(cancelled);
   const dialog = node('dialog', undefined, { className: 'dialog player-share-preview' });
   const heading = node('h2', 'Check before sharing');
   heading.id = `share-check-${crypto.randomUUID()}`;
   dialog.setAttribute('aria-labelledby', heading.id);
-  dialog.append(heading, node('p', `${kind}: ${item.title || item.label || 'Untitled'}`),
-    node('p', 'Public sharing includes every named player and spectators, including people who join later.'));
-  if (audience.length) dialog.append(node('p', 'Current audience: ' + audience.map((entry) => `${entry.name || 'Unnamed viewer'}${entry.role === 'spectator' ? ' (spectator)' : ''}`).join(', ')));
-  dialog.append(node('p', 'Review the complete content below for spoilers. Sharing does not detect secrets automatically.'));
+  dialog.append(heading, node('p', `${kind}: ${item.title || item.label || 'Untitled'}`));
+  if (!targeted) {
+    dialog.append(node('p', 'Public sharing includes every named player and spectators, including people who join later.'));
+    if (audience.length) dialog.append(node('p', 'Current audience: ' + audience.map((entry) => `${entry.name || 'Unnamed viewer'}${entry.role === 'spectator' ? ' (spectator)' : ''}`).join(', ')));
+  }
   const content = node('div', undefined, { className: 'dialog-content' });
-  content.append(node('h3', item.title || item.label || 'Public content'));
+  const inputs = [];
+  const selected = item.sharedWith ?? [];
+  if (targeted) {
+    const recipients = new Map(players.map(({ id, name }) => [id, name]));
+    for (const id of selected) if (!recipients.has(id)) recipients.set(id, 'Unavailable player seat');
+    const fieldset = node('fieldset');
+    fieldset.append(node('legend', 'Named players'));
+    for (const [id, name] of recipients) {
+      const input = node('input', undefined, { type: 'checkbox', value: id, checked: selected.includes(id) });
+      const label = node('label', undefined, { className: 'check-line' });
+      label.append(input, name);
+      fieldset.append(label);
+      inputs.push(input);
+    }
+    if (!inputs.length) fieldset.append(node('p', 'Add a named player in the Online room controls first.'));
+    else if (item.shared) fieldset.append(node('p', 'Saving these selections removes current public access.'));
+    else if (selected.length) fieldset.append(node('p', 'Clear all players to make this item GM only.'));
+    content.append(fieldset);
+  }
+  content.append(node('h3', item.title || item.label || 'Content to share'));
   for (const text of [item.text, item.description].filter(Boolean)) content.append(node('p', text));
   if (item.quest) content.append(node('p', `Quest: ${item.quest}`));
   for (const page of item.pages ?? []) content.append(node('h3', page.title), node('p', page.text));
   if (item.image) content.append(node('img', undefined, { src: item.image, alt: 'Artwork that will be shared', width: 240 }));
   if (item.pdf) {
-    content.append(node('p', 'The entire PDF attachment will also be public. Review every page before sharing.'));
+    content.append(node('p', targeted ? 'Selected players can access the entire PDF attachment.' : 'The entire PDF attachment will also be public. Review every page before sharing.'));
     const attachment = node('a', 'Download the complete PDF to review', { href: item.pdf, download: 'handout-review.pdf', className: 'button compact' });
     content.append(attachment);
   }
@@ -64,16 +88,28 @@ export async function confirmPublicShare({ kind = 'Handout', item, linked = [], 
       : 'Linked content is GM only and will remain unavailable to players. Sharing this item does not share its linked handout.')));
   dialog.append(content);
   const cancel = node('button', 'Cancel', { type: 'button', className: 'button' });
-  const share = node('button', 'Share with players and spectators', { type: 'button', className: 'button' });
+  const share = node('button', targeted ? 'Save player access' : 'Share with players and spectators', { type: 'button', className: 'button' });
+  const checked = () => inputs.filter((input) => input.checked).map((input) => input.value);
+  const enableSave = () => { share.disabled = targeted && !selected.length && !checked().length; };
+  for (const input of inputs) input.addEventListener('change', enableSave);
+  enableSave();
   dialog.append(cancel, share);
   document.body.append(dialog);
   return new Promise((resolve) => {
-    let accepted = false;
+    let accepted = cancelled;
     cancel.onclick = () => dialog.close();
-    share.onclick = () => { accepted = true; dialog.close(); };
+    share.onclick = () => { accepted = targeted ? checked() : true; dialog.close(); };
     dialog.addEventListener('close', () => { dialog.remove(); resolve(accepted); }, { once: true });
     dialog.showModal(); cancel.focus();
   });
+}
+
+export function confirmPublicShare(options) {
+  return reviewSharing(options);
+}
+
+export function chooseHandoutPlayers(options, players) {
+  return reviewSharing({ ...options, players });
 }
 
 export function setupPlayerOptions({ root, isGM, getScope = () => null, getAudience = () => [], onChange = () => {} }) {

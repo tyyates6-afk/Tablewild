@@ -11,7 +11,7 @@ function cleanMember(token, partyMemberId, keepStats) {
     color: /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i.test(token.color ?? '') ? token.color : DEFAULT_COLOR,
     size: Number.isFinite(token.size) ? Math.min(8, Math.max(0.25, token.size)) : 1,
     gmOnly: Boolean(token.gmOnly), controllerId: token.gmOnly ? null : token.controllerId ?? null,
-    ...parseTokenCombat(token),
+    ...parseTokenCombat(keepStats ? token : { ...token, tempHp: null }),
   };
   if (token.image) member.image = token.image;
   if (token.characterId) member.characterId = token.characterId;

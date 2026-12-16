@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="./home.css">
   <link rel="stylesheet" href="./src/token-conditions.css">
   <script type="module" src="./src/install.js"></script>
+  <script type="module" src="./src/workspace-layout.js"></script>
   <script defer src="./vendor/qrcode/qrcode.js"></script>
   <script type="module" src="./src/app.js"></script>
 </head>
@@ -94,6 +95,7 @@
           </div>
         </div>
         <p id="campaign-home-error" class="campaign-home-error" role="alert" hidden></p>
+        <button id="room-join-retry" class="button compact" type="button" hidden>Retry joining room</button>
         <p id="campaign-home-status" class="campaign-sr-only" role="status"></p>
         <p id="campaign-loading" class="campaign-loading" role="status">Loading campaigns…</p>
         <div id="campaign-empty" class="campaign-empty" hidden>
@@ -159,12 +161,12 @@
     </div>
   </dialog>
 
-  <main class="workspace" data-phone-view="map" inert hidden>
+  <main class="workspace" data-phone-view="map" data-panel-labels="true" inert hidden>
     <section class="scene" id="tabletop-map" aria-label="Tabletop">
       <header class="scene-bar">
         <div class="scene-title">
           <div class="scene-icon"><svg class="icon"><use href="#icon-map"/></svg></div>
-          <div><h2 id="map-title">Ashenwatch Ruins</h2><p id="map-detail">Starter battlemap</p><p id="live-status" class="live-status" role="status" hidden></p>
+          <div><h2 id="map-title">Ashenwatch Ruins</h2><p id="map-detail">Starter battlemap</p><p id="live-status" class="live-status" role="status" hidden></p><button id="live-retry" class="button compact quiet" type="button" hidden>Retry connection</button>
             <p id="movement-pause-status" role="status" hidden></p>
             <p id="turn-notice" role="status" hidden></p>
           </div>
@@ -309,6 +311,9 @@
     </section>
 
     <aside class="sidebar" id="tabletop-controls" aria-label="Tabletop controls">
+      <div class="panel-layout-controls" id="panel-layout-controls" hidden>
+        <button class="button compact quiet" id="panel-labels" type="button" aria-controls="table-panel-tabs" aria-pressed="true">Panel labels</button>
+      </div>
       <div class="tablist" id="table-panel-tabs" role="tablist" aria-label="Tabletop controls">
         <button class="tab" id="chat-tab" role="tab" aria-controls="chat-panel" aria-selected="false" tabindex="-1" type="button" title="Chat"><svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg><span class="campaign-sr-only">Chat</span></button>
         <button class="tab" id="dice-tab" role="tab" aria-controls="dice-panel" aria-selected="true" type="button" title="Dice"><svg class="icon" aria-hidden="true"><use href="#icon-die"/></svg><span class="campaign-sr-only">Dice</span></button>
@@ -431,6 +436,7 @@
       <section id="tokens-panel" class="panel" role="tabpanel" aria-labelledby="tokens-tab" hidden>
         <div class="section-heading first"><h2>Map tokens</h2><button class="button compact" id="manage-add-token" type="button" data-gm-only><svg class="icon"><use href="#icon-plus"/></svg>Add</button></div>
         <button class="button compact" id="pause-player-movement" type="button" aria-pressed="false" data-gm-only>Pause player movement</button>
+        <button id="undo-token-move" class="button compact" type="button" data-gm-only disabled>Undo token move</button>
         <p id="token-list-hint" class="field-help">Select a token on the map or from this list. Drag it to move.</p>
         <ul id="token-list" class="token-list"></ul>
         <div class="token-actions" id="token-actions" hidden>
@@ -439,9 +445,10 @@
           <button id="edit-token" class="button" type="button" data-gm-only><svg class="icon"><use href="#icon-edit"/></svg>Edit</button>
         </div>
         <form id="token-health-form" class="token-health-form" data-gm-only hidden>
-          <label>HP change<input id="token-health-amount" type="number" min="1" max="99999" value="1" required></label>
+          <label>HP amount<input id="token-health-amount" type="number" min="0" max="99999" value="1" required></label>
           <button class="button compact" type="submit" value="damage">Damage</button>
           <button class="button compact" type="submit" value="heal">Heal</button>
+          <button class="button compact" type="submit" value="temp">Set temp HP</button>
         </form>
         <div id="token-condition-editor" data-gm-only hidden></div>
         <div id="party-tools" data-gm-only></div>
@@ -485,6 +492,12 @@
           <label class="campaign-sr-only" for="character-new-name">Character name</label>
           <input id="character-new-name" type="text" maxlength="100" placeholder="Character name" required>
           <button type="submit" class="button compact">Create</button>
+          <label class="sheet-field character-sheet-type" for="character-new-type">Sheet type
+            <select id="character-new-type">
+              <option value="">D&amp;D 5e</option>
+              <option value="custom">Custom system</option>
+            </select>
+          </label>
         </form>
         <input id="character-pdf" type="file" accept=".pdf,application/pdf" hidden>
         <p id="character-import-status" class="character-import-status" role="status"></p>
@@ -624,6 +637,7 @@
         <div id="personal-options-mount"></div>
       </section>
     </aside>
+    <div class="sidebar-resizer" id="sidebar-resizer" role="separator" tabindex="0" aria-label="Table tools width" aria-controls="tabletop-controls" aria-orientation="vertical" aria-valuemin="280" aria-valuemax="560" aria-valuenow="326" title="Drag to resize. Use the arrow keys or press Enter to reset." hidden></div>
     <nav class="phone-workspace-nav" aria-label="Tabletop views">
       <button class="button" id="phone-map" type="button" aria-controls="tabletop-map" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#icon-map"/></svg>Map</button>
       <button class="button" id="phone-controls" type="button" aria-controls="tabletop-controls" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#icon-die"/></svg>Table tools</button>
@@ -814,6 +828,13 @@
         <div class="input-action"><input id="scene-folder-name" maxlength="40" required><button class="button" type="submit">Add folder</button></div>
       </form>
       <p id="scene-message" class="field-help" role="status"></p>
+      <details id="campaign-checkpoints" class="scene-editor">
+        <summary>Campaign checkpoints</summary>
+        <button id="campaign-checkpoint-save" class="button compact" type="button">Save checkpoint</button>
+        <ul id="campaign-checkpoint-list" class="scene-sequence-list"></ul>
+        <p id="campaign-checkpoint-status" class="field-help" role="status"></p>
+        <a id="campaign-checkpoint-open" class="button compact" hidden>Open recovered campaign</a>
+      </details>
       <button id="campaign-imports-open" class="button" type="button" aria-haspopup="dialog">Campaign imports</button>
     </div>
   </dialog>

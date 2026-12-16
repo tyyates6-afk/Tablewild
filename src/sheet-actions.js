@@ -1,5 +1,6 @@
 import { abilities, spellSlots } from '../supabase/functions/tablewild-live/character-data.js';
 import { actionKinds, parseActions, slotKey, usedSlotKey } from '../supabase/functions/tablewild-live/action-data.js';
+import { hitDicePool } from '../supabase/functions/tablewild-live/sheet-actions.js';
 
 const actionTransfer = 'application/x-tablewild-sheet-action';
 const make = (tag, text = '') => Object.assign(document.createElement(tag), { textContent: text });
@@ -166,9 +167,56 @@ function slotEditor() {
   };
 }
 
+function restEditor(getFields, onRun) {
+  const panel = make('details');
+  panel.className = 'sheet-slot-editor';
+  const summary = make('summary', 'Rest and recovery');
+  const availability = make('p');
+  availability.className = 'field-help';
+  const diceField = field('rest-hit-dice', 'Hit dice to spend on a short rest', { type: 'number', min: '0', step: '1', value: '0' });
+  const dice = diceField.lastElementChild;
+  const controls = make('div');
+  controls.className = 'sheet-action-buttons';
+  const short = button('Short rest', () => {
+    if (dice.reportValidity()) void rest('rest:short', dice.valueAsNumber || 0);
+  });
+  const long = button('Long rest', () => void rest('rest:long', 0));
+  short.dataset.rest = 'short';
+  long.dataset.rest = 'long';
+  controls.append(short, long);
+  panel.append(summary, availability, diceField, controls);
+  let pending = false;
+
+  function render(fields) {
+    const { total, available, size } = hitDicePool(fields);
+    const hasMaxHp = Number(fields.maxHp) > 0;
+    const max = hasMaxHp ? available : 0;
+    const needsMaxHp = available > 0 && !hasMaxHp;
+    availability.textContent = total ? `${available}/${total} hit dice available (d${size})${needsMaxHp ? ' · Set maximum HP to spend dice' : ''}`
+      : 'Set the class or enter hit dice such as 5d8 to track them.';
+    dice.max = String(max);
+    if (Number(dice.value) > max) dice.value = String(max);
+    dice.disabled = pending || !max;
+    short.disabled = long.disabled = pending;
+  }
+
+  async function rest(action, amount) {
+    pending = true;
+    render(getFields());
+    try { await onRun(action, amount); }
+    finally {
+      pending = false;
+      if (panel.isConnected) render(getFields());
+    }
+  }
+
+  return { panel, render };
+}
+
 export function setupSheetActions(sheet, characterId, { getFields, onEdit, onRun, onPin, setStatus, canAuthorRulings = false }) {
   let previousActions;
   const slots = slotEditor();
+  const rests = restEditor(getFields, onRun);
   const panels = new Map();
   const spellPanel = sheet.querySelector('[data-pane="Spells"]');
   spellPanel.prepend(slots.panel);
@@ -207,7 +255,7 @@ export function setupSheetActions(sheet, characterId, { getFields, onEdit, onRun
     editor.form.addEventListener('action-error', (event) => setStatus(event.detail));
     section.append(make('h3', heading), list, add, editor.form);
     const pane = sheet.querySelector(`[data-pane="${name}"]`);
-    if (kind === 'weapon') pane.prepend(activation('Roll initiative', 'initiative'), section);
+    if (kind === 'weapon') pane.prepend(activation('Roll initiative', 'initiative'), rests.panel, section);
     else if (kind === 'spell') castAt.after(section);
     else pane.prepend(section);
     panels.set(kind, { list, editor });
@@ -216,6 +264,7 @@ export function setupSheetActions(sheet, characterId, { getFields, onEdit, onRun
   return {
     render(fields) {
       slots.render(fields);
+      rests.render(fields);
       const select = castAt.lastElementChild;
       const availableLevels = Array.from({ length: 9 }, (_, i) => i + 1).filter((level) => {
         const { max, used } = spellSlots(fields, level);

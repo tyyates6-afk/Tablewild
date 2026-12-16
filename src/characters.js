@@ -1,4 +1,4 @@
-import { abilities, characterFields, checkBonus, checkTraining, modifier, proficiencyBonus, saveKey, skillKey, skills, spellcastingAbility, standardClasses } from '../supabase/functions/tablewild-live/character-data.js';
+import { abilities, characterFields, checkBonus, checkTraining, customCheckKeys, customCheckLimits, modifier, parseCustomCheck, proficiencyBonus, saveKey, skillKey, skills, spellcastingAbility, standardClasses } from '../supabase/functions/tablewild-live/character-data.js';
 import { parseActions } from '../supabase/functions/tablewild-live/action-data.js';
 import { setupCharacterHotbar, setupSheetActions } from './sheet-actions.js';
 
@@ -130,6 +130,153 @@ function buildSheet(node) {
   }
 }
 
+function customCheckButton(label, action, type = 'button') {
+  const button = element('button', 'button compact', label);
+  button.type = type;
+  if (action) button.addEventListener('click', action);
+  return button;
+}
+
+function buildCustomSheet(sheet, { saveField, rollCheck, report }) {
+  sheet.querySelector('.sheet-vitals').hidden = true;
+  sheet.querySelector('.sheet-abilities').hidden = true;
+  sheet.querySelector('.sheet-tabs').hidden = true;
+  const identity = element('div', 'sheet-fields');
+  identity.append(field('name'), field('systemName'));
+  const checks = element('section', 'sheet-actions custom-checks');
+  const header = element('div', 'section-heading first');
+  const list = element('ul');
+  const empty = element('p', 'field-help', 'No custom checks yet.');
+  const add = customCheckButton('Add check', () => {
+    const key = customCheckKeys.find((slot) => !fields[slot]);
+    if (key) edit(key);
+  });
+  header.append(element('h3', '', 'Checks and abilities'), add);
+
+  const editor = element('form', 'sheet-action-editor custom-check-editor');
+  editor.hidden = true;
+  const name = element('input');
+  name.maxLength = customCheckLimits.name;
+  name.required = true;
+  const rating = element('input');
+  rating.type = 'number';
+  rating.step = '1';
+  rating.min = String(-customCheckLimits.rating);
+  rating.max = String(customCheckLimits.rating);
+  const expression = element('input');
+  expression.maxLength = customCheckLimits.expression;
+  expression.placeholder = '2d6 + 3';
+  const inputs = element('div', 'sheet-fields');
+  for (const [text, input] of [['Check name', name], ['Rating', rating], ['Dice expression', expression]]) {
+    const label = element('label', 'sheet-field', text);
+    label.append(input);
+    inputs.append(label);
+  }
+  const editorMessage = element('p', 'field-help');
+  editorMessage.setAttribute('role', 'status');
+  const submit = customCheckButton('Save check', null, 'submit');
+  const cancel = customCheckButton('Cancel', () => hideEditor());
+  const remove = customCheckButton('Remove check', () => {
+    if (confirm('Remove this custom check?')) void save('');
+  });
+  const actions = element('div', 'sheet-action-buttons');
+  actions.append(submit, cancel, remove);
+  editor.append(inputs, element('p', 'field-help', 'Enter a rating, a dice expression, or both.'), editorMessage, actions);
+  checks.append(header, empty, list, editor);
+  sheet.querySelector('.sheet-content').append(identity, checks, field('notes'));
+
+  let fields = {};
+  let signature;
+  let editing = null;
+  let saving = false;
+
+  function edit(key) {
+    if (saving) return;
+    const source = fields[key] ?? '';
+    const check = source ? parseCustomCheck(source) : null;
+    editing = { key, source };
+    name.value = check?.name ?? '';
+    rating.value = check?.rating ?? '';
+    expression.value = check?.expression ?? '';
+    remove.hidden = !check;
+    editorMessage.textContent = '';
+    editor.hidden = false;
+    name.focus();
+  }
+
+  function hideEditor() {
+    const key = editing?.key;
+    editing = null;
+    editor.hidden = true;
+    (list.querySelector(`[data-edit-check="${key}"]`) ?? add).focus({ preventScroll: true });
+  }
+
+  async function save(value) {
+    if (!editing || saving) return;
+    const { key, source } = editing;
+    if ((fields[key] ?? '') !== source) {
+      editorMessage.textContent = 'This check changed. Close the editor and reopen the check before saving.';
+      return;
+    }
+    saving = true;
+    submit.disabled = cancel.disabled = remove.disabled = true;
+    editorMessage.textContent = '';
+    try {
+      await saveField(key, value);
+      hideEditor();
+      report(value ? 'Check saved.' : 'Check removed.');
+    } catch (error) {
+      editing.source = fields[key] ?? '';
+      editorMessage.textContent = error.message;
+    } finally {
+      saving = false;
+      submit.disabled = cancel.disabled = remove.disabled = false;
+    }
+  }
+
+  editor.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void save(JSON.stringify({ name: name.value, rating: rating.value === '' ? null : rating.valueAsNumber, expression: expression.value }));
+  });
+
+  return {
+    render(nextFields) {
+      fields = nextFields;
+      const checks = customCheckKeys.flatMap((key) => fields[key] ? [[key, fields[key]]] : []);
+      const next = JSON.stringify(checks);
+      if (signature === next) return;
+      signature = next;
+      add.disabled = checks.length === customCheckKeys.length;
+      empty.hidden = Boolean(checks.length);
+      const active = document.activeElement;
+      const focused = list.contains(active) ? active.dataset.editCheck ?? active.dataset.rollCheck : null;
+      list.replaceChildren(...checks.map(([key, value]) => {
+        const { name, rating, expression } = parseCustomCheck(value);
+        const row = element('li', 'custom-check-row');
+        const detail = element('div');
+        detail.append(element('strong', '', name), element('small', '', [rating === null ? '' : `Rating ${rating}`, expression].filter(Boolean).join(' · ')));
+        const controls = element('div', 'sheet-action-buttons');
+        if (expression) {
+          const roll = customCheckButton('Roll', () => void rollCheck(name, expression));
+          roll.dataset.rollCheck = key;
+          roll.setAttribute('aria-label', `Roll ${name}`);
+          controls.append(roll);
+        }
+        const change = customCheckButton('Edit', () => edit(key));
+        change.dataset.editCheck = key;
+        change.setAttribute('aria-label', `Edit ${name}`);
+        controls.append(change);
+        row.append(detail, controls);
+        return row;
+      }));
+      if (focused) {
+        const attribute = active.hasAttribute('data-roll-check') ? 'data-roll-check' : 'data-edit-check';
+        (list.querySelector(`[${attribute}="${focused}"]`) ?? add).focus({ preventScroll: true });
+      }
+    },
+  };
+}
+
 const signed = (value) => value < 0 ? String(value) : '+' + value;
 const bonus = (fields, key, ability) => key === 'ability' ? modifier(fields, ability) : checkBonus(fields, key, ability);
 
@@ -144,7 +291,7 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
 
   const hotbar = setupCharacterHotbar($('character-hotbar'), hotbarContext, (characterId, actionId) => {
     const fields = entries.get(characterId)?.fields;
-    if (!fields) return null;
+    if (!fields || fields.sheetType === 'custom') return null;
     const action = actionId === 'initiative' ? { name: 'Initiative' } : parseActions(fields.actions).find(({ id }) => id === actionId);
     return action ? { name: action.name, character: fields.name } : null;
   }, runAction);
@@ -173,31 +320,35 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
 
   function updateSheet(window, character) {
     const { fields } = character;
+    const custom = fields.sheetType === 'custom';
     window.querySelector('h2').textContent = fields.name;
     window.querySelector('.sheet-monogram').textContent = fields.name.split(/\s+/u).slice(0, 2).map((word) => Array.from(word)[0]).join('').toUpperCase();
-    window.querySelector('.sheet-subtitle').textContent = [fields.species, fields.className, fields.level && `Level ${fields.level}`].filter(Boolean).join(' · ');
-    window.querySelector('.sheet-hp').textContent = fields.maxHp ? `${fields.hp ?? fields.maxHp}/${fields.maxHp}` : fields.hp ?? '—';
-    window.querySelector('.sheet-ac').textContent = fields.ac ?? '—';
-    window.querySelector('.sheet-prof').textContent = signed(proficiencyBonus(fields));
+    window.querySelector('.sheet-subtitle').textContent = custom ? fields.systemName || 'Custom system'
+      : [fields.species, fields.className, fields.level && `Level ${fields.level}`].filter(Boolean).join(' · ');
     for (const input of window.querySelectorAll('[data-field]')) {
       const key = input.dataset.field;
       const value = fields[key] ?? (input.tagName === 'SELECT' ? String(checkTraining(fields, key)) : '');
       if (input !== document.activeElement && input.value !== value) input.value = value;
     }
-    const classInput = window.querySelector('[data-class-value]');
-    if (classInput !== document.activeElement) {
-      const value = fields.className ?? '';
-      const choice = window.querySelector('[data-class-choice]');
-      const standard = Object.keys(standardClasses).find((name) => name.toLowerCase() === value.toLowerCase());
-      choice.value = standard ?? (value ? 'custom' : '');
-      classInput.parentElement.hidden = choice.value !== 'custom';
-    }
-    const spellAbility = spellcastingAbility(fields);
-    window.querySelector('[data-field="spellAbility"]').placeholder = abilities[spellAbility] ?? 'Choose an ability';
-    window.querySelector('[data-field="spellDc"]').placeholder = String(8 + proficiencyBonus(fields) + modifier(fields, spellAbility));
-    window.querySelector('[data-field="spellAttack"]').placeholder = signed(proficiencyBonus(fields) + modifier(fields, spellAbility));
-    for (const roll of window.querySelectorAll('[data-roll]')) {
-      roll.querySelector('.sheet-roll-value').textContent = signed(bonus(fields, roll.dataset.roll, roll.dataset.ability));
+    if (!custom) {
+      window.querySelector('.sheet-hp').textContent = fields.maxHp ? `${fields.hp ?? fields.maxHp}/${fields.maxHp}` : fields.hp ?? '—';
+      window.querySelector('.sheet-ac').textContent = fields.ac ?? '—';
+      window.querySelector('.sheet-prof').textContent = signed(proficiencyBonus(fields));
+      const classInput = window.querySelector('[data-class-value]');
+      if (classInput !== document.activeElement) {
+        const value = fields.className ?? '';
+        const choice = window.querySelector('[data-class-choice]');
+        const standard = Object.keys(standardClasses).find((name) => name.toLowerCase() === value.toLowerCase());
+        choice.value = standard ?? (value ? 'custom' : '');
+        classInput.parentElement.hidden = choice.value !== 'custom';
+      }
+      const spellAbility = spellcastingAbility(fields);
+      window.querySelector('[data-field="spellAbility"]').placeholder = abilities[spellAbility] ?? 'Choose an ability';
+      window.querySelector('[data-field="spellDc"]').placeholder = String(8 + proficiencyBonus(fields) + modifier(fields, spellAbility));
+      window.querySelector('[data-field="spellAttack"]').placeholder = signed(proficiencyBonus(fields) + modifier(fields, spellAbility));
+      for (const roll of window.querySelectorAll('[data-roll]')) {
+        roll.querySelector('.sheet-roll-value').textContent = signed(bonus(fields, roll.dataset.roll, roll.dataset.ability));
+      }
     }
     if (isGM) {
       const owner = window.querySelector('[data-sheet-owner]');
@@ -209,6 +360,15 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
       owner.value = character.ownerId ?? '';
     }
     controllers.get(window)?.render(fields);
+  }
+
+  async function rollFromSheet(id, status, label, formula) {
+    const character = entries.get(id);
+    if (!character) return;
+    const result = await onRoll(formula, character.fields.name + ' · ' + label);
+    if (result) status.textContent = `${label} · ${result.total} (${result.detail})`;
+    else if (result === null) status.textContent = 'Blind roll sent to the GM.';
+    else status.textContent = 'Roll could not be sent. See the Dice panel.';
   }
 
   function openSheet(id) {
@@ -224,22 +384,31 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
     const heading = window.querySelector('h2');
     heading.id = 'character-heading-' + id;
     window.setAttribute('aria-labelledby', heading.id);
-    buildSheet(window);
     const status = window.querySelector('.sheet-status');
-    controllers.set(window, setupSheetActions(window, id, {
-      getFields: () => entries.get(id).fields,
-      onEdit: (field, value) => onEdit(id, field, value),
-      onRun: async (actionId, slot) => {
-        try { status.textContent = await runAction(id, actionId, slot); }
-        catch (error) { status.textContent = error.message; }
-      },
-      onPin: (actionId) => {
-        try { hotbar.pin(id, actionId); status.textContent = 'Pinned to the hotbar.'; }
-        catch (error) { status.textContent = error.message; }
-      },
-      canAuthorRulings: isGM,
-      setStatus: (value) => { status.textContent = value; },
-    }));
+    if (character.fields.sheetType === 'custom') {
+      window.dataset.sheetType = 'custom';
+      controllers.set(window, buildCustomSheet(window, {
+        saveField: (field, value) => onEdit(id, field, value),
+        rollCheck: (label, formula) => rollFromSheet(id, status, label, formula),
+        report: (message) => { status.textContent = message; },
+      }));
+    } else {
+      buildSheet(window);
+      controllers.set(window, setupSheetActions(window, id, {
+        getFields: () => entries.get(id).fields,
+        onEdit: (field, value) => onEdit(id, field, value),
+        onRun: async (actionId, slot) => {
+          try { status.textContent = await runAction(id, actionId, slot); }
+          catch (error) { status.textContent = error.message; }
+        },
+        onPin: (actionId) => {
+          try { hotbar.pin(id, actionId); status.textContent = 'Pinned to the hotbar.'; }
+          catch (error) { status.textContent = error.message; }
+        },
+        canAuthorRulings: isGM,
+        setStatus: (value) => { status.textContent = value; },
+      }));
+    }
     updateSheet(window, character);
     open.set(id, window);
     floatingWindows.mount(window, { onClose: () => closeSheet(id) });
@@ -272,11 +441,7 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
         for (const pane of window.querySelectorAll('[data-pane]')) pane.hidden = pane.dataset.pane !== section;
       } else if (roll) {
         const value = bonus(entries.get(id).fields, roll, ability);
-        const result = await onRoll(`d20${value < 0 ? ' - ' + Math.abs(value) : value ? ' + ' + value : ''}`,
-          entries.get(id).fields.name + ' · ' + rollLabel);
-        if (result) status.textContent = `${rollLabel} · ${result.total} (${result.detail})`;
-        else if (result === null) status.textContent = 'Blind roll sent to the GM.';
-        else status.textContent = 'Roll could not be sent. See the Dice panel.';
+        await rollFromSheet(id, status, rollLabel, `d20${value < 0 ? ' - ' + Math.abs(value) : value ? ' + ' + value : ''}`);
       } else if (button.hasAttribute('data-sheet-delete') && isGM && confirm('Delete this character sheet from the campaign?')) {
         onRemove(id);
       }
@@ -294,10 +459,13 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
     players = campaignPlayers;
     entries = new Map(characters.map((item) => [item.id, item]));
     hotbar.render();
-    for (const [id, window] of open) {
+    for (const [id, window] of [...open]) {
       const character = entries.get(id);
-      if (character) updateSheet(window, character);
-      else closeSheet(id);
+      if (character && character.fields.sheetType === window.dataset.sheetType) updateSheet(window, character);
+      else {
+        closeSheet(id);
+        if (character) openSheet(id);
+      }
     }
     const focused = document.activeElement?.dataset.characterId;
     $('characters-empty').hidden = characters.length > 0;
@@ -316,13 +484,19 @@ export function setupCharacters({ isGM, floatingWindows, onCreate, onEdit, onOwn
   }
 
   const classInput = element('input');
-  $('character-new-form').append(classPicker(classInput));
-  $('character-new-form').addEventListener('submit', (event) => {
+  const createForm = $('character-new-form');
+  const type = $('character-new-type');
+  const classForm = classPicker(classInput);
+  createForm.append(classForm);
+  type.addEventListener('change', () => { classForm.hidden = type.value === 'custom'; });
+  createForm.addEventListener('submit', (event) => {
     event.preventDefault();
     const name = $('character-new-name');
     try {
-      const id = onCreate({ name: name.value, className: classInput.value });
-      event.target.reset();
+      const id = onCreate(type.value === 'custom' ? { name: name.value, sheetType: 'custom' }
+        : { name: name.value, className: classInput.value });
+      createForm.reset();
+      classForm.hidden = false;
       classInput.parentElement.hidden = true;
       openSheet(id);
     } catch (error) {

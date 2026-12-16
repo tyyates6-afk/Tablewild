@@ -1,4 +1,5 @@
 import { parseActions, slotKey, usedSlotKey } from './action-data.js';
+import { validateDiceExpression } from './dice-engine.js';
 
 export const abilities = {
   str: 'Strength', dex: 'Dexterity', con: 'Constitution',
@@ -49,12 +50,15 @@ export function spellSlots(fields, level) {
 
 export const characterFields = {
   name: { label: 'Name', limit: 100 }, playerName: { label: 'Player name', limit: 100 },
+  sheetType: { label: 'Sheet type', limit: 20 },
+  systemName: { label: 'Game system', limit: 70 },
   className: { label: 'Class', limit: 100 },
   subclass: { label: 'Subclass', limit: 100 }, species: { label: 'Species', limit: 100 },
   background: { label: 'Background', limit: 100 }, alignment: { label: 'Alignment', limit: 70 },
   level: { label: 'Level', min: 1, max: 20 }, xp: { label: 'XP', min: 0, max: 9999999 },
   hp: { label: 'Current HP', min: 0, max: 99999 }, maxHp: { label: 'Max HP', min: 0, max: 99999 },
   tempHp: { label: 'Temp HP', min: 0, max: 99999 }, ac: { label: 'AC', min: 0, max: 999 },
+  hitDiceSpent: { label: 'Spent hit dice', min: 0, max: 20 },
   initiative: { label: 'Initiative', min: -99, max: 99 }, speed: { label: 'Speed', limit: 50 },
   proficiency: { label: 'Proficiency', min: 0, max: 99 }, passive: { label: 'Passive perception', min: 0, max: 999 },
   hitDice: { label: 'Hit dice', limit: 70 }, inspiration: { label: 'Inspiration', min: 0, max: 1 },
@@ -76,6 +80,11 @@ export const characterFields = {
 
 export const saveKey = (ability) => 'save:' + ability;
 export const skillKey = (skill) => 'skill:' + skill;
+export const customCheckKeys = Array.from({ length: 20 }, (_, index) => `custom-check:${index + 1}`);
+export const customCheckLimits = { name: 64, expression: 140, rating: 99999 };
+for (const key of customCheckKeys) {
+  characterFields[key] = { label: 'Custom check', limit: 1000 };
+}
 for (let level = 1; level <= 9; level += 1) {
   characterFields[slotKey(level)] = { label: `Level ${level} slot maximum`, min: 0, max: 99 };
   characterFields[usedSlotKey(level)] = { label: `Level ${level} slots used`, min: 0, max: 99 };
@@ -90,6 +99,24 @@ for (const skill of Object.keys(skills)) {
   characterFields[skillKey(skill) + ':bonus'] = { label: skill + ' bonus override', min: -99, max: 99 };
 }
 
+export function parseCustomCheck(value) {
+  let check;
+  try { check = JSON.parse(value); }
+  catch { throw new Error('The custom check could not be read.'); }
+  const { name, expression = '', rating = null } = check ?? {};
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > customCheckLimits.name) {
+    throw new Error(`Enter a check name of up to ${customCheckLimits.name} characters.`);
+  }
+  if (typeof expression !== 'string') throw new Error('Enter valid dice notation.');
+  const formula = expression.trim();
+  if (formula) validateDiceExpression(formula);
+  if (rating !== null && (!Number.isSafeInteger(rating) || Math.abs(rating) > customCheckLimits.rating)) {
+    throw new Error(`Enter a whole-number rating between ${-customCheckLimits.rating} and ${customCheckLimits.rating}.`);
+  }
+  if (rating === null && !formula) throw new Error('Enter a rating, a dice expression, or both.');
+  return { name: name.trim(), expression: formula, rating };
+}
+
 export function normalizeField(key, value) {
   if (!Object.hasOwn(characterFields, key) || typeof value !== 'string') throw new Error('The sheet contains an invalid field.');
   const definition = characterFields[key];
@@ -98,6 +125,8 @@ export function normalizeField(key, value) {
   if (definition.limit !== undefined) {
     if (text.length > definition.limit) throw new Error(`${definition.label} is too long.`);
     if (key === 'actions') return JSON.stringify(parseActions(text));
+    if (key === 'sheetType' && text !== 'custom') throw new Error('Choose a valid sheet type.');
+    if (key.startsWith('custom-check:')) return JSON.stringify(parseCustomCheck(text));
     return text;
   }
   const number = Number(text);
@@ -118,6 +147,9 @@ export function parseCharacter(entry) {
     .map(([key, value]) => [key, normalizeField(key, value)])
     .filter(([, value]) => value !== ''));
   if (!clean.name) throw new Error('Enter a character name.');
+  if (clean.sheetType !== 'custom' && (clean.systemName || customCheckKeys.some((key) => clean[key]))) {
+    throw new Error('Use a custom-system sheet for game system and custom checks.');
+  }
   return { id, ownerId, fields: clean };
 }
 

@@ -1,4 +1,5 @@
 import { gridOffset, hiddenGridCellLimit } from '../supabase/functions/tablewild-live/grid-shape.js';
+import { tokenHealth } from '../supabase/functions/tablewild-live/combat-data.js';
 import { createVisionRenderer } from './vision.js';
 
 const MIN_SCALE = 0.05;
@@ -694,6 +695,7 @@ export function createBoard({
     const art = document.createElement('span');
     const label = document.createElement('span');
     const health = document.createElement('span');
+    const temporaryHealth = document.createElement('span');
     const conditions = document.createElement('span');
     const initiative = document.createElement('span');
     element.type = 'button';
@@ -706,13 +708,15 @@ export function createBoard({
     art.setAttribute('aria-hidden', 'true');
     label.setAttribute('aria-hidden', 'true');
     health.className = 'board-token-hp';
+    temporaryHealth.className = 'board-token-temp-hp';
+    temporaryHealth.setAttribute('aria-hidden', 'true');
     conditions.className = 'board-token-conditions';
     conditions.setAttribute('aria-hidden', 'true');
     initiative.className = 'board-token-initiative';
     initiative.setAttribute('aria-hidden', 'true');
     health.setAttribute('aria-hidden', 'true');
     health.append(document.createElement('span'));
-    element.append(aura, art, label, health, conditions, initiative);
+    element.append(aura, art, label, temporaryHealth, health, conditions, initiative);
     element.addEventListener('click', (event) => {
       if (event.detail === 0 && mode === 'select') onSelect?.(id);
     });
@@ -733,7 +737,7 @@ export function createBoard({
       const next = boundedTokenPoint(token, token.x + direction[0] * step, token.y + direction[1] * step);
       onTokenMove?.(id, next.x, next.y);
     });
-    return { element, aura, art, label, health, conditions, initiative, image: null };
+    return { element, aura, art, label, health, temporaryHealth, conditions, initiative, image: null };
   }
 
   function renderToken(token) {
@@ -744,7 +748,7 @@ export function createBoard({
       tokenLayer.append(node.element);
     }
 
-    const { element, aura, art, label, health, conditions, initiative } = node;
+    const { element, aura, art, label, health, temporaryHealth, conditions, initiative } = node;
     const isSelected = token.id === state.selectedTokenId;
     const isLocked = token.movable === false;
     const isDragging = action?.type === 'token' && action.id === token.id && action.moved;
@@ -759,9 +763,14 @@ export function createBoard({
       aura.style.setProperty('--token-aura-size', `${2 * token.aura.radius * state.grid.size}px`);
       aura.style.setProperty('--token-aura-color', token.aura.color);
     }
-    const hpText = token.maxHp ? ` (${token.hp}/${token.maxHp} HP)` : '';
-    health.hidden = !token.maxHp;
-    if (token.maxHp) health.style.setProperty('--hp-percent', `${100 * token.hp / token.maxHp}%`);
+    const character = state.characters?.find(({ id }) => id === token.characterId);
+    const { hp, maxHp, tempHp } = tokenHealth(token, character);
+    const hpParts = [maxHp ? `${hp}/${maxHp} HP` : '', tempHp ? `${tempHp} temporary HP` : ''].filter(Boolean);
+    const hpText = hpParts.length ? ` (${hpParts.join(', ')})` : '';
+    health.hidden = !maxHp;
+    if (maxHp) health.style.setProperty('--hp-percent', `${100 * hp / maxHp}%`);
+    temporaryHealth.hidden = !tempHp;
+    temporaryHealth.textContent = tempHp ? `+${tempHp}` : '';
     const tracked = Array.isArray(token.conditions) ? token.conditions.filter((item) => item && typeof item.name === 'string').slice(0, 8) : [];
     conditions.replaceChildren(...tracked.map((item) => {
       const badge = document.createElement('span');

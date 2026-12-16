@@ -12,7 +12,7 @@ import { setupFriends } from './friends.js';
 import { accountApi } from './account-api.js';
 import { advanceConditionRound, createConditionEditor, renderConditionBadges } from './token-conditions.js';
 import { parsePartyPresets, placeEncounter, placeParty, setupEncounters, setupPartyTools } from './party-tools.js';
-import { movementRestriction, parseTokenCombat } from '../supabase/functions/tablewild-live/combat-data.js';
+import { adjustTokenHealth, movementRestriction, parseTokenCombat, tokenHealth } from '../supabase/functions/tablewild-live/combat-data.js';
 import { applyChatReaction, chatForViewer, chatLimit, chatSpeaker, makeChatEntry } from '../supabase/functions/tablewild-live/chat-data.js';
 import { applySheetAction, explainAction, runSheetAction } from '../supabase/functions/tablewild-live/sheet-actions.js';
 import { crossesWall, defaultVision, parseVision, visiblePoint } from '../supabase/functions/tablewild-live/scene-vision.js';
@@ -35,8 +35,10 @@ import { setupCampaignSearch } from './campaign-search.js';
 import { setupPlayerOptions } from './player-options.js';
 import { HANDOUT_IMAGE_LENGTH, parseHandouts, sharedHandouts } from './handout-data.js';
 import { setupHandouts } from './handouts.js';
+import { setupSessionPlans } from './session-plans.js';
 import { handoffLink, inviteLink, liveApi, liveDelta, makePlayerInviteKey, makeRoom, readHandoff, readInvite, subscribeToMoves, toLiveState } from './live.js';
-import { archiveCampaign, copyCampaign, createCampaign, deleteSceneFolder, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, parseSceneFolder, parseSceneNotes, patchCampaign, readSceneSequence, sceneFolderPaths } from './storage.js';
+import { archiveCampaign, copyCampaign, createCampaign, DELETED_SCENE_LIMIT, deleteSceneFolder, editSessionPlans, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, parseSceneFolder, parseSceneNotes, patchCampaign, readDeletedScenes, readSceneSequence, readSessionPlans, recoverScene, sceneFolderPaths, trashScene } from './storage.js';
+import { listCampaignCheckpoints, recoverCampaignCheckpoint, saveCampaignCheckpoint } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
 const STARTER_MAP = {
@@ -96,11 +98,13 @@ const state = {
   tokens: [],
   sceneId: null,
   scenes: [],
+  deletedScenes: [],
   scenePosition: 0,
   sceneFolder: '',
   gmNotes: '',
   sceneFolders: [],
   sceneSequence: { entries: [], next: 0 },
+  sessionPlans: readSessionPlans({}),
   sceneScale: defaultSceneScale,
   players: [],
   handouts: [],
@@ -152,7 +156,9 @@ let onlineCampaignRef = null;
 let onlineRevision = 0;
 let onlineTimer;
 let onlinePulling = false;
-let onlinePullRequested = false;
+let onlinePullRequested = null;
+let onlineFailures = 0;
+let joinRetry = false;
 let onlineFlush = null;
 let realtimeUpdates = null;
 let onlineStarting = false;
@@ -164,6 +170,10 @@ const onlineChanges = [];
 let tableFileBusy = false;
 let backupExporting = false;
 let movementPauseSaving = false;
+let tokenHealthSaving = false;
+let undoMoveSaving = false;
+const gmTokenMoves = [];
+let checkpointBusy = false;
 let toastTimeout;
 const workspace = document.querySelector('.workspace');
 const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tablewild-campaigns') : null;
@@ -370,7 +380,7 @@ function snapshot() {
     scenePosition: state.scenePosition,
     sceneFolder: state.sceneFolder,
     sceneFolders: state.sceneFolders,
-    ...(isGM && { sceneSequence: state.sceneSequence, gmNotes: state.gmNotes }),
+    ...(isGM && { sceneSequence: state.sceneSequence, sessionPlans: state.sessionPlans, gmNotes: state.gmNotes, deletedScenes: state.deletedScenes }),
     sceneScale: state.sceneScale,
     initialView: state.initialView,
     grid: state.grid,
@@ -396,7 +406,7 @@ function saveStatus(text, status, title = '') {
   $('save-status').title = title;
 }
 
-function markChanged(change, map = state.map, move = null) {
+function markChanged(change, map = state.map, move = null, options) {
   if (!activeCampaign || onlineGuest) return;
   const { id } = activeCampaign;
   const ticket = ++changeCount;
@@ -410,7 +420,7 @@ function markChanged(change, map = state.map, move = null) {
       const patch = change(table);
       if (patch) savedMove = move;
       return patch;
-    } : change);
+    } : change, options);
     if (room && room === onlineRoom) {
       const delta = savedMove ? { move: savedMove } : previous && liveDelta(previous.table, saved.table, dimensions);
       if (delta) {
@@ -448,10 +458,15 @@ async function synchronizeCampaign() {
   }
 }
 
-function showOnline(text, error = false) {
+function showOnline(text, error = false, retry = false) {
   $('live-status').textContent = text;
   $('live-status').hidden = !text;
   $('live-status').dataset.error = String(error);
+  const button = $('live-retry');
+  if (button) {
+    button.hidden = !retry;
+    button.disabled = navigator.onLine === false;
+  }
   if (isGM) $('live-panel-status').textContent = text;
 }
 
@@ -607,14 +622,38 @@ async function shareMapView() {
   }
 }
 
-function scheduleOnlinePull() {
+function clearOnlinePullTimer() {
   clearTimeout(onlineTimer);
-  if (onlineRoom) onlineTimer = setTimeout(pullOnline, 1500);
+  onlineTimer = null;
 }
 
-function requestOnlinePull() {
+function offlineRoomStatus() {
+  onlineFailures = Math.max(1, onlineFailures);
+  const pending = isGM && onlineChanges.length ? ' GM changes are waiting to sync.' : '';
+  showOnline(`Offline. The room will reconnect when you’re back online.${pending}`, true, true);
+}
+
+function scheduleOnlinePull() {
+  clearOnlinePullTimer();
+  if (!onlineRoom || navigator.onLine === false) return;
+  const delay = onlineFailures ? Math.min(2000 * 2 ** (onlineFailures - 1), 15000) : 1500;
+  onlineTimer = setTimeout(() => {
+    onlineTimer = null;
+    void pullOnline();
+  }, delay);
+}
+
+function requestOnlinePull(immediate = false) {
   if (!onlineRoom) return;
-  if (onlinePulling) onlinePullRequested = true;
+  if (navigator.onLine === false) {
+    offlineRoomStatus();
+    return;
+  }
+  if (onlineFailures && !immediate) {
+    if (!onlineTimer && !onlinePulling) scheduleOnlinePull();
+    return;
+  }
+  if (onlinePulling) onlinePullRequested = Boolean(onlinePullRequested || immediate);
   else void pullOnline();
 }
 
@@ -698,8 +737,9 @@ async function flushOnline(room) {
     if (delta.move) {
       const { id, x, y, mapVersion, sceneId } = delta.move;
       try {
-        await liveApi.move(room, id, x, y, mapVersion, sceneId);
+        const { previous } = await liveApi.move(room, id, x, y, mapVersion, sceneId);
         if (onlineRoom !== room) return;
+        recordGMTokenMove(delta.move, previous, room);
         onlineChanges.shift();
         continue;
       } catch (error) {
@@ -747,9 +787,13 @@ function syncPendingRoomWrites(room) {
 async function pullOnline() {
   const room = onlineRoom;
   if (!room || onlinePulling) return;
+  clearOnlinePullTimer();
+  if (navigator.onLine === false) {
+    offlineRoomStatus();
+    return;
+  }
   if (activeTab === 'chat' || activeTab === 'dice' || lastChatRefresh.room !== room || lastChatRefresh.viewer !== chatAuthorId()
     || Date.now() - lastChatRefresh.at >= 15000) void refreshChat(room);
-  clearTimeout(onlineTimer);
   onlinePulling = true;
   try {
     await writeQueue;
@@ -761,13 +805,26 @@ async function pullOnline() {
       && !pendingCharacterWrites && !pendingPlayerMoves && localChange === changeCount;
     if (room === onlineRoom) watchMoves(room, packet.realtime);
     if (!packet.unchanged && stillCurrent() && await receiveOnline(packet, stillCurrent)) onlineRevision = packet.revision;
-    if (room === onlineRoom && dice.animationsEnabled() && (diceFeed.room !== room || diceFeed.viewer !== chatAuthorId()
-      || (packet.lastVisibleRoll && !diceFeed.seen.has(packet.lastVisibleRoll)))) void refreshChat(room);
-    if (room === onlineRoom) showOnline('Live');
-  } catch (error) {
+    if (room === onlineRoom) {
+      if (onlineFailures) void refreshChat(room, { queueIfBusy: true });
+      else if (dice.animationsEnabled() && (diceFeed.room !== room || diceFeed.viewer !== chatAuthorId()
+        || (packet.lastVisibleRoll && !diceFeed.seen.has(packet.lastVisibleRoll)))) void refreshChat(room);
+      onlineFailures = 0;
+      if (navigator.onLine === false) offlineRoomStatus();
+      else showOnline('Live');
+    }
+  } catch (failure) {
     if (room !== onlineRoom) return;
-    if (error.status === 404 || error.status === 403 || error.status === 401) {
+    let error = failure;
+    const lostAccess = ({ status }) => [401, 403, 404].includes(status);
+    if (lostAccess(error) && error.action !== 'state' && navigator.onLine !== false) {
+      try { await liveApi.state(room, onlineRevision); }
+      catch (stateError) { error = stateError; }
+      if (room !== onlineRoom) return;
+    }
+    if (error.action === 'state' && lostAccess(error)) {
       onlineRoom = null;
+      onlineFailures = 0;
       onlineChanges.length = 0;
       updateOnlineControls();
       showOnline(error.status === 401 ? error.message : 'Room ended', true);
@@ -787,14 +844,19 @@ async function pullOnline() {
         render();
       }
       renderTableChat();
+    } else if (navigator.onLine === false) {
+      offlineRoomStatus();
     } else {
-      showOnline('Live sync interrupted. Reconnecting…', true);
+      onlineFailures = Math.min(onlineFailures + 1, 4);
+      const pending = isGM && onlineChanges.length ? ' GM changes are waiting to sync.' : '';
+      showOnline(`${error.message} Retrying room sync…${pending}`, true, true);
     }
   } finally {
     onlinePulling = false;
-    if (onlinePullRequested) {
-      onlinePullRequested = false;
-      requestOnlinePull();
+    if (onlinePullRequested !== null) {
+      const immediate = onlinePullRequested;
+      onlinePullRequested = null;
+      requestOnlinePull(immediate);
     } else scheduleOnlinePull();
   }
 }
@@ -822,6 +884,7 @@ async function startOnline() {
     await patchCampaign(activeCampaign.id, { onlineRoom: room });
     onlineRoom = room;
     onlineRevision = 0;
+    onlineFailures = 0;
     updateOnlineControls();
     showOnline('Live');
     renderTableChat();
@@ -844,8 +907,9 @@ async function endOnline() {
   try {
     await liveApi.end(room);
     onlineRoom = null;
+    onlineFailures = 0;
     onlineChanges.length = 0;
-    clearTimeout(onlineTimer);
+    clearOnlinePullTimer();
     markChanged({ onlineRoom: null });
     updateOnlineControls();
     showOnline('Room ended');
@@ -879,6 +943,7 @@ async function joinOnline(room) {
     await receiveOnline(packet, () => onlineRoom === room);
     $('handoff-open').hidden = !onlinePlayerId;
     onlineRevision = packet.revision;
+    onlineFailures = 0;
     showOnline('Live');
     workspace.inert = false;
     watchMoves(room, packet.realtime);
@@ -1374,6 +1439,11 @@ async function postDiceRoll(expression, mode, label) {
 }
 
 async function useCharacterAction(characterId, actionId, castAt) {
+  if (actionId === 'rest:short' || actionId === 'rest:long') {
+    if (workspace.inert) throw new Error('Wait for the current scene to load.');
+    const entry = await postChat({ kind: 'sheet-action', audience: 'self', characterId, actionId, hitDice: castAt });
+    return entry.text;
+  }
   if (actionId !== 'initiative') return sendCharacterAction(characterId, actionId, castAt);
   const linked = visibleTokens().filter((token) => token.characterId === characterId);
   const token = linked.find(({ id }) => id === state.selectedTokenId) ?? (linked.length === 1 ? linked[0] : null);
@@ -1819,7 +1889,8 @@ function renderTokens() {
     const access = isGM
       ? token.gmOnly ? 'GM only' : controller?.name ?? 'GM'
       : token.playerMovable ? 'Your token' : 'View only';
-    const health = token.maxHp ? ` · ${token.hp}/${token.maxHp} HP` : '';
+    const { hp, maxHp, tempHp } = currentTokenHealth(token);
+    const health = (maxHp ? ` · ${hp}/${maxHp} HP` : '') + (tempHp ? ` · ${tempHp} temp HP` : '');
     row.detail.textContent = `${size} · ${access}${health}${token.movementLocked ? ' · Locked' : ''}`;
     if (appearance.image) {
       if (!row.portrait) {
@@ -1837,9 +1908,25 @@ function renderTokens() {
   }
   $('token-actions').hidden = !state.selectedTokenId;
   $('open-token-sheet').hidden = !characters.has(selectedToken()?.characterId);
-  $('token-health-form').hidden = !isGM || !selectedToken()?.maxHp;
+  renderTokenHealthForm();
+  renderUndoMove();
   conditionEditor?.render(selectedToken());
   partyTools?.render();
+}
+
+function currentTokenHealth(token) {
+  return tokenHealth(token, state.characters.find(({ id }) => id === token?.characterId));
+}
+
+function renderTokenHealthForm() {
+  const form = $('token-health-form');
+  const token = selectedToken();
+  form.hidden = !isGM || !token;
+  if (form.hidden) return;
+  const { maxHp } = currentTokenHealth(token);
+  for (const button of form.querySelectorAll('button[type="submit"]')) {
+    button.disabled = tokenHealthSaving || (button.value !== 'temp' && !maxHp);
+  }
 }
 
 function selectToken(id) {
@@ -2036,9 +2123,85 @@ function advanceInitiative(end = false) {
   changeTokenFields(changes);
 }
 
+function recordGMTokenMove(move, previous, room) {
+  if (!previous || (move.x === previous.x && move.y === previous.y)) return;
+  gmTokenMoves.push({ ...move, previous, room });
+  if (gmTokenMoves.length > 30) gmTokenMoves.shift();
+  renderUndoMove();
+}
+
+function latestGMTokenMove() {
+  return gmTokenMoves.findLast((move) => move.room === onlineRoom && move.campaignId === activeCampaign?.id
+    && move.sceneId === state.sceneId && move.mapKind === state.map.kind && move.mapVersion === state.map.version);
+}
+
+function renderUndoMove() {
+  const button = $('undo-token-move');
+  if (button) button.disabled = !isGM || undoMoveSaving || !latestGMTokenMove();
+}
+
+async function undoGMTokenMove() {
+  if (!isGM || !activeCampaign || workspace.inert || undoMoveSaving) return;
+  const room = onlineRoom;
+  const { sceneId, map } = state;
+  undoMoveSaving = true;
+  renderUndoMove();
+  let move;
+  const finish = () => {
+    const index = gmTokenMoves.indexOf(move);
+    if (index >= 0) gmTokenMoves.splice(index, 1);
+  };
+  try {
+    if (room && navigator.onLine === false) throw new Error('Reconnect to undo a move in the live room.');
+    await writeQueue;
+    if (room) await syncPendingRoomWrites(room);
+    if (room !== onlineRoom || sceneId !== state.sceneId || map.version !== state.map.version || map.kind !== state.map.kind) return;
+    move = latestGMTokenMove();
+    if (!move) return;
+    const { id, x, y, mapKind, mapVersion, previous } = move;
+    if (room) {
+      await liveApi.undoMove(room, { tokenId: id, ...previous, mapKind, mapVersion, sceneId, expected: { x, y } });
+      requestOnlinePull(true);
+    } else {
+      const saved = await markChanged((table) => {
+        const token = table.tokens?.find((item) => item.id === id);
+        if ((table.sceneId ?? null) !== sceneId || (table.mapVersion ?? null) !== mapVersion
+          || sceneMapDetails(table).kind !== mapKind || !canMoveToken(token) || token.x !== x || token.y !== y) {
+          const error = new Error('That token or map changed since the move was recorded.');
+          error.code = 'stale_move';
+          throw error;
+        }
+        return { tokens: table.tokens.map((item) => item === token ? { ...item, ...previous } : item) };
+      });
+      if (sceneId === state.sceneId && map === state.map) {
+        state.tokens = saved.table.tokens;
+        render();
+      }
+    }
+    finish();
+    toast('Token move undone.');
+  } catch (error) {
+    if (error.code === 'stale_move') {
+      finish();
+      if (room) requestOnlinePull(true);
+    }
+    if (error.network && error.action === 'undo-move') {
+      toast('Connection lost. Check the token position after reconnecting.');
+      requestOnlinePull(true);
+    } else toast(error.message);
+  } finally {
+    undoMoveSaving = false;
+    renderUndoMove();
+  }
+}
+
 function moveToken(id, x, y) {
   const original = state.tokens.find((token) => token.id === id);
   if (!canMoveToken(original) || !activeCampaign || (original.x === x && original.y === y)) return;
+  if (onlineGuest && navigator.onLine === false) {
+    toast('Reconnect to the room before moving your token.');
+    return;
+  }
   if (!isGM && crossesWall(state.vision, original, { x, y })) {
     toast('A wall or barrier blocks that move.');
     return;
@@ -2058,11 +2221,17 @@ function moveToken(id, x, y) {
   renderBoard();
   regions.refreshAudio();
   announceRegions(original, { x, y });
+  const room = onlineRoom;
+  const move = { campaignId: activeCampaign.id, id, x, y, mapKind: state.map.kind, mapVersion, sceneId };
+  let previous;
   markChanged((table) => {
     const latest = table.tokens?.find((token) => token.id === id);
     if ((table.sceneId ?? null) !== sceneId || (table.mapVersion ?? null) !== mapVersion || !canMoveToken(latest)) return null;
+    previous = { x: latest.x, y: latest.y };
     return { tokens: table.tokens.map((token) => token.id === id ? { ...token, x, y } : token) };
-  }, state.map, onlineRoom ? { id, x, y, mapVersion, sceneId } : null);
+  }, state.map, room ? move : null).then(() => {
+    if (!room) recordGMTokenMove(move, previous, room);
+  }).catch((error) => toast(error.message));
 }
 
 function colorForInput(color) {
@@ -2417,7 +2586,7 @@ async function uploadMap(file) {
     await saveScenePatch((table) => {
       if ((table.sceneId ?? null) !== sceneId || (table.mapVersion ?? null) !== version) throw new Error('The active map changed. Import the file again.');
       return mapImportPatch(table, imported);
-    }, imported.map);
+    }, imported.map, { checkpoint: 'Before replacing a map' });
     toast(mapImportStatus(imported, `Imported ${name}`));
   } finally {
     if (imported.map.url !== state.map.url) URL.revokeObjectURL(imported.map.url);
@@ -2460,6 +2629,8 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
   state.regions = isGM ? table.regions ?? defaultRegions : regionsForPlayer(table.regions);
   if (isGM) {
     state.sceneSequence = readSceneSequence(table);
+    state.sessionPlans = readSessionPlans(table);
+    state.deletedScenes = readDeletedScenes(table);
     state.library = table.library ?? defaultLibrary;
     state.assets = table.assets ?? [];
     state.partyPresets = table.partyPresets ?? [];
@@ -2481,7 +2652,10 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
     if (name !== state.map.name) state.map = { ...state.map, name };
     render();
   }
-  if (isGM) renderSceneSequence();
+  if (isGM) {
+    renderSceneSequence();
+    renderSceneTrash();
+  }
   if (enterView) {
     if (!state.initialView || !board.applyView(state.initialView)) board.fit();
     lastSharedViewId = null;
@@ -2567,13 +2741,61 @@ function renderScenes(selectId = state.sceneId, folder = $('scene-folder-filter'
   renderSceneSequence();
 }
 
+const renderSessionPlanControls = isGM ? setupSessionPlans($('scene-sequence'), changeSessionPlan) : null;
+
+const renderSceneTrash = isGM ? setupSceneTrash() : null;
+
+function setupSceneTrash() {
+  const section = document.createElement('details');
+  section.className = 'scene-sequence';
+  section.id = 'scene-trash';
+  const summary = document.createElement('summary');
+  const limit = document.createElement('p');
+  limit.className = 'field-help';
+  const list = document.createElement('ul');
+  list.className = 'scene-sequence-list';
+  section.append(summary, limit, list);
+  $('scene-sequence').after(section);
+  const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
+  let lastIds;
+  return () => {
+    const ids = state.deletedScenes.map(({ id }) => id).join(',');
+    if (ids === lastIds) return;
+    lastIds = ids;
+    const count = state.deletedScenes.length;
+    summary.textContent = count ? `Recently deleted scenes (${count})` : 'Recently deleted scenes';
+    limit.textContent = count ? `Keeps the last ${DELETED_SCENE_LIMIT} deleted scenes in this campaign.` : 'No deleted scenes to restore.';
+    list.replaceChildren(...state.deletedScenes.map(({ id, deletedAt, scene }) => {
+      const item = document.createElement('li');
+      const row = document.createElement('div');
+      row.className = 'scene-sequence-row';
+      const info = document.createElement('div');
+      const name = document.createElement('span');
+      name.textContent = sceneMapDetails(scene).name;
+      const time = document.createElement('small');
+      time.textContent = dateFormat.format(deletedAt);
+      info.append(name, time);
+      const restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'button compact';
+      restore.textContent = 'Restore';
+      restore.setAttribute('aria-label', `Restore ${name.textContent}`);
+      restore.addEventListener('click', () => void recoverDeletedScene(id));
+      row.append(info, restore);
+      item.append(row);
+      return item;
+    }));
+  };
+}
+
 function renderSceneSequence() {
   const { entries, next } = state.sceneSequence;
   const names = new Map(listedScenes().map((scene) => [scene.sceneId, sceneMapDetails(scene).name]));
   const titles = entries.map((id) => names.get(id));
-  const view = JSON.stringify([titles, next]);
+  const view = JSON.stringify([titles, next, state.sessionPlans]);
   if (lastSceneSequenceView === view) return;
   lastSceneSequenceView = view;
+  renderSessionPlanControls?.(state.sessionPlans);
 
   const nextName = titles[next] ?? '';
   $('scene-next').hidden = !nextName;
@@ -2607,9 +2829,9 @@ function renderSceneSequence() {
   }));
 }
 
-function checkSceneSequence(table, expected) {
+function checkSceneSequence(table, expected, planId) {
   const sequence = readSceneSequence(table);
-  if (sequence.next !== expected.next || sequence.entries.length !== expected.entries.length
+  if (readSessionPlans(table).id !== planId || sequence.next !== expected.next || sequence.entries.length !== expected.entries.length
     || sequence.entries.some((id, index) => id !== expected.entries[index])) {
     throw new Error('The session changed. Try again.');
   }
@@ -2618,9 +2840,27 @@ function checkSceneSequence(table, expected) {
 
 async function changeSceneSequence(update) {
   const expected = state.sceneSequence;
+  const { id } = state.sessionPlans;
   return runSceneOperation(() => saveScenePatch((table) => ({
-    sceneSequence: update(checkSceneSequence(table, expected), table),
+    sceneSequence: update(checkSceneSequence(table, expected, id), table),
   })));
+}
+
+async function changeSessionPlan(change) {
+  const expected = state.sceneSequence;
+  const plans = state.sessionPlans;
+  return runSceneOperation(() => saveScenePatch((table) => {
+    checkSceneSequence(table, expected, plans.id);
+    if (JSON.stringify(readSessionPlans(table)) !== JSON.stringify(plans)) {
+      throw new Error('The session plans changed. Try again.');
+    }
+    return editSessionPlans(table, change);
+  }));
+}
+
+function pruneSessionPlans(table, patch) {
+  const next = { ...table, ...patch };
+  return { ...patch, sceneSequence: readSceneSequence(next), sessionPlans: readSessionPlans(next) };
 }
 
 function canManageScenes() {
@@ -2647,8 +2887,8 @@ async function runSceneOperation(operation) {
   }
 }
 
-async function saveScenePatch(update, preparedMap) {
-  const saved = await markChanged(update, preparedMap ?? state.map);
+async function saveScenePatch(update, preparedMap, options) {
+  const saved = await markChanged(update, preparedMap ?? state.map, null, options);
   await restoreTable(saved.table, undefined, preparedMap);
   lastAppliedAt = Math.max(lastAppliedAt, saved.updatedAt);
 }
@@ -2847,7 +3087,7 @@ async function editScene(event) {
         const scenes = table.scenes ?? [];
         if (!scenes.some((scene) => scene.sceneId === id)) throw new Error('That scene is no longer available.');
         return { scenes: scenes.map((scene) => scene.sceneId === id ? { ...scene, ...changes(scene) } : scene) };
-      }, id === activeId ? imported?.map : null);
+      }, id === activeId ? imported?.map : null, imported ? { checkpoint: 'Before replacing a map' } : undefined);
       const currentFolder = $('scene-folder-filter').value;
       const visible = currentFolder === '/' ? !sceneFolder : sceneFolder === currentFolder || sceneFolder.startsWith(currentFolder + '/');
       renderScenes(id, visible ? currentFolder : '');
@@ -2865,7 +3105,7 @@ async function deleteScene() {
   const index = scenes.findIndex((scene) => scene.sceneId === selectedSceneId());
   const scene = scenes[index];
   if (!scene) return;
-  const message = `Delete “${sceneMapDetails(scene).name}” and its map, grid, and tokens?`;
+  const message = `Delete “${sceneMapDetails(scene).name}”? You can restore it from Recently deleted scenes.`;
   const fallback = scenes.length === 1 ? ' A new blank scene will open.' : '';
   if (!window.confirm(message + fallback)) return;
   const next = scenes[index + 1] ?? scenes[index - 1];
@@ -2882,13 +3122,26 @@ async function deleteScene() {
       const patch = {
         scenes: stored.filter((item) => item.sceneId !== scene.sceneId),
         scenePosition: position - Number(index < position),
+        ...trashScene(table, stored[index]),
       };
-      return { ...patch, sceneSequence: readSceneSequence({ ...table, ...patch }) };
+      return pruneSessionPlans(table, patch);
     });
     renderScenes(next.sceneId);
     $('scene-message').textContent = 'Scene deleted.';
   });
   if (deleted) $('scene-choice').focus({ preventScroll: true });
+}
+
+async function recoverDeletedScene(id) {
+  const record = state.deletedScenes.find((entry) => entry.id === id);
+  if (!record) return;
+  const { scene } = record;
+  const restored = await runSceneOperation(async () => {
+    await saveScenePatch((table) => recoverScene(table, id));
+    renderScenes(scene.sceneId ?? null, '');
+    $('scene-message').textContent = `Restored ${sceneMapDetails(scene).name}.`;
+  });
+  if (restored) $('scene-choice').focus({ preventScroll: true });
 }
 
 async function addScene(event) {
@@ -3215,7 +3468,7 @@ async function openScene(selection, { deleteCurrent = false, partyPresetId = '',
       if ((latest.sceneId ?? null) !== currentId) throw new Error('The active scene changed. Reopen Scenes and try again.');
     }
     function advanceSequence(latest) {
-      const sequence = checkSceneSequence(latest, advance);
+      const sequence = checkSceneSequence(latest, advance, advance.planId);
       return { sceneSequence: { ...sequence, next: sequence.next + 1 } };
     }
     checkCurrent(table);
@@ -3242,7 +3495,8 @@ async function openScene(selection, { deleteCurrent = false, partyPresetId = '',
         checkCurrent(latest);
         if (replacement) {
           if (latest.scenes?.length) throw new Error('A scene was added. Reopen Scenes and try again.');
-          return { ...sceneSnapshot(target), scenes: [], scenePosition: 0, sceneSequence: { entries: [], next: 0 } };
+          return pruneSessionPlans(latest, { ...sceneSnapshot(target), scenes: [], scenePosition: 0,
+            ...trashScene(latest, sceneSnapshot(latest)) });
         }
         const order = deleteCurrent ? latest.scenes ?? [] : orderedScenes(latest, sceneSnapshot(latest));
         const position = order.findIndex((scene) => scene.sceneId === selection);
@@ -3264,7 +3518,7 @@ async function openScene(selection, { deleteCurrent = false, partyPresetId = '',
           scenes: order.filter((scene) => scene.sceneId !== selection),
           scenePosition: position,
         };
-        if (deleteCurrent) return { ...patch, sceneSequence: readSceneSequence({ ...latest, ...patch }) };
+        if (deleteCurrent) return pruneSessionPlans(latest, { ...patch, ...trashScene(latest, sceneSnapshot(latest)) });
         return { ...patch, ...(advance && advanceSequence(latest)) };
       }, map);
       partySourceTokens = previousTokens;
@@ -3276,13 +3530,76 @@ async function openScene(selection, { deleteCurrent = false, partyPresetId = '',
   });
 }
 
+async function renderCampaignCheckpoints(campaign = activeCampaign) {
+  if (!isGM || !campaign) return;
+  const records = await listCampaignCheckpoints(campaign.id);
+  if (campaign !== activeCampaign) return;
+  const list = $('campaign-checkpoint-list');
+  const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  list.replaceChildren(...records.map(({ id, reason, mapName, createdAt }) => {
+    const row = document.createElement('li');
+    const detail = document.createElement('small');
+    detail.textContent = [reason, mapName, format.format(createdAt)].filter(Boolean).join(' · ');
+    const restore = document.createElement('button');
+    restore.className = 'button compact';
+    restore.type = 'button';
+    restore.textContent = 'Restore as copy';
+    restore.setAttribute('aria-label', `Restore as copy from ${detail.textContent}`);
+    restore.addEventListener('click', () => void changeCampaignCheckpoint(id));
+    row.append(detail, document.createTextNode(' '), restore);
+    return row;
+  }));
+  if (!records.length) $('campaign-checkpoint-status').textContent = 'No campaign checkpoints yet.';
+}
+
+async function changeCampaignCheckpoint(id = null) {
+  const campaign = activeCampaign;
+  if (!isGM || !campaign || workspace.inert || checkpointBusy) return;
+  const control = $('campaign-checkpoint-save');
+  const status = $('campaign-checkpoint-status');
+  const link = $('campaign-checkpoint-open');
+  checkpointBusy = true;
+  control.disabled = true;
+  link.hidden = true;
+  status.textContent = id ? 'Restoring a copy…' : 'Saving checkpoint…';
+  try {
+    await writeQueue;
+    if (campaign !== activeCampaign) return;
+    if (id) {
+      const copy = await recoverCampaignCheckpoint(campaign.id, id);
+      channel?.postMessage({ id: copy.id });
+      status.textContent = `Created ${copy.name}.`;
+      link.href = `?campaign=${encodeURIComponent(copy.id)}&mode=gm`;
+      link.hidden = false;
+      link.focus();
+    } else {
+      await saveCampaignCheckpoint(campaign.id);
+      await renderCampaignCheckpoints(campaign);
+      status.textContent = 'Checkpoint saved.';
+    }
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    checkpointBusy = false;
+    control.disabled = false;
+  }
+}
+
+function refreshCampaignCheckpoints() {
+  if (!$('campaign-checkpoints').open) return;
+  void renderCampaignCheckpoints().catch((error) => { $('campaign-checkpoint-status').textContent = error.message; });
+}
+
 function openScenes(id = state.sceneId, folder) {
   renderScenes(id, folder);
   $('scene-message').textContent = '';
   $('scenes-dialog').showModal();
+  refreshCampaignCheckpoints();
 }
 
 $('scenes-open').addEventListener('click', () => openScenes());
+$('campaign-checkpoints').addEventListener('toggle', refreshCampaignCheckpoints);
+$('campaign-checkpoint-save').addEventListener('click', () => void changeCampaignCheckpoint());
 
 if (isGM) setupCampaignSearch({
   trigger: $('campaign-search-open'), dialog: $('campaign-search-dialog'), canOpen: canManageScenes,
@@ -3408,7 +3725,7 @@ $('scene-sequence-clear').addEventListener('click', () => {
   }
 });
 function advanceSceneSequence() {
-  const advance = state.sceneSequence;
+  const advance = { ...state.sceneSequence, planId: state.sessionPlans.id };
   if (advance.next < advance.entries.length) void openScene(advance.entries[advance.next], { advance });
 }
 $('scene-next').addEventListener('click', advanceSceneSequence);
@@ -3559,7 +3876,7 @@ async function reviewBackup(filename, table, preparedMap) {
       } else {
         workspace.inert = true;
         try {
-          await saveScenePatch(table, preparedMap);
+          await saveScenePatch(table, preparedMap, { checkpoint: 'Before restoring a backup' });
           if (!board.applyView(state.initialView)) board.fit();
         } finally {
           workspace.inert = false;
@@ -3676,6 +3993,7 @@ $('show-shortcuts').addEventListener('click', () => $('shortcuts-dialog').showMo
 $('new-token').addEventListener('click', () => openTokenDialog());
 $('pause-player-movement').addEventListener('click', toggleMovementPause);
 $('pause-board-movement').addEventListener('click', toggleMovementPause);
+$('undo-token-move')?.addEventListener('click', undoGMTokenMove);
 $('live-open').addEventListener('click', () => {
   updateOnlineControls();
   $('live-dialog').showModal();
@@ -3725,14 +4043,48 @@ $('focus-token').addEventListener('click', () => {
 });
 $('token-form').addEventListener('submit', submitToken);
 $('open-token-sheet').addEventListener('click', () => openTokenSheet());
-$('token-health-form').addEventListener('submit', (event) => {
+$('token-health-form').addEventListener('submit', async (event) => {
   event.preventDefault();
   const token = selectedToken();
   const amount = $('token-health-amount').valueAsNumber;
-  if (!token?.maxHp || !Number.isInteger(amount) || amount <= 0 || !event.submitter) return;
-  const signedAmount = event.submitter.value === 'heal' ? amount : -amount;
-  const hp = Math.min(token.maxHp, Math.max(0, token.hp + signedAmount));
-  changeTokenFields(new Map([[token.id, { hp }]]));
+  const operation = event.submitter?.value;
+  if (!isGM || !activeCampaign || workspace.inert || !token || tokenHealthSaving
+    || !['temp', 'damage', 'heal'].includes(operation) || !Number.isInteger(amount) || amount < 0) return;
+  if (!amount && operation !== 'temp') return;
+  const { sceneId, map } = state;
+  const room = onlineRoom;
+  tokenHealthSaving = true;
+  renderTokenHealthForm();
+  try {
+    if (room) {
+      if (navigator.onLine === false) throw new Error('Reconnect to update token health in the live room.');
+      await writeQueue;
+      await syncPendingRoomWrites(room);
+      if (onlineRoom !== room || sceneId !== state.sceneId || map.version !== state.map.version) {
+        throw new Error('The scene changed. Select a token on the current map.');
+      }
+      await liveApi.adjustTokenHealth(room, { tokenId: token.id, amount, operation, sceneId, mapVersion: map.version });
+      requestOnlinePull(true);
+      return;
+    }
+    const saved = await markChanged((table) => {
+      if ((table.sceneId ?? null) !== sceneId || (table.mapVersion ?? null) !== map.version) {
+        throw new Error('The scene changed. Select a token on the current map.');
+      }
+      return adjustTokenHealth(table, token.id, amount, operation);
+    });
+    if (state.sceneId === sceneId && state.map.version === map.version) state.tokens = saved.table.tokens;
+    state.characters = saved.table.characters ?? [];
+    render();
+  } catch (error) {
+    if (room && error.network && error.action === 'token-health') {
+      toast('Connection lost. Check the updated HP after reconnecting.');
+      requestOnlinePull(true);
+    } else toast(error.message);
+  } finally {
+    tokenHealthSaving = false;
+    renderTokenHealthForm();
+  }
 });
 $('initiative-token').addEventListener('change', () => {
   $('initiative-score').value = state.tokens.find((token) => token.id === $('initiative-token').value)?.initiative ?? '';
@@ -3966,6 +4318,7 @@ channel?.addEventListener('message', (event) => {
 });
 window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;
+  if (onlineRoom) requestOnlinePull(true);
   if (activeCampaign) void synchronizeCampaign();
   else void refreshLibrary();
 });
@@ -3974,6 +4327,21 @@ window.addEventListener('hashchange', () => {
 });
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) requestOnlinePull();
+});
+
+$('live-retry')?.addEventListener('click', () => requestOnlinePull(true));
+$('room-join-retry')?.addEventListener('click', () => location.reload());
+window.addEventListener('offline', () => {
+  if (!onlineRoom) return;
+  clearOnlinePullTimer();
+  offlineRoomStatus();
+});
+window.addEventListener('online', () => {
+  if (joinRetry) location.reload();
+  else if (onlineRoom) {
+    showOnline('Reconnecting to the room…', false, true);
+    requestOnlinePull(true);
+  }
 });
 
 try {
@@ -4006,7 +4374,10 @@ try {
   activeCampaign = null;
   workspace.hidden = true;
   $('table-actions').hidden = true;
-  home.setError(error.message);
+  joinRetry = Boolean((onlineGuest || incomingHandoff) && (navigator.onLine === false || error.network
+    || error.status === 429 || error.status >= 500 || (error.action === 'map' && error.status === 404)));
+  if (joinRetry && $('room-join-retry')) $('room-join-retry').hidden = false;
+  home.setError(joinRetry && navigator.onLine === false ? 'You’re offline. Reconnect to join the live room.' : error.message);
 }
 if (!activeCampaign) {
   document.body.dataset.view = 'home';

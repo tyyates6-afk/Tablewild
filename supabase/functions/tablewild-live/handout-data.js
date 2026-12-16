@@ -10,11 +10,26 @@ export function sharedHandouts(handouts) {
   return (handouts ?? []).filter((handout) => handout.shared === true);
 }
 
+export function targetedHandouts(handouts) {
+  return (handouts ?? []).filter((handout) => handout.shared === false && Array.isArray(handout.sharedWith) && handout.sharedWith.length);
+}
+
+export function handoutsForPlayer(handouts, playerId) {
+  const recipient = typeof playerId === 'string' && handoutId.test(playerId) ? playerId.toLowerCase() : null;
+  return (handouts ?? []).flatMap((handout) => {
+    if (handout.shared === true) return [handout];
+    if (recipient && handout.shared === false && Array.isArray(handout.sharedWith) && handout.sharedWith.includes(recipient)) {
+      return [{ ...handout, sharedWith: [recipient] }];
+    }
+    return [];
+  });
+}
+
 export function parseHandouts(handouts) {
   if (!Array.isArray(handouts) || handouts.length > 100) throw new Error('A campaign can have up to 100 handouts.');
   const ids = new Set();
   const entries = handouts.map((handout) => {
-    const { id, title, text, image, shared, pages, pdf, quest } = handout ?? {};
+    const { id, title, text, image, shared, sharedWith, pages, pdf, quest } = handout ?? {};
     if (typeof id !== 'string' || !handoutId.test(id) || ids.has(id)
       || typeof title !== 'string' || !title.trim() || title.length > 100
       || typeof text !== 'string' || text.length > 12000 || typeof shared !== 'boolean'
@@ -23,6 +38,13 @@ export function parseHandouts(handouts) {
       throw new Error('Each handout needs a title and valid content.');
     }
     const entry = { id, title, text, image, shared };
+    if (sharedWith !== undefined) {
+      if (shared || !Array.isArray(sharedWith) || sharedWith.length < 1 || sharedWith.length > 100
+        || sharedWith.some((recipient) => typeof recipient !== 'string' || !handoutId.test(recipient))) {
+        throw new Error('Choose valid named player seats for this handout.');
+      }
+      entry.sharedWith = [...new Set(sharedWith.map((recipient) => recipient.toLowerCase()))].sort();
+    }
     if (pages !== undefined) {
       if (!Array.isArray(pages) || pages.length > MAX_JOURNAL_PAGES || pages.some((page) =>
         typeof page?.title !== 'string' || !page.title.trim() || page.title.length > 100
@@ -46,7 +68,8 @@ export function parseHandouts(handouts) {
     ids.add(id);
     return entry;
   });
-  if (new TextEncoder().encode(JSON.stringify(sharedHandouts(entries))).length > SHARED_HANDOUT_BYTES) {
+  const published = entries.filter((handout) => handout.shared || handout.sharedWith?.length);
+  if (new TextEncoder().encode(JSON.stringify(published)).length > SHARED_HANDOUT_BYTES) {
     throw new Error('Shared handouts can total up to 1 MB. Unshare an older handout or attach a smaller file.');
   }
   return entries;

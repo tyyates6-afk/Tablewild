@@ -14,13 +14,18 @@ import { parseSceneScale, parseSceneView } from '../supabase/functions/tablewild
 import { parsePartyPresets } from './party-tools.js';
 
 const DATABASE_NAME = 'ultimate-vtt';
-const DATABASE_VERSION = 2;
+const DATABASE_VERSION = 3;
 const LEGACY_STORE = 'tables';
 const CAMPAIGN_STORE = 'campaigns';
+const CHECKPOINT_STORE = 'campaign-checkpoints';
+const CHECKPOINT_LIMIT = 4;
 const TABLE_KEY = 'current';
 const INITIALIZED_KEY = 'campaigns-initialized';
 const CAMPAIGN_NAME_LIMIT = 80;
 const SCENE_NOTES_LIMIT = 8000;
+export const SESSION_PLAN_LIMIT = 12;
+export const SESSION_PLAN_NAME_LIMIT = 80;
+export const DELETED_SCENE_LIMIT = 5;
 const PLAYER_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const BACKUP_FORMAT = 'ultimate-vtt-table';
 const BACKUP_VERSION = 1;
@@ -55,6 +60,10 @@ function openDatabase() {
       }
       if (!database.objectStoreNames.contains(CAMPAIGN_STORE)) {
         database.createObjectStore(CAMPAIGN_STORE, { keyPath: 'id' });
+      }
+      if (!database.objectStoreNames.contains(CHECKPOINT_STORE)) {
+        const checkpoints = database.createObjectStore(CHECKPOINT_STORE, { keyPath: 'id' });
+        checkpoints.createIndex('campaignId', 'campaignId');
       }
     };
     request.onblocked = () => {
@@ -228,8 +237,49 @@ export async function loadCampaign(id) {
   return campaign ?? null;
 }
 
-export async function patchCampaign(id, patchOrUpdater) {
-  return transact(CAMPAIGN_STORE, 'readwrite', (transaction, observe) => {
+function storeCheckpoint(transaction, observe, campaign, reason, onSaved = (checkpoint) => checkpoint) {
+  const checkpoints = transaction.objectStore(CHECKPOINT_STORE);
+  const { onlineRoom, ...table } = campaign.table;
+  const checkpoint = { id: crypto.randomUUID(), campaignId: campaign.id, name: campaign.name,
+    reason, createdAt: Date.now(), mapName: table.mapName, table };
+  observe(checkpoints.index('campaignId').getAll(campaign.id), (existing) => {
+    existing.sort((first, second) => second.createdAt - first.createdAt);
+    for (const old of existing.slice(CHECKPOINT_LIMIT - 1)) checkpoints.delete(old.id);
+    checkpoints.add(checkpoint);
+    return onSaved(checkpoint);
+  });
+}
+
+export async function saveCampaignCheckpoint(id, reason = 'Manual checkpoint') {
+  return transact([CAMPAIGN_STORE, CHECKPOINT_STORE], 'readwrite', (transaction, observe) => {
+    observe(transaction.objectStore(CAMPAIGN_STORE).get(id), (campaign) => {
+      if (!campaign) throw new Error('That campaign could not be found.');
+      storeCheckpoint(transaction, observe, campaign, reason);
+    });
+  });
+}
+
+export async function listCampaignCheckpoints(campaignId) {
+  return transact(CHECKPOINT_STORE, 'readonly', (transaction, observe) => {
+    observe(transaction.objectStore(CHECKPOINT_STORE).index('campaignId').getAll(campaignId), (records) =>
+      records.sort((first, second) => second.createdAt - first.createdAt).map(({ table, ...checkpoint }) => checkpoint));
+  });
+}
+
+export async function recoverCampaignCheckpoint(campaignId, checkpointId) {
+  return transact([CAMPAIGN_STORE, CHECKPOINT_STORE], 'readwrite', (transaction, observe) => {
+    observe(transaction.objectStore(CHECKPOINT_STORE).get(checkpointId), (checkpoint) => {
+      if (!checkpoint || checkpoint.campaignId !== campaignId) throw new Error('That checkpoint is no longer available.');
+      const suffix = ' (recovered)';
+      const campaign = makeCampaign(checkpoint.name.slice(0, CAMPAIGN_NAME_LIMIT - suffix.length).trimEnd() + suffix, checkpoint.table);
+      observe(transaction.objectStore(CAMPAIGN_STORE).add(campaign), () => campaign);
+    });
+  });
+}
+
+export async function patchCampaign(id, patchOrUpdater, { checkpoint } = {}) {
+  const stores = checkpoint ? [CAMPAIGN_STORE, CHECKPOINT_STORE] : CAMPAIGN_STORE;
+  return transact(stores, 'readwrite', (transaction, observe) => {
     const campaigns = transaction.objectStore(CAMPAIGN_STORE);
     observe(campaigns.get(id), (campaign) => {
       if (!campaign) throw new Error('That campaign could not be found.');
@@ -245,8 +295,12 @@ export async function patchCampaign(id, patchOrUpdater) {
         table: { ...campaign.table, ...patch },
         updatedAt: Math.max(Date.now(), campaign.updatedAt + 1),
       };
-      campaigns.put(updated);
-      return updated;
+      const save = () => {
+        campaigns.put(updated);
+        return updated;
+      };
+      if (checkpoint) storeCheckpoint(transaction, observe, campaign, checkpoint, save);
+      else return save();
     });
   });
 }
@@ -486,14 +540,107 @@ function parseSceneId(value) {
   return value;
 }
 
-export function readSceneSequence(table) {
-  const { entries, next } = table.sceneSequence ?? {};
+function sceneIdsFor(table) {
+  return new Set([table.sceneId ?? null, ...(table.scenes ?? []).map(({ sceneId }) => sceneId)]);
+}
+
+export function readDeletedScenes(table) {
+  if (!Array.isArray(table.deletedScenes)) return [];
+  return table.deletedScenes.filter((record) => isRecord(record) && typeof record.id === 'string'
+    && Number.isFinite(record.deletedAt) && Math.abs(record.deletedAt) <= 8.64e15 && isRecord(record.scene))
+    .slice(0, DELETED_SCENE_LIMIT);
+}
+
+export function trashScene(table, scene) {
+  const record = { id: crypto.randomUUID(), deletedAt: Date.now(), scene };
+  return { deletedScenes: [record, ...readDeletedScenes(table)].slice(0, DELETED_SCENE_LIMIT) };
+}
+
+export function recoverScene(table, id) {
+  const deletedScenes = readDeletedScenes(table);
+  const record = deletedScenes.find((entry) => entry.id === id);
+  if (!record) throw new Error('This scene is no longer available to restore.');
+  if (sceneIdsFor(table).has(record.scene.sceneId ?? null)) throw new Error('This scene is already in the campaign.');
+  return {
+    scenes: [...(table.scenes ?? []), record.scene],
+    deletedScenes: deletedScenes.filter((entry) => entry.id !== id),
+  };
+}
+
+function normalizeSceneSequence({ entries, next } = {}, sceneIds) {
   if (!Array.isArray(entries)) return { entries: [], next: 0 };
-  const sceneIds = new Set([table.sceneId ?? null, ...(table.scenes ?? []).map(({ sceneId }) => sceneId)]);
   const visited = Number.isInteger(next) ? Math.max(0, Math.min(entries.length, next)) : 0;
   return {
     entries: entries.filter((id) => sceneIds.has(id)),
     next: entries.slice(0, visited).filter((id) => sceneIds.has(id)).length,
+  };
+}
+
+export function readSceneSequence(table) {
+  return normalizeSceneSequence(table.sceneSequence ?? undefined, sceneIdsFor(table));
+}
+
+function parseSessionPlanName(value) {
+  const name = typeof value === 'string' ? value.trim() : '';
+  if (!name || name.length > SESSION_PLAN_NAME_LIMIT) throw new Error('Enter a session plan name up to 80 characters.');
+  return name;
+}
+
+export function readSessionPlans(table) {
+  const plans = table.sessionPlans;
+  if (plans == null) return { id: 'default', name: 'Main session', alternatives: [] };
+  if (!isRecord(plans) || !Array.isArray(plans.alternatives) || plans.alternatives.length >= SESSION_PLAN_LIMIT) {
+    throw new Error('The campaign has an invalid session plan list.');
+  }
+  const sceneIds = sceneIdsFor(table);
+  const ids = new Set();
+  const names = new Set();
+  function readPlan({ id, name: value } = {}) {
+    if ((id !== 'default' && (typeof id !== 'string' || !PLAYER_ID.test(id))) || ids.has(id)) {
+      throw new Error('The campaign has an invalid or duplicate session plan ID.');
+    }
+    const name = parseSessionPlanName(value);
+    if (names.has(name.toLowerCase())) throw new Error('Session plan names must be different.');
+    ids.add(id);
+    names.add(name.toLowerCase());
+    return { id, name };
+  }
+  const active = readPlan(plans);
+  const alternatives = plans.alternatives.map((plan) => {
+    if (!isRecord(plan) || !Array.isArray(plan.entries)) throw new Error('The campaign has an invalid session plan.');
+    return { ...readPlan(plan), ...normalizeSceneSequence(plan, sceneIds) };
+  });
+  return { ...active, alternatives };
+}
+
+export function editSessionPlans(table, { action, id, name: value }) {
+  const { id: activeId, name: activeName, alternatives } = readSessionPlans(table);
+  const current = readSceneSequence(table);
+  const active = { id: activeId, name: activeName, ...current };
+  let selected;
+  let remaining;
+  if (action === 'switch' || action === 'delete') {
+    selected = action === 'delete' ? alternatives[0] : alternatives.find((plan) => plan.id === id);
+    if (!selected) throw new Error(action === 'delete' ? 'Keep at least one session plan.' : 'This session plan is no longer available.');
+    remaining = alternatives.filter((plan) => plan.id !== selected.id);
+    if (action === 'switch') remaining.push(active);
+  } else if (action === 'new' || action === 'branch' || action === 'rename') {
+    const name = parseSessionPlanName(value);
+    const usedNames = action === 'rename' ? alternatives : [active, ...alternatives];
+    if (usedNames.some((plan) => plan.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error('A session plan already has that name.');
+    }
+    if (action === 'rename') return { sessionPlans: { id: activeId, name, alternatives } };
+    if (alternatives.length + 1 >= SESSION_PLAN_LIMIT) throw new Error('A campaign can have up to 12 session plans.');
+    const sequence = action === 'branch' ? current : { entries: [], next: 0 };
+    selected = { id: crypto.randomUUID(), name, ...sequence };
+    remaining = [...alternatives, active];
+  } else {
+    throw new Error('Invalid session plan action.');
+  }
+  return {
+    sessionPlans: { id: selected.id, name: selected.name, alternatives: remaining },
+    sceneSequence: { entries: selected.entries, next: selected.next },
   };
 }
 
@@ -533,6 +680,7 @@ export async function exportTable(snapshot, { onProgress = () => {} } = {}) {
     scenePosition: snapshot.scenePosition,
     sceneFolders: parseSceneFolders(snapshot.sceneFolders),
     sceneSequence: readSceneSequence(snapshot),
+    sessionPlans: readSessionPlans(snapshot),
   });
   onProgress({ completed: 0, total });
   const parts = [metadata.slice(0, -1), ',"mapData":', await encodeBackupImage(snapshot.mapFile), ',"scenes":['];
@@ -580,6 +728,7 @@ export async function importTable(file) {
   const assets = parseAssets(backup.assets);
   const partyPresets = parsePartyPresets(backup.partyPresets);
   const sceneSequence = readSceneSequence({ sceneId, scenes, sceneSequence: backup.sceneSequence });
+  const sessionPlans = readSessionPlans({ sceneId, scenes, sessionPlans: backup.sessionPlans });
   return { ...contents, handouts, characters, jukebox, library, assets, partyPresets, movementPaused: backup.movementPaused === true, sceneId, scenePosition, scenes,
-    sceneFolders: parseSceneFolders(backup.sceneFolders), sceneSequence, mapFile: restoreMap(backup.mapData) };
+    sceneFolders: parseSceneFolders(backup.sceneFolders), sceneSequence, sessionPlans, mapFile: restoreMap(backup.mapData) };
 }

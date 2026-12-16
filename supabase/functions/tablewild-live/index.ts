@@ -10,8 +10,8 @@ import { annotationsForPlayer, parseAnnotations } from './annotations-data.js';
 import { parseRegions, regionsForPlayer } from './regions-data.js';
 import { callSessionId, callView, changeCall } from './call-data.js';
 import { parseConditions } from './conditions-data.js';
-import { movementRestriction, parseTokenCombat } from './combat-data.js';
-import { parseHandouts, SHARED_HANDOUT_BYTES } from './handout-data.js';
+import { adjustTokenHealth, movementRestriction, parseTokenCombat } from './combat-data.js';
+import { handoutsForPlayer, parseHandouts, sharedHandouts, SHARED_HANDOUT_BYTES, targetedHandouts } from './handout-data.js';
 import { parseSceneScale, parseSceneView } from './scene-view.js';
 import { consumedHandoff, handoffLifetime, handoffPlayer, parseHandoffContext } from './handoff-data.js';
 
@@ -147,14 +147,16 @@ function finite(value, min, max) {
   return Number.isFinite(value) && value >= min && value <= max;
 }
 
-function sanitizeHandouts(entries = []) {
-  if (!Array.isArray(entries) || entries.some((entry) => entry?.shared !== true)) {
+function sanitizeHandouts(entries = [], targeted = []) {
+  if (!Array.isArray(entries) || entries.some((entry) => entry?.shared !== true)
+    || !Array.isArray(targeted) || targeted.some((entry) => entry?.shared !== false || !Array.isArray(entry.sharedWith))) {
     throw new RequestError(400, 'The shared handout list is invalid.');
   }
-  if (new TextEncoder().encode(JSON.stringify(entries)).length > SHARED_HANDOUT_BYTES) {
+  const published = [...entries, ...targeted];
+  if (new TextEncoder().encode(JSON.stringify(published)).length > SHARED_HANDOUT_BYTES) {
     throw new RequestError(413, 'The shared handouts are too large.');
   }
-  try { return parseHandouts(entries); }
+  try { return parseHandouts(published); }
   catch (error) { throw new RequestError(400, error.message); }
 }
 
@@ -239,6 +241,7 @@ function sanitizeState(input) {
       && /^data:image\/(?:webp|png|jpeg|gif|avif);base64,[\da-z+/]+={0,2}$/i.test(token.image)) safe.image = token.image;
     return safe;
   });
+  const handouts = sanitizeHandouts(input.handouts, input.targetedHandouts);
   return {
     sceneId: typeof input.sceneId === 'string' && uuid.test(input.sceneId) ? input.sceneId : null,
     mapKind, mapName: mapName.slice(0, 160), mapVersion: mapKind === 'upload' ? mapVersion : null, width, height,
@@ -253,7 +256,7 @@ function sanitizeState(input) {
     ...(input.jukebox !== undefined && { jukebox: sanitizeJukebox(input.jukebox) }),
     ...(input.annotations !== undefined && { annotations: sanitizeSceneObjects(parseAnnotations, input.annotations) }),
     ...(input.regions !== undefined && { regions: sanitizeSceneObjects(parseRegions, input.regions) }),
-    handouts: sanitizeHandouts(input.handouts),
+    handouts: sharedHandouts(handouts), targetedHandouts: targetedHandouts(handouts),
     ...(input.characters !== undefined && { characters: sanitizeCharacters(input.characters) }),
   };
 }
@@ -274,9 +277,9 @@ async function currentState(room, authorize) {
 }
 
 function projected(state, room) {
-  const { chat, tableCall, campaignRef, ...board } = state;
+  const { chat, tableCall, campaignRef, healthUpdates, targetedHandouts: selectedHandouts, ...board } = state;
   state = board;
-  if (room.role === 'gm') return state;
+  if (room.role === 'gm') return { ...state, targetedHandouts: selectedHandouts ?? [] };
   const characters = room.player ? (state.characters ?? []).filter((entry) => entry.ownerId === room.player.id) : [];
   const characterIds = new Set(characters.map(({ id }) => id));
   const publicTokens = state.tokens.filter((token) => !token.gmOnly);
@@ -286,14 +289,15 @@ function projected(state, room) {
   const visibleIds = new Set(origins.map(({ id }) => id));
   const vision = state.vision ?? defaultVision;
   const tokens = publicTokens.filter((token) => visibleIds.has(token.id) || visiblePoint(vision, state.grid.size, origins, token)).map((token) => {
-    const { controllerId, characterId, partyMemberId, aura, ...visible } = token;
+    const { controllerId, characterId, partyMemberId, aura, tempHp, ...visible } = token;
     const activeController = controllers.get(token.id);
     return { ...visible, color: colors.get(activeController) ?? visible.color,
       partyVision: Boolean(activeController), playerMovable: Boolean(room.player && activeController === room.player.id),
+      ...(tempHp != null && !state.characters?.some(({ id }) => id === characterId) && { tempHp }),
       ...(aura?.visibility === 'players' && { aura }),
       ...(characterIds.has(characterId) && { characterId }) };
   });
-  const handouts = (state.handouts ?? []).filter((entry) => entry.shared === true);
+  const handouts = handoutsForPlayer([...(state.handouts ?? []), ...(selectedHandouts ?? [])], room.player?.id);
   return {
     ...state, tokens, handouts, characters, jukebox: jukeboxForPlayer(state.jukebox),
     ...(campaignRef && room.player && { campaignRef }),
@@ -412,6 +416,35 @@ async function roomChat(request, room, authorize) {
     }
   }
   throw new RequestError(409, 'The room is busy. Try sending the message again.');
+}
+
+async function changeRoomTokenHealth(request, room, authorize) {
+  if (room.role !== 'gm') throw new RequestError(403, 'Only the GM can adjust token health.');
+  const { id, tokenId, amount, operation, sceneId, mapVersion } = await readJson(request, 4096) ?? {};
+  if (typeof id !== 'string' || !uuid.test(id) || typeof tokenId !== 'string' || !tokenId || tokenId.length > 120) {
+    throw new RequestError(400, 'Choose a token on this scene.');
+  }
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const { state, revision, room: actor } = await currentState(room, authorize);
+    if (actor.role !== 'gm') throw new RequestError(403, 'Only the GM can adjust token health.');
+    if (state.healthUpdates?.includes(id)) return json({ revision });
+    if ((state.sceneId ?? null) !== (sceneId ?? null) || (state.mapVersion ?? null) !== (mapVersion ?? null)) {
+      throw new RequestError(409, 'The scene changed. Select a token on the current map.');
+    }
+    const token = state.tokens.find(({ id }) => id === tokenId);
+    if (!token) throw new RequestError(409, 'That token is no longer on this map.');
+    let patch;
+    try { patch = adjustTokenHealth(state, tokenId, amount, operation); }
+    catch (error) { throw new RequestError(400, error.message); }
+    if (patch.characters) patch.characters = sanitizeCharacters(patch.characters);
+    const healthUpdates = [...(state.healthUpdates ?? []), id].slice(-40);
+    const accepted = await update(room.id, revision, { state: { ...state, ...patch, healthUpdates } });
+    if (accepted) {
+      if (!token.gmOnly) signalRoomUpdate(actor, 'combat-changed');
+      return json({ revision: accepted });
+    }
+  }
+  throw new RequestError(409, 'The room is busy. Check the token, then try again.');
 }
 
 async function registerInvite(request, room, authorize) {
@@ -623,6 +656,7 @@ async function handle(request) {
   if (action === 'player-color' && request.method === 'POST') return changePlayerColor(request, room, authorize);
   if (action === 'claim-player' && request.method === 'POST') return claimPlayer(room, authorize, accountId);
   if (action === 'chat' && ['GET', 'POST'].includes(request.method)) return roomChat(request, room, authorize);
+  if (action === 'token-health' && request.method === 'POST') return changeRoomTokenHealth(request, room, authorize);
   if (action === 'call' && ['GET', 'POST'].includes(request.method)) return roomCall(request, room, authorize, params.get('session'));
   if (action === 'state' && request.method === 'GET') {
     const viewer = params.get('viewer');
@@ -651,8 +685,10 @@ async function handle(request) {
     }
     throw new RequestError(409, 'The table is busy. Try pinging again.');
   }
-  if (action === 'move' && request.method === 'POST') {
-    const { tokenId, x, y, mapVersion, sceneId } = await readJson(request, 4096) ?? {};
+  if ((action === 'move' || action === 'undo-move') && request.method === 'POST') {
+    const undo = action === 'undo-move';
+    if (undo && room.role !== 'gm') throw new RequestError(403, 'Only the GM can undo a token move.');
+    const { tokenId, x, y, mapKind, mapVersion, sceneId, expected } = await readJson(request, 4096) ?? {};
     let actor = room;
     for (let retry = 0; retry < 5; retry += 1) {
       const { state, revision } = await stateRow(id);
@@ -660,14 +696,18 @@ async function handle(request) {
         actor = await authorize();
         if (actor.revision !== revision) continue;
       }
+      if (undo && actor.role !== 'gm') throw new RequestError(403, 'Only the GM can undo a token move.');
       const token = state.tokens.find(({ id }) => id === tokenId);
       if (actor.role === 'player' && (!actor.player || tokenControllerId(token, state.characters) !== actor.player.id)) {
         throw new RequestError(403, 'You can move only your assigned tokens.');
       }
-      if (state.mapVersion !== mapVersion || (state.sceneId ?? null) !== (sceneId ?? null)) {
+      if (state.mapVersion !== mapVersion || (state.sceneId ?? null) !== (sceneId ?? null) || (undo && state.mapKind !== mapKind)) {
         throw new RequestError(409, 'The map changed. Try moving the token again.', 'stale_move');
       }
       if (!token) throw new RequestError(409, 'That token is no longer on this map.', 'stale_move');
+      if (undo && (token.x !== expected?.x || token.y !== expected?.y)) {
+        throw new RequestError(409, 'That token moved since this move was recorded.', 'stale_move');
+      }
       const restriction = movementRestriction(token, actor.role === 'gm', state.movementPaused);
       if (restriction) throw new RequestError(409, restriction, 'stale_move');
       if (!finite(x, 0, state.width) || !finite(y, 0, state.height)) {
@@ -679,12 +719,13 @@ async function handle(request) {
       if (actor.role === 'player' && crossesErasedGrid(state.grid, token, { x, y })) {
         throw new RequestError(400, 'That move crosses an erased grid square.');
       }
+      const previous = { x: token.x, y: token.y };
       token.x = x;
       token.y = y;
       const updated = await update(id, revision, { state });
       if (updated) {
         if (!token.gmOnly) signalRoomUpdate(actor, 'token-moved');
-        return json({ revision: updated });
+        return json({ revision: updated, ...(actor.role === 'gm' && !undo && { previous }) });
       }
     }
     throw new RequestError(409, 'The table is busy. Try moving the token again.');
@@ -770,6 +811,9 @@ async function handle(request) {
     const grid = sameMap && state.grid?.hiddenCells === undefined
       ? { ...state.grid, hiddenCells: saved.state.grid.hiddenCells }
       : state?.grid;
+    const publicIds = new Set(Array.isArray(state?.handouts) ? state.handouts.map((entry) => entry?.id) : []);
+    const targeted = state?.targetedHandouts === undefined
+      ? saved.state.targetedHandouts?.filter(({ id }) => !publicIds.has(id)) : state.targetedHandouts;
     const next = sanitizeState({
       ...state,
       grid,
@@ -781,9 +825,11 @@ async function handle(request) {
       jukebox: state?.jukebox === undefined ? saved.state.jukebox : state.jukebox,
       movementPaused: state?.movementPaused ?? saved.state.movementPaused,
       handouts: state?.handouts === undefined ? saved.state.handouts : state.handouts,
+      targetedHandouts: targeted,
       characters: state?.characters === undefined ? saved.state.characters : state.characters,
     });
     if (saved.state.chat !== undefined) next.chat = saved.state.chat;
+    if (saved.state.healthUpdates !== undefined) next.healthUpdates = saved.state.healthUpdates;
     if (saved.state.tableCall !== undefined) next.tableCall = saved.state.tableCall;
     if (saved.state.campaignRef !== undefined) next.campaignRef = saved.state.campaignRef;
     if (sameMap && saved.state.cameraFocus !== undefined) next.cameraFocus = saved.state.cameraFocus;
