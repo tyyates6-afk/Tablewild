@@ -1,4 +1,5 @@
 import { liveApi } from './live.js';
+import { parseDiscordVoiceUrl } from '../supabase/functions/tablewild-live/call-data.js';
 
 const heartbeatInterval = 20000;
 const pollInterval = 2200;
@@ -21,8 +22,13 @@ async function localDescription(connection) {
   return connection.localDescription?.toJSON();
 }
 
-export function setupTableCall(panel) {
+export function setupTableCall(panel, { saveDiscordVoice } = {}) {
   const join = panel.querySelector('#call-join');
+  const discordJoin = panel.querySelector('#call-discord-join');
+  const discordSettings = panel.querySelector('#call-discord-settings');
+  const discordInput = panel.querySelector('#call-discord-url');
+  const discordSave = panel.querySelector('#call-discord-save');
+  const discordStatus = panel.querySelector('#call-discord-status');
   const leave = panel.querySelector('#call-leave');
   const microphone = panel.querySelector('#call-microphone');
   const camera = panel.querySelector('#call-camera');
@@ -36,6 +42,7 @@ export function setupTableCall(panel) {
   let canJoin = false;
   let current = null;
   let message = '';
+  let discordVoiceUrl = null;
 
   function render() {
     const joined = Boolean(current?.ready);
@@ -56,9 +63,9 @@ export function setupTableCall(panel) {
     tab.title = joined ? 'Call (connected)' : 'Call';
     tab.setAttribute('aria-label', tab.title);
     const text = message || (joined ? 'In the table call.' : current ? 'Joining the table call…'
-      : !room ? 'Start or join a live room to use voice and video.'
-        : !canJoin ? 'A named player invite is required to join the call.'
-          : !supported ? 'This browser does not support table calls.' : 'Your mic and camera start off.');
+      : !room ? 'Start or join a live room to use the built-in call.'
+        : !canJoin ? 'The built-in call requires a named player invite.'
+          : !supported ? 'This browser does not support table calls.' : 'Your mic and camera start off in the built-in call.');
     if (status.textContent !== text) status.textContent = text;
   }
 
@@ -277,6 +284,28 @@ export function setupTableCall(panel) {
     const results = await Promise.allSettled(streams.map(({ video }) => video.play()));
     play.hidden = !current || results.every(({ status }) => status === 'fulfilled');
   });
+  discordSettings.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (discordSettings.hidden || discordSave.disabled || !saveDiscordVoice) return;
+    const input = discordInput.value.trim();
+    const url = parseDiscordVoiceUrl(input);
+    if (input && !url) {
+      discordStatus.textContent = 'Enter a Discord voice channel or invite link.';
+      discordInput.focus();
+      return;
+    }
+    discordInput.disabled = discordSave.disabled = true;
+    discordStatus.textContent = 'Saving…';
+    try {
+      await saveDiscordVoice(url);
+      discordInput.value = url ?? '';
+      discordStatus.textContent = url ? 'Discord voice link saved.' : 'Discord voice link removed.';
+    } catch (error) {
+      discordStatus.textContent = error.message;
+    } finally {
+      discordInput.disabled = discordSave.disabled = false;
+    }
+  });
   window.addEventListener('pagehide', () => { if (current) closeCall(); });
   render();
   return {
@@ -285,6 +314,18 @@ export function setupTableCall(panel) {
       room = nextRoom;
       canJoin = allowed;
       closeCall();
+    },
+    setDiscordVoice(url, editable) {
+      discordSettings.hidden = !editable;
+      if (discordVoiceUrl === url) return;
+      discordVoiceUrl = url;
+      discordInput.value = url ?? '';
+      discordStatus.textContent = '';
+      discordJoin.hidden = !url;
+      if (url) discordJoin.href = url;
+      else discordJoin.removeAttribute('href');
+      join.classList.toggle('primary', !url);
+      render();
     },
   };
 }

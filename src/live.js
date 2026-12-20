@@ -221,6 +221,7 @@ export function toLiveState(table, { width, height }) {
   return {
     mapName, mapKind, mapVersion, sceneId, width, height, grid, tokens, initialView: table.initialView ?? null,
     movementPaused: table.movementPaused === true,
+    discordVoiceUrl: table.discordVoiceUrl ?? null,
     sceneScale: table.sceneScale ?? defaultSceneScale,
     vision: table.vision ?? defaultVision, jukebox: table.jukebox ?? defaultJukebox,
     annotations: table.annotations ?? defaultAnnotations, regions: table.regions ?? defaultRegions,
@@ -262,11 +263,14 @@ function characterDelta(before = [], after = []) {
 
 export function liveDelta(before, after, dimensions) {
   const updateCharacters = characterDelta(before.characters, after.characters);
+  const discordVoiceUrl = after.discordVoiceUrl ?? null;
+  const discordVoiceChanged = (before.discordVoiceUrl ?? null) !== discordVoiceUrl;
   if ((before.sceneId ?? null) !== (after.sceneId ?? null)) {
     return {
       image: after.mapFile, version: after.mapVersion,
       apply: (current = {}) => ({
         ...toLiveState(after, dimensions),
+        discordVoiceUrl: discordVoiceChanged || current.discordVoiceUrl === undefined ? discordVoiceUrl : current.discordVoiceUrl,
         characters: updateCharacters ? updateCharacters(current.characters) : current.characters ?? after.characters ?? [],
       }),
     };
@@ -287,6 +291,7 @@ export function liveDelta(before, after, dimensions) {
     if (Object.keys(patch).length) changed.set(id, { patch });
   }
   const properties = {};
+  if (discordVoiceChanged) properties.discordVoiceUrl = discordVoiceUrl;
   if (Boolean(before.movementPaused) !== Boolean(after.movementPaused)) properties.movementPaused = after.movementPaused === true;
   if (JSON.stringify(before.initialView ?? null) !== JSON.stringify(after.initialView ?? null)) {
     properties.initialView = after.initialView ?? null;

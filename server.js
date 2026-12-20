@@ -33,6 +33,7 @@ const files = {
   '/src/map-annotations.js': ['src/map-annotations.js', 'text/javascript; charset=utf-8'],
   '/src/scene-regions.js': ['src/scene-regions.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/chat-data.js': ['supabase/functions/tablewild-live/chat-data.js', 'text/javascript; charset=utf-8'],
+  '/supabase/functions/tablewild-live/call-data.js': ['supabase/functions/tablewild-live/call-data.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/conditions-data.js': ['supabase/functions/tablewild-live/conditions-data.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/combat-data.js': ['supabase/functions/tablewild-live/combat-data.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-live/dice-engine.js': ['supabase/functions/tablewild-live/dice-engine.js', 'text/javascript; charset=utf-8'],

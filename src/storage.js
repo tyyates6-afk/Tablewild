@@ -12,6 +12,7 @@ import { parseConditions } from '../supabase/functions/tablewild-live/conditions
 import { parseTokenCombat } from '../supabase/functions/tablewild-live/combat-data.js';
 import { parseSceneScale, parseSceneView } from '../supabase/functions/tablewild-live/scene-view.js';
 import { parsePartyPresets } from './party-tools.js';
+import { parseDiscordVoiceUrl } from '../supabase/functions/tablewild-live/call-data.js';
 
 const DATABASE_NAME = 'ultimate-vtt';
 const DATABASE_VERSION = 3;
@@ -151,11 +152,16 @@ function mapKindFor(table) {
   return table.mapKind ?? (table.mapFile ? 'upload' : 'demo');
 }
 
-function makeCampaign(name, table) {
+function parseCampaignName(name) {
   const title = typeof name === 'string' ? name.trim() : '';
   if (!title || title.length > CAMPAIGN_NAME_LIMIT) {
     throw new Error(`Enter a campaign name of 1 to ${CAMPAIGN_NAME_LIMIT} characters.`);
   }
+  return title;
+}
+
+function makeCampaign(name, table) {
+  const title = parseCampaignName(name);
   if (!isRecord(table)) throw new Error('The campaign needs a valid table.');
 
   const now = Date.now();
@@ -203,6 +209,19 @@ export async function createCampaign(name, table) {
   const campaign = makeCampaign(name, table);
   return transact(CAMPAIGN_STORE, 'readwrite', (transaction, observe) => {
     observe(transaction.objectStore(CAMPAIGN_STORE).add(campaign), () => campaign);
+  });
+}
+
+export async function renameCampaign(id, name) {
+  const title = parseCampaignName(name);
+  return transact(CAMPAIGN_STORE, 'readwrite', (transaction, observe) => {
+    const campaigns = transaction.objectStore(CAMPAIGN_STORE);
+    observe(campaigns.get(id), (campaign) => {
+      if (!campaign) throw new Error('That campaign could not be found.');
+      if (campaign.name === title) return campaign;
+      const renamed = { ...campaign, name: title };
+      observe(campaigns.put(renamed), () => renamed);
+    });
   });
 }
 
@@ -676,6 +695,7 @@ export async function exportTable(snapshot, { onProgress = () => {} } = {}) {
     assets: parseAssets(snapshot.assets),
     partyPresets: parsePartyPresets(snapshot.partyPresets),
     movementPaused: snapshot.movementPaused === true,
+    discordVoiceUrl: parseDiscordVoiceUrl(snapshot.discordVoiceUrl),
     sceneId: parseSceneId(snapshot.sceneId),
     scenePosition: snapshot.scenePosition,
     sceneFolders: parseSceneFolders(snapshot.sceneFolders),
@@ -729,6 +749,7 @@ export async function importTable(file) {
   const partyPresets = parsePartyPresets(backup.partyPresets);
   const sceneSequence = readSceneSequence({ sceneId, scenes, sceneSequence: backup.sceneSequence });
   const sessionPlans = readSessionPlans({ sceneId, scenes, sessionPlans: backup.sessionPlans });
-  return { ...contents, handouts, characters, jukebox, library, assets, partyPresets, movementPaused: backup.movementPaused === true, sceneId, scenePosition, scenes,
+  return { ...contents, handouts, characters, jukebox, library, assets, partyPresets, movementPaused: backup.movementPaused === true,
+    discordVoiceUrl: parseDiscordVoiceUrl(backup.discordVoiceUrl), sceneId, scenePosition, scenes,
     sceneFolders: parseSceneFolders(backup.sceneFolders), sceneSequence, sessionPlans, mapFile: restoreMap(backup.mapData) };
 }

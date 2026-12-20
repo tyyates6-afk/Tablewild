@@ -6,6 +6,7 @@ import { evaluateRoll, setupDice } from './dice.js';
 import { setupChat } from './chat.js';
 import { setupMacros } from './macros.js';
 import { setupTableCall } from './table-call.js';
+import { parseDiscordVoiceUrl } from '../supabase/functions/tablewild-live/call-data.js';
 import { parseUvtt } from './uvtt.js';
 import { setupFoundrySceneImport } from './scene-import-dialog.js';
 import { setupFriends } from './friends.js';
@@ -37,7 +38,7 @@ import { HANDOUT_IMAGE_LENGTH, parseHandouts, sharedHandouts } from './handout-d
 import { setupHandouts } from './handouts.js';
 import { setupSessionPlans } from './session-plans.js';
 import { handoffLink, inviteLink, liveApi, liveDelta, makePlayerInviteKey, makeRoom, readHandoff, readInvite, subscribeToMoves, toLiveState } from './live.js';
-import { archiveCampaign, copyCampaign, createCampaign, DELETED_SCENE_LIMIT, deleteSceneFolder, editSessionPlans, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, parseSceneFolder, parseSceneNotes, patchCampaign, readDeletedScenes, readSceneSequence, readSessionPlans, recoverScene, sceneFolderPaths, trashScene } from './storage.js';
+import { archiveCampaign, copyCampaign, createCampaign, DELETED_SCENE_LIMIT, deleteSceneFolder, editSessionPlans, exportTable, importTable, initializeCampaigns, listCampaigns, loadCampaign, parseSceneFolder, parseSceneNotes, patchCampaign, readDeletedScenes, readSceneSequence, readSessionPlans, recoverScene, renameCampaign, sceneFolderPaths, trashScene } from './storage.js';
 import { listCampaignCheckpoints, recoverCampaignCheckpoint, saveCampaignCheckpoint } from './storage.js';
 
 const $ = (id) => document.getElementById(id);
@@ -96,6 +97,7 @@ const state = {
   assets: [],
   partyPresets: [],
   movementPaused: false,
+  discordVoiceUrl: null,
   tokens: [],
   sceneId: null,
   scenes: [],
@@ -184,6 +186,11 @@ const home = setupCampaignHome({
     channel?.postMessage({ id: campaign.id });
     return { ...campaign, mapKind: campaign.table.mapKind, mapName: campaign.table.mapName };
   },
+  onRename: async (id, name) => {
+    await renameCampaign(id, name);
+    channel?.postMessage({ id });
+    return listCampaigns();
+  },
   onCopy: async ({ id }) => {
     const copy = await copyCampaign(id);
     channel?.postMessage({ id: copy.id });
@@ -258,7 +265,14 @@ const chat = setupChat({ panel: $('chat-panel'), tab: $('chat-tab'), onSend: pos
     await dice.roll(withBonus('d20', value), `${character.fields.name} · ${save.ability} save vs. ${name} (DC ${save.dc})`);
   },
 });
-const tableCall = setupTableCall($('call-panel'));
+const tableCall = setupTableCall($('call-panel'), {
+  async saveDiscordVoice(url) {
+    if (!isGM || !activeCampaign || workspace.inert) throw new Error('Open the campaign in GM mode to edit its Discord link.');
+    await markChanged({ discordVoiceUrl: url });
+    state.discordVoiceUrl = url;
+    renderDiscordVoice();
+  },
+});
 const macros = setupMacros({
   mount: $('macros-mount'),
   context: () => ({
@@ -393,6 +407,7 @@ function snapshot() {
     ...(isGM && { library: state.library, assets: state.assets }),
     ...(isGM && { partyPresets: state.partyPresets }),
     movementPaused: state.movementPaused,
+    discordVoiceUrl: state.discordVoiceUrl,
     tokens: state.tokens,
     players: state.players,
     handouts: state.handouts,
@@ -433,7 +448,7 @@ function markChanged(change, map = state.map, move = null, options) {
     channel?.postMessage({ id });
     if (ticket === changeCount) {
       saveStatus('Saved locally', 'saved');
-      void synchronizeCampaign();
+      if (!onlineRoom) void synchronizeCampaign();
     }
     return saved;
   });
@@ -444,7 +459,7 @@ function markChanged(change, map = state.map, move = null, options) {
 }
 
 async function synchronizeCampaign() {
-  if (!activeCampaign || workspace.inert || onlineRoom || onlineGuest) return;
+  if (!activeCampaign || workspace.inert || onlineGuest) return;
   const { id } = activeCampaign;
   const ticket = ++syncGeneration;
   const pending = writeQueue;
@@ -452,7 +467,13 @@ async function synchronizeCampaign() {
   try {
     await pending;
     const campaign = await loadCampaign(id);
-    if (isCurrent() && campaign && campaign.updatedAt > lastAppliedAt && await restoreTable(campaign.table, isCurrent)) {
+    if (!isCurrent() || !campaign) return;
+    if (campaign.name !== activeCampaign.name) {
+      activeCampaign.name = campaign.name;
+      renderCampaignTitle();
+      renderMapDetail();
+    }
+    if (!onlineRoom && campaign.updatedAt > lastAppliedAt && await restoreTable(campaign.table, isCurrent)) {
       lastAppliedAt = Math.max(lastAppliedAt, campaign.updatedAt);
     }
   } catch (error) {
@@ -544,12 +565,17 @@ function updateOnlineControls() {
   updateInvite();
 }
 
+function renderDiscordVoice() {
+  tableCall.setDiscordVoice(onlineGuest && !onlineRoom ? null : state.discordVoiceUrl, Boolean(isGM && activeCampaign));
+}
+
 function updateLiveFeatures() {
   if (realtimeUpdates && realtimeUpdates.room !== onlineRoom) {
     realtimeUpdates.close();
     realtimeUpdates = null;
   }
   tableCall.setRoom(onlineRoom, isGM || namedVisionViewer);
+  renderDiscordVoice();
   macros.refresh();
 }
 
@@ -766,8 +792,11 @@ async function flushOnline(room) {
     }
     for (let attempt = 0; attempt < 5; attempt += 1) {
       const latest = await liveApi.state(room);
+      if (onlineRoom !== room) return;
+      const next = delta.apply(latest.state);
       try {
-        await liveApi.write(room, latest.revision, delta.apply(latest.state));
+        if (next !== latest.state) await liveApi.write(room, latest.revision, next);
+        if (onlineRoom !== room) return;
         onlineChanges.shift();
         break;
       } catch (error) {
@@ -1076,13 +1105,21 @@ function setError(id, message = '') {
   $(id).hidden = !message;
 }
 
-function render() {
-  renderGMNotesWindow();
-  $('map-title').textContent = state.map.name;
+function renderCampaignTitle() {
+  document.title = `${activeCampaign.name} · ${isGM ? 'GM' : 'Player'} · Tablewild`;
+}
+
+function renderMapDetail() {
   const mapDetail = state.mapFile
     ? `${state.map.width.toLocaleString()} × ${state.map.height.toLocaleString()} px`
     : state.map.kind === 'demo' ? 'Starter battlemap' : 'Blank scene';
   $('map-detail').textContent = activeCampaign ? `${activeCampaign.name} · ${mapDetail}` : mapDetail;
+}
+
+function render() {
+  renderGMNotesWindow();
+  $('map-title').textContent = state.map.name;
+  renderMapDetail();
   $('blank-map-message').hidden = state.map.kind !== 'blank' || visibleTokens().length > 0;
   $('follow-view').hidden = role !== 'player';
   renderMovementPause();
@@ -2625,6 +2662,8 @@ async function restoreTable(table, isCurrent = () => true, preparedMap = null) {
   if (sceneChanged) state.selectedTokenId = null;
   state.grid = table.grid ?? defaultGrid();
   state.movementPaused = table.movementPaused === true;
+  state.discordVoiceUrl = parseDiscordVoiceUrl(table.discordVoiceUrl);
+  renderDiscordVoice();
   state.vision = table.vision ?? defaultVision;
   state.jukebox = isGM ? table.jukebox ?? defaultJukebox : jukeboxForPlayer(table.jukebox);
   state.annotations = table.annotations ?? defaultAnnotations;
@@ -4282,7 +4321,7 @@ async function openCampaign(campaign) {
   activeCampaign = campaign;
   updateLiveFeatures();
   document.body.dataset.view = role;
-  document.title = `${campaign.name} · ${isGM ? 'GM' : 'Player'} · Tablewild`;
+  renderCampaignTitle();
   $('table-mode').textContent = isGM ? 'GM mode' : 'Player mode';
   $('player-window').href = `?campaign=${encodeURIComponent(campaign.id)}&mode=player`;
   if (!isGM) $('token-list-hint').textContent = 'Select any visible token to locate it. Use your named live invite to move your tokens.';
@@ -4294,11 +4333,14 @@ async function openCampaign(campaign) {
   workspace.inert = false;
   if (isGM && campaign.table.onlineRoom) {
     onlineRoom = campaign.table.onlineRoom;
+    if (campaign.table.discordVoiceUrl !== undefined) {
+      const url = state.discordVoiceUrl;
+      onlineChanges.push({ apply: (current) => (current.discordVoiceUrl ?? null) === url ? current : { ...current, discordVoiceUrl: url } });
+    }
     updateOnlineControls();
     void pullOnline();
-  } else {
-    void synchronizeCampaign();
   }
+  void synchronizeCampaign();
 }
 
 $('campaign-home-link').addEventListener('click', async (event) => {

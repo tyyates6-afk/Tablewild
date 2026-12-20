@@ -1,6 +1,6 @@
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
-export function setupCampaignHome({ onCreate, onCopy, onArchive }) {
+export function setupCampaignHome({ onCreate, onRename, onCopy, onArchive }) {
   const home = document.getElementById('campaign-home');
   const list = home.querySelector('#campaign-list');
   const archive = home.querySelector('#campaign-archive');
@@ -11,15 +11,17 @@ export function setupCampaignHome({ onCreate, onCopy, onArchive }) {
   const homeError = home.querySelector('#campaign-home-error');
   const status = home.querySelector('#campaign-home-status');
   const dialog = home.querySelector('#new-campaign-dialog');
+  const dialogTitle = home.querySelector('#new-campaign-title');
   const form = home.querySelector('#new-campaign-form');
   const nameInput = home.querySelector('#campaign-name');
-  const createError = home.querySelector('#campaign-create-error');
+  const nameError = home.querySelector('#campaign-create-error');
   const submit = home.querySelector('#create-campaign');
   const cancelButtons = Array.from(form.querySelectorAll('[data-cancel-campaign]'));
 
   let campaigns = [];
   let loaded = false;
-  let creating = false;
+  let renaming = null;
+  let savingName = false;
   let managing = false;
 
   async function manageCampaign(campaign, operation, message, resultId) {
@@ -60,6 +62,9 @@ export function setupCampaignHome({ onCreate, onCopy, onArchive }) {
       link.setAttribute('aria-label', `${link.textContent} for ${campaign.name}`);
       link.hidden = Boolean(campaign.archived);
     }
+    const renameButton = card.querySelector('[data-rename-campaign]');
+    renameButton.setAttribute('aria-label', `Rename ${campaign.name}`);
+    renameButton.addEventListener('click', () => openNameDialog(campaign));
     const archiveButton = card.querySelector('[data-archive-campaign]');
     archiveButton.textContent = campaign.archived ? 'Restore' : 'Archive';
     archiveButton.addEventListener('click', () => void manageCampaign(campaign, onArchive,
@@ -91,58 +96,73 @@ export function setupCampaignHome({ onCreate, onCopy, onArchive }) {
     updateVisibility();
   }
 
-  function setCreateError(message = '') {
-    createError.textContent = message;
-    createError.hidden = !message;
+  function setNameError(message = '') {
+    nameError.textContent = message;
+    nameError.hidden = !message;
     nameInput.setAttribute('aria-invalid', String(Boolean(message)));
   }
 
-  function setCreating(value) {
-    creating = value;
+  function setSavingName(value) {
+    savingName = value;
     form.setAttribute('aria-busy', String(value));
     nameInput.readOnly = value;
     submit.disabled = value;
-    submit.textContent = value ? 'Creating…' : 'Create campaign';
+    submit.textContent = renaming ? (value ? 'Saving…' : 'Save name') : (value ? 'Creating…' : 'Create campaign');
     for (const button of cancelButtons) button.disabled = value;
   }
 
-  home.querySelector('#new-campaign').addEventListener('click', () => {
+  function openNameDialog(campaign = null) {
     if (dialog.open) return;
+    renaming = campaign;
     form.reset();
-    setCreateError();
+    dialogTitle.textContent = campaign ? 'Rename campaign' : 'New campaign';
+    nameInput.value = campaign?.name ?? '';
+    setNameError();
+    setSavingName(false);
     dialog.showModal();
     nameInput.focus();
-  });
+    if (campaign) nameInput.select();
+  }
+
+  home.querySelector('#new-campaign').addEventListener('click', () => openNameDialog());
 
   for (const button of cancelButtons) {
     button.addEventListener('click', () => dialog.close());
   }
   dialog.addEventListener('cancel', event => {
-    if (creating) event.preventDefault();
+    if (savingName) event.preventDefault();
   });
-  nameInput.addEventListener('input', () => setCreateError());
+  nameInput.addEventListener('input', () => setNameError());
 
   form.addEventListener('submit', async event => {
     event.preventDefault();
-    if (creating) return;
+    if (savingName) return;
     const name = nameInput.value.trim();
     if (!name) {
-      setCreateError('Enter a campaign name.');
+      setNameError('Enter a campaign name.');
       nameInput.focus();
       return;
     }
 
-    setCreating(true);
-    setCreateError();
+    setSavingName(true);
+    setNameError();
     try {
-      const created = await onCreate(name);
-      render([created, ...campaigns.filter(campaign => campaign.id !== created.id)]);
+      let id;
+      if (renaming) {
+        id = renaming.id;
+        render(await onRename(id, name));
+      } else {
+        const created = await onCreate(name);
+        id = created.id;
+        render([created, ...campaigns.filter(campaign => campaign.id !== id)]);
+      }
       dialog.close();
-      const newCard = Array.from(list.children).find(card => card.dataset.campaignId === created.id);
-      newCard?.querySelector('.campaign-gm').focus();
-      status.textContent = `Created ${created.name}.`;
+      const card = home.querySelector(`[data-campaign-id="${id}"]`);
+      card?.querySelector(renaming ? '[data-rename-campaign]' : '.campaign-gm').focus();
+      status.textContent = renaming ? `Renamed campaign to ${name}.` : `Created ${name}.`;
     } catch (error) {
-      setCreateError(error instanceof Error ? error.message : 'Could not create the campaign. Try again.');
+      const action = renaming ? 'rename' : 'create';
+      setNameError(error instanceof Error ? error.message : `Could not ${action} the campaign. Try again.`);
       nameInput.focus();
     } finally {
       setCreating(false);

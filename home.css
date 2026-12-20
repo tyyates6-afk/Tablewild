@@ -140,6 +140,7 @@ body:has(.campaign-home:not([hidden])) {
 .campaign-card-scene span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .campaign-card-date { display: block; margin-top: 3px; color: var(--muted); font-size: .8125rem; }
 .campaign-card-actions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 7px; }
+.campaign-card-management { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
 .campaign-card-actions .button { min-height: 38px; padding-inline: 4px; text-decoration: none; }
 .campaign-card-actions .campaign-gm { border-color: #786395; background: #453456; color: #ebdcff; }
 .campaign-card-actions .campaign-gm:hover { border-color: #ab8fd1; background: #57416c; color: #f8efed; }

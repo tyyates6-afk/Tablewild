@@ -49,6 +49,7 @@ test('exports map chunks and scene progress in order while retaining a readable 
     mapName: 'Field "before dawn"',
     mapKind: 'upload',
     mapFile,
+    discordVoiceUrl: 'https://discord.com/channels/123456789012345678/123456789012345679',
     scenePosition: 1,
     scenes: [
       { sceneId: innId, mapName: 'Inn', mapKind: 'upload', mapFile: innFile },
@@ -81,6 +82,8 @@ test('exports map chunks and scene progress in order while retaining a readable 
   assert.equal(restored.scenes[1].mapFile, null);
   assert.equal(restored.scenePosition, 1);
   assert.deepEqual(restored.sceneSequence, snapshot.sceneSequence);
+  assert.equal(restored.discordVoiceUrl, snapshot.discordVoiceUrl);
+  assert.equal(restored.scenes[0].discordVoiceUrl, undefined);
 });
 
 test('exports a single blank scene when there are no images or extra scenes', async () => {
@@ -94,6 +97,7 @@ test('exports a single blank scene when there are no images or extra scenes', as
   assert.equal(restored.mapName, 'Blank table');
   assert.equal(restored.mapKind, 'blank');
   assert.equal(restored.mapFile, null);
+  assert.equal(restored.discordVoiceUrl, null);
   assert.deepEqual(restored.scenes, []);
 });
 

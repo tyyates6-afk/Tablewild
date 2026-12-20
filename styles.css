@@ -1236,6 +1236,10 @@ kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line-brig
 #token-condition-editor .field-help:empty { display: none; }
 
 #call-tab[data-call-active="true"] { color: #a4e3bd; }
+#call-discord-settings { display: grid; gap: 6px; margin-top: 12px; }
+#call-discord-settings button { justify-self: start; }
+#call-discord-settings p { margin: 0; }
+#call-status:empty, #call-discord-status:empty { display: none; }
 #call-microphone[aria-pressed="true"], #call-camera[aria-pressed="true"] { border-color: #639d81; }
 #call-preview, #call-participants video { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: #14131a; }
 #call-preview { margin-top: 14px; transform: scaleX(-1); }

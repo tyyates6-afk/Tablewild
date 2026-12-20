@@ -71,6 +71,8 @@ If the connection drops, the table shows its status and tries to reconnect. Sele
 
 Open **Call** in a live room to join voice and video as the GM or a named player. Your mic and camera start off. Turn either on with its button, or leave the call while staying in the room. The call uses a direct connection and supports up to eight participants. Restrictive networks may prevent direct connections.
 
+In GM mode, save a Discord voice channel or invite link in **Call** to make **Join Discord Voice** the campaign’s primary call button. Anyone with access to the channel in Discord can join without linking a Tablewild account. Choose **Join Tablewild Call** for the built-in call.
+
 Open **Friends** on the home page or at the table to register, choose a handle, and send or accept friend requests. Share your exact handle to be found. Account sign-in and friendships are independent of live room invites.
 
 Choose **Sign in with Discord** in **Friends** to use your Discord account. If you already have a Tablewild account and use a different email for Discord, sign in to Tablewild first and choose **Connect Discord** to keep your existing handle and friends.

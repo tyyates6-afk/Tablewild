@@ -8,7 +8,7 @@ import { applyChatReaction, chatForViewer, chatLimit, chatSpeaker, latestVisible
 import { normalizePlayerColor } from './dice-engine.js';
 import { annotationsForPlayer, parseAnnotations } from './annotations-data.js';
 import { parseRegions, regionsForPlayer } from './regions-data.js';
-import { callSessionId, callView, changeCall } from './call-data.js';
+import { callSessionId, callView, changeCall, parseDiscordVoiceUrl } from './call-data.js';
 import { parseConditions } from './conditions-data.js';
 import { adjustTokenHealth, movementRestriction, parseTokenCombat } from './combat-data.js';
 import { handoutsForPlayer, parseHandouts, sharedHandouts, SHARED_HANDOUT_BYTES, targetedHandouts } from './handout-data.js';
@@ -242,6 +242,8 @@ function sanitizeState(input) {
     return safe;
   });
   const handouts = sanitizeHandouts(input.handouts, input.targetedHandouts);
+  const discordVoiceUrl = parseDiscordVoiceUrl(input.discordVoiceUrl);
+  if (input.discordVoiceUrl != null && !discordVoiceUrl) throw new RequestError(400, 'Enter a Discord voice channel or invite link.');
   return {
     sceneId: typeof input.sceneId === 'string' && uuid.test(input.sceneId) ? input.sceneId : null,
     mapKind, mapName: mapName.slice(0, 160), mapVersion: mapKind === 'upload' ? mapVersion : null, width, height,
@@ -250,6 +252,7 @@ function sanitizeState(input) {
       ...(grid.hiddenCells !== undefined && { hiddenCells: sanitizeGridShape(grid.hiddenCells) }) },
     tokens: safeTokens,
     movementPaused: input.movementPaused === true,
+    ...(input.discordVoiceUrl !== undefined && { discordVoiceUrl }),
     ...(input.initialView !== undefined && { initialView: sanitizeSceneObjects(parseSceneView, input.initialView) }),
     ...(input.sceneScale !== undefined && { sceneScale: sanitizeSceneObjects(parseSceneScale, input.sceneScale) }),
     ...(input.vision !== undefined && { vision: sanitizeVision(input.vision) }),
@@ -824,6 +827,7 @@ async function handle(request) {
       regions: state?.regions === undefined && sameMap ? saved.state.regions : state?.regions,
       jukebox: state?.jukebox === undefined ? saved.state.jukebox : state.jukebox,
       movementPaused: state?.movementPaused ?? saved.state.movementPaused,
+      discordVoiceUrl: state?.discordVoiceUrl === undefined ? saved.state.discordVoiceUrl : state.discordVoiceUrl,
       handouts: state?.handouts === undefined ? saved.state.handouts : state.handouts,
       targetedHandouts: targeted,
       characters: state?.characters === undefined ? saved.state.characters : state.characters,

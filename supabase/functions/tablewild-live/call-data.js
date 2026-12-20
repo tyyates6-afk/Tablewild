@@ -2,6 +2,21 @@ const sessionPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}
 const participantLimit = 8;
 const presenceLifetime = 90000;
 
+export function parseDiscordVoiceUrl(value) {
+  if (typeof value !== 'string' || value.length > 500) return null;
+  let url;
+  try { url = new URL(value.trim()); }
+  catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  if (url.hostname === 'discord.com') {
+    const channel = /^\/channels\/\d{17,20}\/\d{17,20}\/?$/.exec(url.pathname);
+    if (channel) return `https://discord.com${channel[0].replace(/\/$/, '')}`;
+  }
+  const invite = url.hostname === 'discord.gg' ? /^\/([a-z0-9_-]{1,100})\/?$/i.exec(url.pathname)
+    : url.hostname === 'discord.com' ? /^\/invite\/([a-z0-9_-]{1,100})\/?$/i.exec(url.pathname) : null;
+  return invite ? `https://discord.gg/${invite[1]}` : null;
+}
+
 export function callSessionId(value) {
   return typeof value === 'string' && sessionPattern.test(value);
 }
