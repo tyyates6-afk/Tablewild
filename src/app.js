@@ -68,6 +68,7 @@ const PORTRAIT_LIMIT = 8 * 1024 * 1024;
 const DEFAULT_COLORS = ['#77d7be', '#bfa5ff', '#f7ad83', '#88b7f3', '#ed91ac'];
 
 const defaultGrid = () => ({ size: 64, offsetX: 0, offsetY: 0, visible: true, snap: true, opacity: 0.32, hiddenCells: [] });
+const discordReturn = accountApi.completeDiscord();
 const route = new URLSearchParams(window.location.search);
 const requestedCampaignId = route.get('campaign');
 const role = route.get('mode');
@@ -196,6 +197,7 @@ const home = setupCampaignHome({
 });
 const friends = setupFriends({
   dialog: $('friends-dialog'), openButton: $('friends-open'), api: accountApi,
+  beforeDiscordRedirect: () => writeQueue,
   onSessionChange: () => { if (onlineGuest) location.reload(); },
   roomInvites: {
     list: liveApi.friendInvitations,
@@ -4344,6 +4346,7 @@ window.addEventListener('online', () => {
   }
 });
 
+const discordResult = await discordReturn;
 try {
   let handoffContext;
   if (incomingHandoff) {
@@ -4385,3 +4388,4 @@ if (!activeCampaign) {
   await refreshLibrary();
 }
 document.querySelector('.masthead').inert = false;
+if (discordResult) void friends.open(discordResult);

@@ -7,7 +7,7 @@ function element(doc, tag, className, text) {
   return node;
 }
 
-export function setupFriends({ dialog, openButton, api, onSessionChange, roomInvites }) {
+export function setupFriends({ dialog, openButton, api, beforeDiscordRedirect, onSessionChange, roomInvites }) {
   if (!dialog || !openButton || !api) throw new TypeError('Friends need a dialog, open button, and API.');
   const doc = dialog.ownerDocument;
   const form = element(doc, 'div', 'dialog-content friends-content');
@@ -64,6 +64,21 @@ export function setupFriends({ dialog, openButton, api, onSessionChange, roomInv
       if (requestGeneration !== generation && dialog.open) void refresh();
     }
   }
+  async function openDiscord(start) {
+    if (busy) return;
+    const requestGeneration = generation;
+    setError(''); setBusy(true); status.textContent = 'Opening Discord…';
+    try {
+      await beforeDiscordRedirect?.();
+      if (requestGeneration === generation && dialog.open) await start();
+    } catch (failure) {
+      if (requestGeneration === generation && dialog.open) setError(failure?.message || 'Could not open Discord.');
+    } finally {
+      status.textContent = '';
+      setBusy(false);
+      if (requestGeneration !== generation && dialog.open) void refresh();
+    }
+  }
   function signedOut() {
     content.replaceChildren();
     const tabs = element(doc, 'div', 'friends-auth-tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Account access');
@@ -109,6 +124,13 @@ export function setupFriends({ dialog, openButton, api, onSessionChange, roomInv
       }, (session) => registering && !session ? 'Check your email for a confirmation link.' : 'Signed in.');
     });
     content.append(auth);
+    if (!registering) {
+      const discord = button('Sign in with Discord', () => void openDiscord(api.signInWithDiscord), 'button');
+      const consent = element(doc, 'p', 'field-help', 'By signing in with Discord, you agree to the Tablewild Terms of Service.');
+      consent.id = 'friends-discord-terms';
+      discord.setAttribute('aria-describedby', consent.id);
+      auth.append(discord, consent);
+    }
   }
   function openRoomInvite(row, friend) {
     const room = roomInvites.room();
@@ -184,6 +206,8 @@ export function setupFriends({ dialog, openButton, api, onSessionChange, roomInv
     const identity = element(doc, 'div', 'friends-account-summary');
     identity.append(element(doc, 'p', 'field-label', 'Signed in as'), element(doc, 'strong', '', data.email || 'Tablewild account'));
     content.append(identity);
+    if (data.discordLinked) identity.append(element(doc, 'p', 'field-help', 'Discord connected'));
+    else content.append(button('Connect Discord', () => void openDiscord(api.connectDiscord)));
     if (roomInvites) roomInvitationList();
     const signOut = button('Sign out', () => void action(async () => {
       await api.signOut();
@@ -248,25 +272,33 @@ export function setupFriends({ dialog, openButton, api, onSessionChange, roomInv
       if (!session) { signedOut(); status.textContent = success; return; }
       const data = await api.friends();
       if (requestGeneration !== generation || !dialog.open) return;
-      renderAccount({ ...data, email: session.email }); status.textContent = success;
+      renderAccount({ ...data, email: session.email, discordLinked: session.discordLinked }); status.textContent = success;
     } catch (failure) {
       if (requestGeneration !== generation || !dialog.open) return;
       setError(failure?.message || 'Could not load account details.');
     }
   }
-  async function refresh() {
+  async function refresh({ success = '', error: returnError = '' } = {}) {
     if (busy) return;
     const requestGeneration = generation;
     setError(''); setBusy(true);
-    try { await load(); }
+    try {
+      await load({ success });
+      if (returnError && requestGeneration === generation && dialog.open) setError(returnError);
+    }
     finally {
       setBusy(false);
       if (requestGeneration !== generation && dialog.open) void refresh();
     }
   }
+  function open(result) {
+    if (!dialog.open) dialog.showModal();
+    generation++;
+    return refresh(result);
+  }
   close.addEventListener('click', () => dialog.close());
-  openButton.addEventListener('click', async () => { if (!dialog.open) dialog.showModal(); generation++; await refresh(); });
+  openButton.addEventListener('click', () => void open());
   dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
   dialog.addEventListener('close', () => { generation++; setError(''); status.textContent = ''; });
-  return { refresh, open: () => openButton.click(), close: () => dialog.close() };
+  return { refresh, open, close: () => dialog.close() };
 }

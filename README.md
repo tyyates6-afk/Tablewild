@@ -73,9 +73,13 @@ Open **Call** in a live room to join voice and video as the GM or a named player
 
 Open **Friends** on the home page or at the table to register, choose a handle, and send or accept friend requests. Share your exact handle to be found. Account sign-in and friendships are independent of live room invites.
 
+Choose **Sign in with Discord** in **Friends** to use your Discord account. If you already have a Tablewild account and use a different email for Discord, sign in to Tablewild first and choose **Connect Discord** to keep your existing handle and friends.
+
 The signup form links to the [Terms of Service](./terms.html) and [Privacy Policy](./privacy.html). The accounts function checks the accepted version and records it with the registration time. Publish the frontend and accounts function together when changing the Terms version.
 
 For hosted friends lists, apply the accounts migration and deploy `tablewild-accounts` alongside the updated `tablewild-live` function. Enable email sign-up in the Supabase project's Auth settings, set the Site URL to the published Tablewild site, and configure email delivery for confirmations.
+
+For Discord login, enable the Discord provider in Supabase Auth and register the Supabase callback URL in Discord. Add the Tablewild site root to the Supabase redirect allowlist and enable manual identity linking for **Connect Discord**. To test against Supabase from `npm start`, also allow `http://127.0.0.1:4173/` as a redirect URL.
 
 ## Campaign helper connection
 

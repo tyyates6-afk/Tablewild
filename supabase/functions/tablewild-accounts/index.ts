@@ -5,6 +5,7 @@ const anonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBL
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '';
 const handlePattern = /^[a-z0-9_]{3,24}$/;
 const uuidPattern = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
+const pkcePattern = /^[A-Za-z0-9_-]{43}$/;
 const bodyLimit = 16 * 1024;
 const headers = {
   'Access-Control-Allow-Origin': '*',
@@ -76,7 +77,10 @@ async function currentUser(request) {
   const token = bearer(request);
   const user = await authFetch('user', { method: 'GET' }, token);
   if (typeof user.id !== 'string' || !uuidPattern.test(user.id) || user.is_anonymous === true) throw new ApiError(401, 'Sign in to continue.');
-  return { id: user.id, email: typeof user.email === 'string' ? user.email : '', token };
+  return { id: user.id, email: typeof user.email === 'string' ? user.email : '', token, discordLinked: hasDiscord(user) };
+}
+function hasDiscord(user) {
+  return Array.isArray(user?.identities) && user.identities.some(identity => identity.provider === 'discord');
 }
 function normalizedSession(data) {
   const session = data?.access_token && data?.refresh_token ? {
@@ -85,6 +89,60 @@ function normalizedSession(data) {
     expiresAt: Number.isFinite(data.expires_at) ? data.expires_at : Math.floor(Date.now() / 1000) + (Number(data.expires_in) || 3600),
     email: String(data.user?.email ?? ''),
   } : null;
+  return { session };
+}
+
+async function startDiscord(request) {
+  const input = await body(request);
+  const linking = request.headers.has('authorization');
+  if (!linking && input.termsVersion !== TERMS_VERSION) {
+    throw new ApiError(428, 'Review and accept the current Tablewild Terms of Service before continuing.');
+  }
+  if (typeof input.challenge !== 'string' || !pkcePattern.test(input.challenge)) {
+    throw new ApiError(400, 'Start Discord sign-in again.');
+  }
+  const redirect = typeof input.redirectTo === 'string' ? URL.parse(input.redirectTo) : null;
+  if (!redirect || redirect.username || redirect.password || redirect.search || redirect.hash
+    || (redirect.protocol !== 'https:' && !(redirect.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(redirect.hostname)))) {
+    throw new ApiError(400, 'The Discord return address is invalid.');
+  }
+  const params = new URLSearchParams({
+    provider: 'discord', redirect_to: redirect.href, code_challenge: input.challenge, code_challenge_method: 's256',
+  });
+  if (!linking) return { url: `${project}/auth/v1/authorize?${params}` };
+
+  const user = await currentUser(request);
+  if (user.discordLinked) throw new ApiError(409, 'Discord is already connected to this account.');
+  params.set('skip_http_redirect', 'true');
+  const { url } = await authFetch(`user/identities/authorize?${params}`, { redirect: 'error' }, user.token);
+  return { url, userId: user.id };
+}
+
+async function exchangeDiscord(request) {
+  const input = await body(request);
+  if (typeof input.code !== 'string' || !uuidPattern.test(input.code)
+    || typeof input.verifier !== 'string' || !pkcePattern.test(input.verifier)) {
+    throw new ApiError(400, 'Start Discord sign-in again.');
+  }
+  const linking = request.headers.has('authorization');
+  if (linking) {
+    const user = await currentUser(request);
+    if (user.id !== input.userId) throw new ApiError(409, 'The account changed. Connect Discord again.');
+  } else if (input.termsVersion !== TERMS_VERSION) {
+    throw new ApiError(428, 'Review and accept the current Tablewild Terms of Service before continuing.');
+  }
+  const data = await authFetch('token?grant_type=pkce', {
+    method: 'POST', body: JSON.stringify({ auth_code: input.code, code_verifier: input.verifier }),
+  });
+  const { session } = normalizedSession(data);
+  if (!session || !hasDiscord(data.user) || (linking && data.user.id !== input.userId)) {
+    throw new ApiError(400, 'Discord did not return the expected account. Start again.');
+  }
+  if (!linking && !data.user.user_metadata?.tablewild_terms?.accepted_at) {
+    await authFetch('user', {
+      method: 'PUT', body: JSON.stringify({ data: { tablewild_terms: { version: TERMS_VERSION, accepted_at: new Date().toISOString() } } }),
+    }, session.accessToken);
+  }
   return { session };
 }
 async function rest(path, init = {}) {
@@ -184,6 +242,8 @@ Deno.serve(async (request) => {
   try {
     requireConfig();
     const action = new URL(request.url).searchParams.get('action') ?? '';
+    if (action === 'discord-start' && request.method === 'POST') return json(await startDiscord(request));
+    if (action === 'discord-exchange' && request.method === 'POST') return json(await exchangeDiscord(request));
     if (action === 'sign-up' && request.method === 'POST') {
       const input = await body(request);
       if (input.termsVersion !== TERMS_VERSION) {
@@ -214,7 +274,7 @@ Deno.serve(async (request) => {
     }
     if (action === 'session' && request.method === 'GET') {
       const user = await currentUser(request);
-      return json({ email: user.email });
+      return json({ email: user.email, discordLinked: user.discordLinked });
     }
     if (action === 'friends' && request.method === 'GET') return json(await listFriends(await currentUser(request)));
     const user = await currentUser(request);

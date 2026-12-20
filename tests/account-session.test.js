@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { EventEmitter, once } from 'node:events';
 import { test } from 'node:test';
+import { TERMS_VERSION } from '../supabase/functions/tablewild-accounts/terms-version.js';
 
 const storageKey = 'tablewild-account-session';
 let moduleId = 0;
@@ -167,4 +169,69 @@ test('explicit sign-out supersedes a pending sign-in', async (context) => {
   assert.equal(await signIn, null);
   assert.equal(await accountApi.accessToken(), null);
   assert.equal(savedSession(), null);
+});
+
+function redirectFixture(context, initialUrl) {
+  let currentUrl = initialUrl;
+  let destination;
+  const globals = {
+    location: { get href() { return currentUrl; }, assign: (url) => { destination = url; } },
+    history: { state: null, replaceState: (state, title, url) => { currentUrl = url; } },
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    context.after(() => {
+      if (original) Object.defineProperty(globalThis, key, original);
+      else delete globalThis[key];
+    });
+  }
+  return { arrive: (url) => { currentUrl = url; }, destination: () => destination, currentUrl: () => currentUrl };
+}
+
+test('Discord exchanges the tab’s verifier and restores a room invite before the session arrives', async (context) => {
+  const { accountApi, nextRequest, savedSession } = await accountFixture(context);
+  const site = 'https://example.test/Tablewild/';
+  const invite = `${site}?mode=player&room=fake-room#key=fake-key`;
+  const browser = redirectFixture(context, invite);
+  const launch = accountApi.signInWithDiscord();
+  const start = await nextRequest('discord-start');
+  assert.equal(start.body.redirectTo, site);
+  assert.equal(start.body.termsVersion, TERMS_VERSION);
+  assert.equal(start.authorization, undefined);
+  const authorize = 'https://ulmohuyglnwvyrwktqfz.supabase.co/auth/v1/authorize?provider=discord';
+  start.reply({ url: authorize });
+  await launch;
+  assert.equal(browser.destination(), authorize);
+
+  browser.arrive(`${site}?code=fixture-code`);
+  const returning = accountApi.completeDiscord();
+  assert.equal(browser.currentUrl(), invite);
+  const exchange = await nextRequest('discord-exchange');
+  assert.equal(createHash('sha256').update(exchange.body.verifier).digest('base64url'), start.body.challenge);
+  assert.equal(exchange.body.code, 'fixture-code');
+  const session = sessionFor('discord');
+  exchange.reply({ session });
+  assert.deepEqual(await returning, { success: 'Signed in with Discord.' });
+  assert.deepEqual(savedSession(), session);
+  assert.equal(await accountApi.completeDiscord(), null);
+});
+
+test('a canceled Discord connection restores the original page and keeps the current account', async (context) => {
+  const session = sessionFor('email');
+  const { accountApi, nextRequest, savedSession, requestCount } = await accountFixture(context, session);
+  const site = 'https://example.test/Tablewild/';
+  const campaign = `${site}?mode=gm&campaign=example`;
+  const browser = redirectFixture(context, campaign);
+  const launch = accountApi.connectDiscord();
+  const start = await nextRequest('discord-start');
+  assert.equal(start.authorization, `Bearer ${session.accessToken}`);
+  start.reply({ url: 'https://discord.com/api/oauth2/authorize', userId: 'fixture-user' });
+  await launch;
+
+  browser.arrive(`${site}#error=access_denied&error_description=Canceled`);
+  assert.match((await accountApi.completeDiscord()).error, /Try again/);
+  assert.equal(browser.currentUrl(), campaign);
+  assert.deepEqual(savedSession(), session);
+  assert.equal(requestCount('discord-exchange'), 0);
 });

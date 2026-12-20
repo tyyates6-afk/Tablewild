@@ -1,7 +1,9 @@
 import { TERMS_VERSION } from '../supabase/functions/tablewild-accounts/terms-version.js';
 
-const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-accounts';
+const project = 'https://ulmohuyglnwvyrwktqfz.supabase.co';
+const endpoint = `${project}/functions/v1/tablewild-accounts`;
 const sessionKey = 'tablewild-account-session';
+const discordAttemptKey = 'tablewild-discord-attempt';
 let cachedSession;
 let refreshInProgress = null;
 let accountVersion = 0;
@@ -93,10 +95,85 @@ async function activeSession() {
 
 async function authenticate(action, credentials) {
   const attempt = ++authAttempt;
+  clearDiscordAttempt();
   const { session } = await request(action, credentials);
   if (attempt !== authAttempt) return null;
   replaceSession(session ?? null);
   return session ? { email: session.email } : null;
+}
+
+function clearDiscordAttempt() {
+  try { sessionStorage.removeItem(discordAttemptKey); } catch {}
+}
+
+function base64url(bytes) {
+  return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+}
+
+async function startDiscord(link) {
+  const attempt = ++authAttempt;
+  const context = link ? await activeSession() : null;
+  if (link && !context) throw new Error('Sign in to your Tablewild account before connecting Discord.');
+  if (!globalThis.crypto?.subtle) throw new Error('Discord sign-in requires a secure connection.');
+  const returnTo = new URL(location.href);
+  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  const termsVersion = link ? null : TERMS_VERSION;
+  const { url, userId } = await request('discord-start', {
+    challenge: base64url(new Uint8Array(digest)),
+    redirectTo: new URL('./', returnTo).href,
+    termsVersion,
+  }, context?.session);
+  if (attempt !== authAttempt) throw new Error('The account changed. Try again.');
+  const authorize = new URL(url);
+  if (authorize.origin !== (link ? 'https://discord.com' : project) || (link && !userId)) {
+    throw new Error('Could not open Discord. Try again.');
+  }
+  try {
+    sessionStorage.setItem(discordAttemptKey, JSON.stringify({ verifier, returnTo: returnTo.href, termsVersion, userId }));
+  } catch {
+    throw new Error('Allow browser session storage to sign in with Discord.');
+  }
+  location.assign(authorize.href);
+}
+
+async function completeDiscord() {
+  const callback = new URL(location.href);
+  const code = callback.searchParams.get('code');
+  const fragment = new URLSearchParams(callback.hash.slice(1));
+  const failed = callback.searchParams.has('error') || fragment.has('error');
+  let pending;
+  try { pending = JSON.parse(sessionStorage.getItem(discordAttemptKey) ?? 'null'); } catch {}
+  if (!code && !(pending && (failed || fragment.has('access_token')))) return null;
+
+  clearDiscordAttempt();
+  for (const key of ['code', 'error', 'error_code', 'error_description']) callback.searchParams.delete(key);
+  if (fragment.has('error') || fragment.has('access_token')) callback.hash = '';
+  try {
+    const original = new URL(pending?.returnTo);
+    if (original.origin === callback.origin && new URL('./', original).href === new URL('./', callback).href) {
+      callback.href = original.href;
+    }
+  } catch {}
+  history.replaceState(history.state, '', callback.href);
+
+  if (failed) return { error: 'Discord authorization could not be completed. Try again.' };
+  if (!code || !pending?.verifier) return { error: 'Start Discord sign-in again in this tab.' };
+  const attempt = ++authAttempt;
+  try {
+    const context = pending.userId ? await activeSession() : null;
+    if (pending.userId && !context) throw new Error('Sign in to your Tablewild account and connect Discord again.');
+    if (attempt !== authAttempt) return null;
+    const { session } = await request('discord-exchange', {
+      code, verifier: pending.verifier, termsVersion: pending.termsVersion, userId: pending.userId,
+    }, context?.session);
+    if (attempt !== authAttempt) return null;
+    if (!session) throw new Error('Could not complete Discord sign-in. Try again.');
+    replaceSession(session);
+    return { success: pending.userId ? 'Discord connected.' : 'Signed in with Discord.' };
+  } catch (error) {
+    return attempt === authAttempt ? { error: error.message } : null;
+  }
 }
 
 async function authorized(action, body) {
@@ -131,6 +208,9 @@ export const accountApi = {
     }
   },
   signIn: (email, password) => authenticate('sign-in', { email, password }),
+  signInWithDiscord: () => startDiscord(false),
+  connectDiscord: () => startDiscord(true),
+  completeDiscord,
   async signUp(email, password, acceptedTerms) {
     if (acceptedTerms !== true) throw new Error('Accept the Terms of Service to create an account.');
     return authenticate('sign-up', { email, password, termsVersion: TERMS_VERSION });
@@ -138,6 +218,7 @@ export const accountApi = {
   async signOut() {
     const session = readSession();
     authAttempt++;
+    clearDiscordAttempt();
     replaceSession(null);
     if (session) await request('sign-out', {}, session).catch(() => {});
   },
