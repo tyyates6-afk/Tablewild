@@ -129,3 +129,44 @@ li b { color: var(--accent); font-size: .85rem }
   li { font-size: .88rem; padding: 6px 10px }
   .invite { width: 100% }
 }
+
+.acting { border-color: #ffce80; background: #40323c }
+#center .last { font-size: .9rem; color: #d2e7e2; overflow-wrap: anywhere }
+.piles,.palette,.bets,.poker-row,.showdown { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: center }
+.Rose { --hue: #ff91ac }
+.Tide { --hue: #89caff }
+.Mint { --hue: #76e7bc }
+.Gold { --hue: #ffcf66 }
+.Iris { --hue: #caa6ff }
+.wild { --hue: linear-gradient(145deg,#ffaac0,#fee693,#8cebd4,#c8adff) }
+.prism,.palette button {
+  border-radius: 14px; background: var(--hue); color: #201a29; border: 2px solid #fff8;
+  font-weight: 700; box-shadow: inset 0 0 0 4px #22173415,0 4px 8px #100c1959;
+}
+.prism { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 4px; justify-content: space-between }
+.prism strong { font-size: clamp(1.2rem,4vw,1.7rem); letter-spacing: -.04em }
+.prism small { color: inherit; font-weight: 600 }
+.prism:enabled:hover,.palette [aria-pressed=true] { outline: 3px solid white }
+.prism:disabled { opacity: .58 }
+.piles .prism { width: min(41%,135px); min-height: 140px }
+#room[data-game=relay] #cards { grid-template-columns: repeat(auto-fit,minmax(min(28%,130px),1fr)) }
+#play-card > button:last-child { width: 100%; margin-top: 14px }
+.poker-row { flex-wrap: nowrap; gap: clamp(4px,1vw,10px); margin: 12px auto }
+.poker-card {
+  width: clamp(38px,13vw,78px); aspect-ratio: .72; background: #fffaf1; color: #1b1821;
+  font-size: clamp(1.1rem,5vw,1.8rem); border-radius: 8px; line-height: 1;
+  display: grid; place-content: center; gap: 4px; box-shadow: 0 4px 8px #091e1d77;
+}
+.poker-card.red { color: #bd1938 }
+.poker-card.empty { background: #132d2a55; border: 2px dashed #d4f6eb40; box-shadow: none }
+.poker-card span { font-size: 1.15em }
+.showdown > div { padding: 10px; border-radius: 12px; background: #0e29276e; overflow-wrap: anywhere }
+.showdown .poker-card { width: 42px; font-size: 1.1rem }
+.bets input { width: 6rem; margin: 0 }
+@media (max-width:560px) {
+  .bets { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100% }
+  .bets input { width: 100%; min-width: 0 }
+  .bets button:last-child:nth-child(5) { grid-column: 1 / -1 }
+  #room[data-game=relay] #cards { gap: 8px }
+  .prism small { font-size: .75rem }
+}

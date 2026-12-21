@@ -1,5 +1,6 @@
-import { games, capacity, goal } from '../supabase/functions/tablewild-tabletop/catalog.js';
+import { games, capacity } from '../supabase/functions/tablewild-tabletop/catalog.js';
 import { send } from './tabletop-api.js';
+import { renderGame, seatDetails } from './tabletop-games.js';
 
 const $ = id => document.getElementById(id);
 const game = id => games.find(g => g.id === id);
@@ -35,7 +36,7 @@ function mode(join) {
 function describe() {
   const spec = game($('game').value);
   $('rules').textContent = spec.rules;
-  $('limits').textContent = spec.min + '–' + capacity + ' players · First to ' + goal + ' points · Original playtest deck';
+  $('limits').textContent = spec.min + '–' + capacity + ' players · ' + spec.format;
 }
 
 for (const { id, title } of games) {
@@ -58,6 +59,7 @@ function lobby() {
   selected = [];
   clearTimeout(timer);
   $('settings').close();
+  $('play-card').close();
   $('entry').hidden = $('home').hidden = false;
   $('room').hidden = $('tools').hidden = true;
   for (const id of ['cards', 'answers', 'players', 'center', 'seats', 'status', 'hint']) $(id).replaceChildren();
@@ -87,6 +89,7 @@ async function request(action, poll = false) {
       $('room').hidden = $('tools').hidden = false;
     }
     const newTurn = room?.match?.turn !== data.match?.turn;
+    if (newTurn) $('play-card').close();
     const showTable = newTurn || data.match?.phase !== room?.match?.phase || action.type === 'play';
     if (newTurn || data.match?.played) selected = [];
     const changed = JSON.stringify(data) !== JSON.stringify(room);
@@ -121,20 +124,22 @@ function render() {
   if (me !== host) $('settings').close();
   $('claim').hidden = !room.canClaim || me === host;
   $('title').textContent = spec.title;
-  $('round').textContent = (match ? 'Round ' + match.round : 'Room lobby') + ' · First to ' + goal;
+  $('room').dataset.game = room.game;
+  const unit = room.game === 'holdem' ? 'Hand ' : 'Round ';
+  $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + spec.format;
   $('room-code').textContent = room.code;
   $('players').replaceChildren(...players.map(p => {
     const item = node('li', p.name + (me === p.id ? ' (you)' : ''));
     if (host === p.id) item.append(node('small', 'Host'));
     if (match?.judge === p.id) item.append(node('small', 'Judge', 'gold'));
-    if (p.waiting) item.append(node('small', 'Next deal'));
-    if (match) item.append(node('b', p.score + ' pt'));
+    if (match) seatDetails(room, p, item, node);
     return item;
   }));
   $('start').hidden = !waiting || me !== host;
   $('start').disabled = missing > 0;
   $('start').textContent = match ? 'Play again' : 'Start game';
   $('hand').hidden = true;
+  $('submit').hidden = true;
   $('cards').replaceChildren();
   $('answers').replaceChildren();
   if (!match) {
@@ -143,6 +148,8 @@ function render() {
       : me === host ? 'Ready to deal' : 'Waiting for the host to start';
     return;
   }
+
+  if (room.game !== 'blanks') return renderGame(room, { $, node, request, player });
 
   const judging = match.judge === me;
   const canPick = match.phase === 'judge' && judging;
@@ -235,6 +242,8 @@ $('manage').onclick = () => {
 };
 $('close').onclick = () => $('settings').close();
 $('change').onchange = () => {
+  const spec = game($('change').value);
+  $('change-info').textContent = spec.min + '–' + capacity + ' players · ' + spec.rules;
   $('switch').textContent = room.game === $('change').value ? 'Return to lobby' : 'Change game';
   $('switch').disabled = room.game === $('change').value && !room.match;
 };

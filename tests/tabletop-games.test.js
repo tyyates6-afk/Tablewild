@@ -1,0 +1,163 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRoom, updateRoom, viewRoom } from '../supabase/functions/tablewild-tabletop/room.js';
+import { bestHand, compare, settle } from '../supabase/functions/tablewild-tabletop/poker-hands.js';
+import { holdem } from '../supabase/functions/tablewild-tabletop/holdem.js';
+import { games } from '../supabase/functions/tablewild-tabletop/catalog.js';
+
+function table(game, n = 3) {
+  const room = createRoom('p0', { game, name: 'Player 0' }, 0);
+  for (let i = 1; i < n; i++) updateRoom(room, 'p' + i, { type: 'join', name: 'Player ' + i }, 0);
+  updateRoom(room, 'p0', { type: 'start', selection: room.selection }, 0);
+  return room;
+}
+
+function act(room, type, data = {}) {
+  const { turn, actor } = room.match;
+  const seat = room.players.find(p => p.id === actor);
+  updateRoom(room, seat.identity, { turn, type, ...data }, 100);
+}
+const sum = o => Object.values(o).reduce((a,b) => a + b, 0);
+
+test('all three games use the same seats and invalidate earlier actions', () => {
+  assert.equal(games[0].title, 'Cards Against People');
+  const room = table('blanks');
+  const seats = structuredClone(room.players);
+  for (const game of ['holdem', 'relay', 'blanks']) {
+    const turn = room.match.turn;
+    const action = { type: 'switch', game, selection: room.selection };
+    assert.throws(() => updateRoom(room, 'p1', action, 0));
+    updateRoom(room, 'p0', action, 0);
+    assert.equal(room.match, null);
+    updateRoom(room, 'p0', { type: 'start', selection: room.selection }, 0);
+    assert.deepEqual(room.players, seats);
+    assert.equal(room.match.hands[seats[0].id].length, games.find(g => g.id === game).hand);
+    assert.throws(() => updateRoom(room, 'p0', { type: 'play', turn }, 0));
+  }
+});
+
+test('Prism Relay protects hands, rejects illegal moves and completes a match', () => {
+  const room = table('relay', 4);
+  assert.throws(() => updateRoom(room, 'p1', { type: 'draw', turn: room.match.turn }, 0));
+  assert.throws(() => act(room, 'play', { card: -1, pile: 0 }));
+  for (let i = 0; i < 5000; i++) {
+    const m = room.match;
+    const all = [...m.cards.stock, ...m.cards.discard, ...Object.values(m.hands).flat(), ...m.piles.map(p => p.card)];
+    assert.equal(all.length, 116);
+    assert.equal(new Set(all).size, 116);
+    if (m.phase === 'finished') {
+      assert.equal(m.scores[m.winner], 3);
+      return;
+    }
+    if (m.phase === 'result') {
+      updateRoom(room, 'p0', { type: 'sync' }, m.advanceAt);
+      continue;
+    }
+    const { identity } = room.players.find(p => p.id === m.actor);
+    const v = viewRoom(room, identity, 0).match;
+    assert.ok(!v.hands && !v.cards);
+    assert.equal(v.hand.length, v.counts[v.actor]);
+    const card = v.hand.find(c => c.targets.length);
+    if (!card) act(room, 'draw');
+    else {
+      assert.throws(() => act(room, 'draw'));
+      const data = { card: card.card, pile: card.targets[0], color: 'Iris' };
+      if (!card.color) assert.throws(() => act(room, 'play', { ...data, color: 'fake' }));
+      act(room, 'play', data);
+      assert.equal(m.piles[data.pile].color, card.color ?? 'Iris');
+    }
+  }
+  assert.fail('Match did not complete');
+});
+
+test('best five of seven handles wheel, full houses, flush kickers and playing the board', () => {
+  const hand = text => bestHand(text.split(' ').map(c => '23456789TJQKA'.indexOf(c[0]) + 13 * 'cdhs'.indexOf(c[1]))).score;
+  assert.deepEqual(hand('Ac 2h 3s 4d 5c 3c 5d'), [4,5]);
+  assert.deepEqual(hand('Ac Ah Ad Ks Kc Kd 4d'), [6,14,13]);
+  assert.deepEqual(hand('7d 7h 7s 7c Kd 3s 3h'), [7,7,13]);
+  assert.deepEqual(hand('Ac 2c 3c 4c 5c Ah Ad'), [8,5]);
+  assert.deepEqual(hand('Ad Ah 3s 4s 5s 3d 5c'), [2,14,5,4]);
+  assert.equal(compare(hand('Tc Jc Qc Kc Ac 9d 9c'), hand('Tc Jc Qc Kc Ac Ad As')), 0);
+  assert.ok(compare(hand('Ac Kc 9c 8c 4c 2h 2d'), hand('Ac Kc 9c 8c 3c 2h 2d')) > 0);
+});
+
+test('folded chips, distinct side pots, odd splits and uncalled bets', () => {
+  assert.deepEqual(settle(['a','b','c','d'], { a: 5, b: 10, c: 16, d: 10 },
+    { a: { score: [8] }, b: { score: [4] }, c: { score: [4] } }), [
+    { id: 'a', chips: 20 }, { id: 'b', chips: 8 }, { id: 'c', chips: 7 }, { id: 'c', chips: 6, refund: true },
+  ]);
+});
+
+test('heads up blinds, four betting streets, showdown and rotating button', () => {
+  const room = table('holdem', 2);
+  const [a,b] = room.players.map(p => p.id);
+  const m = room.match;
+  assert.equal(m.dealer, a);
+  assert.equal(m.actor, a);
+  assert.equal(m.bets[a], 5);
+  assert.equal(m.bets[b], 10);
+  assert.throws(() => act(room, 'raise', { to: 19 }));
+  assert.throws(() => act(room, 'raise', { to: 1001 }));
+  assert.throws(() => act(room, 'raise', { to: 45.5 }));
+  act(room, 'raise', { to: 35 });
+  assert.equal(viewRoom(room, 'p1', 0).match.options.min, 60);
+  act(room, 'call');
+  for (const n of [3,4,5]) {
+    assert.equal(m.actor,b);
+    assert.equal(m.board.length,n);
+    act(room, 'call');
+    act(room, 'call');
+  }
+  assert.equal(m.phase,'result');
+  assert.equal(sum(m.scores), 2000);
+  assert.equal(sum(m.payouts), 70);
+  assert.equal(Object.keys(m.reveals).length, 2);
+  updateRoom(room, 'p0', { type: 'sync' }, m.advanceAt);
+  assert.equal(m.dealer,b);
+  assert.equal(m.actor,b);
+  act(room, 'fold');
+  assert.deepEqual(m.reveals, {});
+  assert.equal(sum(m.scores), 2000);
+});
+
+test('short all-in does not reopen raises, private cards stay hidden and runout conserves chips', () => {
+  const room = table('holdem');
+  const [a,b,c] = room.players.map(p => p.id);
+  const m = room.match;
+  m.scores = { [a]: 250, [b]: 100, [c]: 30 };
+  m.dealer = c;
+  holdem.next(m, room.players);
+  act(room, 'raise', { to: 25 });
+  act(room, 'call');
+  act(room, 'raise', { to: 30 });
+  assert.equal(viewRoom(room, 'p0', 0).match.options.raise, false);
+  assert.throws(() => act(room, 'raise', { to: 50 }));
+  act(room, 'call');
+  act(room, 'call');
+  act(room, 'raise', { to: 70 });
+  const v = viewRoom(room, 'p0', 0).match;
+  assert.ok(!v.hands && !v.cards && v.hand.length === 2);
+  assert.deepEqual(v.reveals, {});
+  act(room, 'call');
+  assert.equal(m.board.length, 5);
+  assert.equal(sum(m.payouts), 230);
+  assert.equal(sum(m.scores), 380);
+});
+
+test('folding hides cards at showdown, leaving refunds outstanding bets and late seats join next hand', () => {
+  const room = table('holdem');
+  const m = room.match;
+  const folded = m.actor;
+  act(room, 'fold');
+  updateRoom(room, 'late', { type: 'join', name: 'Late' }, 1);
+  assert.deepEqual(viewRoom(room,'late',1).match.hand, []);
+  while (m.phase === 'play') act(room, 'call');
+  assert.equal(Object.keys(m.reveals).length, 2);
+  assert.ok(!m.reveals[folded]);
+  updateRoom(room, 'late', { type: 'sync' }, m.advanceAt);
+  assert.equal(viewRoom(room,'late',1).match.hand.length, 2);
+  const before = sum(m.scores) + sum(m.paid);
+  act(room, 'raise', { to: 400 });
+  updateRoom(room, 'late', { type: 'leave' }, 100);
+  assert.equal(sum(room.match.scores) + sum(room.match.paid), before - 1000);
+});

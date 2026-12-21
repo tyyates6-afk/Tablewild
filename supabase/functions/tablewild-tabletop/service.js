@@ -1,5 +1,5 @@
 import { createRoom, updateRoom, viewRoom } from './room.js';
-import { requireMove } from './games.js';
+import { requireMove } from './validation.js';
 
 const headers = {
   'Access-Control-Allow-Origin': '*',

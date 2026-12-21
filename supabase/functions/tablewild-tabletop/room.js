@@ -1,5 +1,6 @@
 import { games, capacity } from './catalog.js';
-import { start, nextRound, move, requireMove, viewMatch } from './games.js';
+import { start, nextRound, move, viewMatch } from './games.js';
+import { requireMove } from './validation.js';
 
 function selectGame(room, game) {
   requireMove(games.some(g => g.id === game), 'Select a game.');
@@ -36,8 +37,7 @@ function removePlayer(room, id, now) {
     return;
   }
   // Void an interrupted round, keeping earned points and dealing fresh hands.
-  start(room, match.round + 1);
-  for (const p of room.players) room.match.scores[p.id] = match.scores[p.id] ?? 0;
+  start(room, match.round + 1, match);
 }
 
 export function updateRoom(room, identity, action, now) {
@@ -54,7 +54,7 @@ export function updateRoom(room, identity, action, now) {
     changed = true;
   }
   if (room.match?.advanceAt && now >= room.match.advanceAt) {
-    nextRound(room);
+    nextRound(room, now);
     changed = true;
   }
   switch (action.type) {
@@ -94,6 +94,7 @@ export function viewRoom(room, identity, now) {
     canClaim: now - room.hostSeen > 120000,
     players: room.players.map(({ id, name }) => ({
       id, name, score: room.match?.scores[id] ?? 0, waiting: !!room.match && !room.match.hands[id],
+      out: room.game === 'holdem' && room.match?.scores[id] === 0 && !room.match.hands[id],
     })),
     match: viewMatch(room, me.id),
   };

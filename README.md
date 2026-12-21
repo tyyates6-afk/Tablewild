@@ -12,11 +12,15 @@ To install Tablewild, open the hosted HTTPS site and choose **Install app** on t
 
 Choose **Tabletop Mode** on the home page. Create a room and share its 10-character code or invite link. On localhost, share the code with friends using a copy of the same frontend. A localhost link only works on your own device. Guests can reload in the same tab to recover their seat. Signed-in players can rejoin with their account.
 
-**Fill the Blank** is the working title for the first game. It uses original playtest cards. With 3–8 players, the host can start the deal. Everyone except the judge submits one or two cards in order. After the last submission the judge chooses from shuffled answers. The winner earns a point and the next judge gets a new prompt automatically. First to five wins.
+**Cards Against People** uses original playtest cards. With 3–8 players, the host can start the deal. Everyone except the judge submits one or two cards in order. After the last submission the judge chooses from shuffled answers. The winner earns a point and the next judge gets a new prompt automatically. First to five wins.
+
+**Prism Relay** seats 2–8. Match a color or symbol on either pile. A Prism sets a new color, Flip reverses direction, Leap skips a player and Surge gives the next player two cards. If stuck, draw once to end your turn. Empty your hand to win a round. Win three rounds to finish.
+
+**Texas Hold’em** seats 2–8 with 1,000 play chips each and 5/10 blinds. Bet amounts are street totals. Short stacks can go all-in for less than a full raise. The table handles side pots, ties and automatic showdowns. Folded cards stay private. The last stack wins. If an active player leaves, the interrupted hand is canceled and the remaining players get their bets back.
 
 Use **Manage table** to return everyone to the game selector or remove a disconnected player. New players join on the next deal. Leaving transfers hosting to the next seat. If the host disconnects, a player can claim the role after two minutes. Empty rooms close immediately. Inactive rooms expire after 24 hours.
 
-The standalone page uses the `tablewild-tabletop` Edge Function and its own migration. Only the function reads the complete room. The shared `catalog.js` contains game descriptions, `room.js` handles membership, `games.js` manages rounds and player views, and `deck.js` handles draws and recycling. Run `node --test tests/tabletop.test.js` to exercise them without a network connection.
+The standalone page uses the `tablewild-tabletop` Edge Function and its own migration. Only the function reads the complete room. The shared `catalog.js` contains game descriptions, `room.js` handles membership, and `games.js` dispatches actions to `blanks.js`, `relay.js` and `holdem.js`. Each game provides its own player view and uses `deck.js` for card draws. Run `node --test tests/tabletop.test.js tests/tabletop-games.test.js` to exercise them without a network connection.
 
 ## Use the table
 

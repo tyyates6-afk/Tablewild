@@ -10,6 +10,7 @@ const files = {
   '/tabletop.html': ['tabletop.html', 'text/html; charset=utf-8'],
   '/src/tabletop.css': ['src/tabletop.css', 'text/css; charset=utf-8'],
   '/src/tabletop.js': ['src/tabletop.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-games.js': ['src/tabletop-games.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop-api.js': ['src/tabletop-api.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-tabletop/catalog.js': ['supabase/functions/tablewild-tabletop/catalog.js', 'text/javascript; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
