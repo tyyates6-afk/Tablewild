@@ -1,0 +1,181 @@
+import { shuffled } from './deck.js';
+import { requireMove } from './validation.js';
+
+const districts = ['Harbor', 'Gardens', 'Arts', 'Works'];
+const names = ['Ferry', 'Orchard', 'Theater', 'Foundry', 'Marina', 'Nursery',
+  'Gallery', 'Mill', 'Quay', 'Florist', 'Studio', 'Forge'];
+
+function value(lot) { return lot.price + lot.level * 25; }
+function rent(m, lot) {
+  const partners = m.lots.filter(p => p.owner === lot.owner && p.district === lot.district).length - 1;
+  return 12 + lot.level * 12 + partners * 8;
+}
+function wealth(m, id) {
+  return m.scores[id] + m.lots.filter(p => p.owner === id).reduce((n,p) => n + value(p), 0);
+}
+
+function begin(m, id) {
+  m.actor = id;
+  m.scores[id] += 25;
+  m.routes = shuffled([1,2,3,4]).slice(0,2).sort();
+  m.stage = 'route';
+  m.turn = crypto.randomUUID();
+  m.advanceAt = null;
+  m.bids = {};
+  m.offer = null;
+}
+
+function endTurn(m) {
+  m.advanceAt = null;
+  m.offer = null;
+  m.bids = {};
+  m.turn = crypto.randomUUID();
+  const next = (m.order.indexOf(m.actor) + 1) % m.order.length;
+  if (!next && m.round >= 8) {
+    m.phase = 'finished';
+    m.stage = 'final';
+    m.actor = null;
+    const best = Math.max(...m.order.map(id => wealth(m, id)));
+    m.winners = m.order.filter(id => wealth(m, id) === best);
+    return;
+  }
+  if (!next) m.round++;
+  begin(m, m.order[next]);
+}
+
+function start(room) {
+  const order = room.players.map(p => p.id);
+  const m = room.match = {
+    round: 1, order, phase: 'play', winners: [], last: null,
+    positions: {}, hands: {}, scores: {},
+    lots: names.map((name,i) => ({
+      name, district: districts[i % 4], price: 55 + (i * 7 % 5) * 10, owner: null, level: 0,
+    })),
+  };
+  for (const [i,id] of order.entries()) {
+    m.positions[id] = Math.floor(i * names.length / order.length);
+    m.scores[id] = 180;
+    m.hands[id] = []; // Active seats, distinct from players watching until the next game.
+  }
+  begin(m, order[0]);
+}
+
+function resolve(m) {
+  const lot = m.lots[m.positions[m.actor]];
+  if (m.stage === 'auction') {
+    // The traveler wins tied bids, followed by seats in clockwise order.
+    const index = m.order.indexOf(m.actor);
+    const order = m.order.slice(index).concat(m.order.slice(0,index));
+    const high = Math.max(0,...Object.values(m.bids));
+    if (high) {
+      const buyer = order.find(id => m.bids[id] === high);
+      lot.owner = buyer;
+      m.scores[buyer] -= high;
+      m.last = { id: buyer, text: 'won ' + lot.name + ' for ' + high };
+    } else m.last = { id: m.actor, text: 'closed the auction without a bid' };
+  } else if (m.stage === 'offer') {
+    m.last = { id: m.actor, text: 'had an offer expire' };
+  }
+  endTurn(m);
+}
+
+function move(m, id, action, now) {
+  requireMove(m.phase === 'play' && m.order.includes(id), 'Wait for the next game.');
+  const { type, amount } = action;
+  const lot = m.lots[m.positions[m.actor]];
+  if (m.stage === 'auction') {
+    requireMove(type === 'bid' && m.bids[id] == null && Number.isInteger(amount)
+      && amount >= 0 && amount <= m.scores[id], 'Submit one bid within your balance.');
+    m.bids[id] = amount;
+    if (Object.keys(m.bids).length === m.order.length) resolve(m);
+    return;
+  }
+  if (m.stage === 'offer') {
+    requireMove(id === lot.owner && ['accept','decline'].includes(type), 'Only the owner can answer.');
+    if (type === 'accept') {
+      m.scores[id] += m.offer;
+      m.scores[m.actor] -= m.offer;
+      lot.owner = m.actor;
+      m.last = { id: m.actor, text: 'took over ' + lot.name + ' for ' + m.offer };
+    } else m.last = { id, text: 'declined the offer for ' + lot.name };
+    return endTurn(m);
+  }
+  requireMove(id === m.actor, 'Wait for your turn.');
+  if (m.stage === 'route') {
+    requireMove(type === 'travel' && m.routes.includes(action.steps), 'Choose an available route.');
+    const index = m.positions[id] = (m.positions[id] + action.steps) % m.lots.length;
+    const target = m.lots[index];
+    m.last = { id, text: 'visited ' + target.name };
+    if (!target.owner) m.stage = 'sale';
+    else if (target.owner === id) m.stage = 'develop';
+    else {
+      const fee = Math.min(m.scores[id], rent(m, target));
+      m.scores[id] -= fee;
+      m.scores[target.owner] += fee;
+      m.last = { id, text: 'paid ' + fee + ' rent at ' + target.name };
+      m.stage = 'visit';
+    }
+    m.turn = crypto.randomUUID();
+    return;
+  }
+  if (m.stage === 'sale' && type === 'auction') {
+    m.stage = 'auction';
+    m.turn = crypto.randomUUID();
+    m.advanceAt = now + 20000;
+    return;
+  }
+  if (m.stage === 'visit' && type === 'offer') {
+    requireMove(Number.isInteger(amount) && amount > 0 && amount <= m.scores[id], 'Offer a whole amount within your balance.');
+    m.offer = amount;
+    m.stage = 'offer';
+    m.turn = crypto.randomUUID();
+    m.advanceAt = now + 25000;
+    return;
+  }
+  if (m.stage === 'sale' && type === 'buy' && m.scores[id] >= lot.price) {
+    lot.owner = id;
+    m.scores[id] -= lot.price;
+    m.last = { id, text: 'bought ' + lot.name + ' for ' + lot.price };
+  } else if (m.stage === 'develop' && type === 'upgrade' && m.scores[id] >= 35 && lot.level < 2) {
+    lot.level++;
+    m.scores[id] -= 35;
+    m.last = { id, text: 'upgraded ' + lot.name };
+  } else requireMove(type === 'end' && m.stage !== 'sale', 'Choose an available action.');
+  endTurn(m);
+}
+
+function leave(m, id) {
+  const i = m.order.indexOf(id);
+  const owner = m.lots[m.positions[m.actor]].owner;
+  for (const lot of m.lots) {
+    if (lot.owner === id) Object.assign(lot, { owner: null, level: 0 });
+  }
+  delete m.hands[id];
+  delete m.positions[id];
+  delete m.scores[id];
+  delete m.bids[id];
+  if (m.last?.id === id) m.last = null;
+  if (m.actor === id) {
+    m.order.splice(i, 1);
+    if (i === m.order.length) {
+      m.actor = m.order.at(-1);
+      endTurn(m);
+    } else begin(m, m.order[i]);
+  } else {
+    m.order.splice(i, 1);
+    if (owner === id && ['visit', 'offer'].includes(m.stage)) endTurn(m);
+    else if (m.stage === 'auction' && Object.keys(m.bids).length === m.order.length) resolve(m);
+  }
+}
+
+function view(m, id) {
+  const { round, phase, turn, stage, actor, positions, routes, last, offer, advanceAt, winners, order } = m;
+  return {
+    round, phase, turn, stage, actor, positions, routes, last, offer, advanceAt, winners, order,
+    lots: m.lots.map(p => ({ ...p, rent: p.owner ? rent(m,p) : 0, value: value(p) })),
+    wealth: Object.fromEntries(order.map(p => [p,wealth(m,p)])),
+    bid: m.bids[id] ?? null, submitted: Object.keys(m.bids).length,
+  };
+}
+
+export const market = { start, move, next: resolve, leave, view, simultaneous: true };

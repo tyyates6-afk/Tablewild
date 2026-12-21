@@ -1,5 +1,5 @@
 import { games, capacity } from './catalog.js';
-import { start, nextRound, move, viewMatch } from './games.js';
+import { start, nextRound, move, viewMatch, handleDeparture } from './games.js';
 import { requireMove } from './validation.js';
 
 function selectGame(room, game) {
@@ -32,12 +32,12 @@ function removePlayer(room, id, now) {
   const match = room.match;
   if (!match?.hands[id]) return;
   const { min } = games.find(g => g.id === room.game);
-  if (room.players.length < min || match.phase === 'finished') {
+  if (room.players.length < min || match.phase === 'finished'
+    || (room.game === 'market' && match.order.length <= min)) {
     selectGame(room, room.game);
     return;
   }
-  // Void an interrupted round, keeping earned points and dealing fresh hands.
-  start(room, match.round + 1, match);
+  handleDeparture(room, id, now);
 }
 
 export function updateRoom(room, identity, action, now) {
@@ -94,7 +94,8 @@ export function viewRoom(room, identity, now) {
     canClaim: now - room.hostSeen > 120000,
     players: room.players.map(({ id, name }) => ({
       id, name, score: room.match?.scores[id] ?? 0, waiting: !!room.match && !room.match.hands[id],
-      out: room.game === 'holdem' && room.match?.scores[id] === 0 && !room.match.hands[id],
+      out: (room.game === 'holdem' && room.match?.scores[id] === 0 && !room.match.hands[id])
+        || (room.game === 'blackjack' && room.match?.scores[id] < 10 && !room.match.hands[id]),
     })),
     match: viewMatch(room, me.id),
   };

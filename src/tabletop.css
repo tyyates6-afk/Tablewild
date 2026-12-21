@@ -170,3 +170,50 @@ li b { color: var(--accent); font-size: .85rem }
   #room[data-game=relay] #cards { gap: 8px }
   .prism small { font-size: .75rem }
 }
+
+.deadline { display: inline-block; min-width: 3em; border-radius: 12px; background: #193632; padding-inline: 8px }
+#center { overflow-wrap: anywhere }
+.twenty-one { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap }
+.twenty-one section { padding: 10px; background: #10282477; border-radius: 16px; max-width: 100% }
+.twenty-one .current { box-shadow: 0 0 0 2px #ffce80 }
+[data-game=blackjack] .poker-row { flex-wrap: wrap }
+[data-game=blackjack] .poker-card.empty,.claim-back {
+  background: repeating-linear-gradient(45deg,#312747 0 3px,#3c3050 3px 6px);
+  border: 2px solid #d6befb;
+}
+.claim-back {
+  width: 104px; margin: 16px auto; padding: 36px 0; border-radius: 10px;
+  font-size: 1.35rem; font-weight: 800; box-shadow: 3px 3px #655184,6px 6px #ccbfde;
+}
+#room[data-game=lier] #cards { grid-template-columns: repeat(auto-fit,minmax(60px,1fr)); gap: 10px }
+.bluff-card { display: flex; padding: 2px; background: transparent; border: 0; justify-content: center }
+.bluff-card .poker-row { margin: 0; width: 100% }
+.bluff-card .poker-card { width: min(100%,84px) }
+.bluff-card[aria-pressed=true] .poker-card { outline: 4px solid #bda0ff; transform: translateY(-5px); background: #ebdfff }
+.bluff-card:disabled { opacity: .85 }
+.market-board {
+  width: min(100%,640px); margin: auto; display: grid; grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: clamp(4px,1vw,10px); font-size: clamp(.72rem,1.8vw,1rem);
+}
+.market-hub { grid-area: 2 / 2 / 4 / 4; background: #112d2977; border: 1px solid #ffffff30; border-radius: 18px;
+  display: grid; align-content: center; padding: 6px; gap: 8px }
+.market-hub strong { font-size: 1.25em; color: #ffda9b }
+.market-hub span { font-size: 1.1em }
+.Harbor { --district: #8cd5f7 }
+.Gardens { --district: #a9dd93 }
+.Arts { --district: #e5b7fa }
+.Works { --district: #fab08b }
+.lot { display: grid; border-radius: 9px; color: #232130; background: #faf5e9; overflow: hidden; line-height: 1.35 }
+.lot small { background: var(--district); color: #232130; padding: 3px 0; font-weight: 700 }
+.lot strong { margin-top: 4px }
+.lot b { color: #6c4196; min-height: 1.5em; letter-spacing: -.01em }
+.lot.occupied { outline: 2px solid #fff; background: #ded2f2 }
+.lot.destination { outline: 3px solid #ffc751 }
+[data-game=market] #answers input { width: 6em; margin: 0 }
+@media(max-width:560px) {
+  [data-game=market] .felt { padding-inline: 8px; border-radius: 22px }
+  .market-board { gap: 6px; font-size: clamp(.64rem,2.9vw,.85rem) }
+  .lot span { font-size: 1.05em }
+  [data-game=lier] .hand-bar > div { flex: 1 1 110px }
+  #room[data-game=lier] #cards { grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px }
+}

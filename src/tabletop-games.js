@@ -1,9 +1,22 @@
 import { colors } from '../supabase/functions/tablewild-tabletop/catalog.js';
+import { blackjack, lier, market } from './tabletop-more.js';
 
 export function seatDetails({ match: m, game }, p, item, node) {
   if (m.actor === p.id) item.classList.add('acting');
   if (p.waiting) {
-    item.append(node('small', p.out ? 'Out' : 'Next deal'));
+    item.append(node('small', p.out ? 'Out' : ['market','lier'].includes(game) ? 'Next game' : 'Next deal'));
+    return;
+  }
+  if (game === 'lier') return item.append(node('b', m.counts[p.id] + (m.counts[p.id] === 1 ? ' card' : ' cards')));
+  if (game === 'blackjack') {
+    item.append(node('b', p.score + ' chips'));
+    const net = m.results[p.id];
+    if (net != null) item.append(node('small', net > 0 ? '+' + net : String(net), 'gold'));
+    return;
+  }
+  if (game === 'market') {
+    item.prepend(node('b', '#' + (m.order.indexOf(p.id) + 1)));
+    item.append(node('small', p.score + ' cash'), node('b', m.wealth[p.id] + ' total'));
     return;
   }
   if (game === 'holdem') {
@@ -153,15 +166,16 @@ function holdem({ match: m, me }, { $, node, request, player }) {
   $('answers').append(controls);
 }
 
-const renderers = { relay, holdem };
+const renderers = { relay, holdem, blackjack, lier, market };
 export function renderGame(room, ui) {
   const { $, node, player } = ui;
   const { last } = room.match;
   $('center').replaceChildren();
-  renderers[room.game](room, ui);
+  renderers[room.game](room, { ...ui, pokerCards, button });
   if (last) $('center').append(node('p', player(last.id).name + ' ' + last.text, 'last'));
   if (player(room.me).waiting) {
     const out = player(room.me).out;
-    $('center').append(node('p', out ? 'Out of chips · Watching' : 'Watching until the next deal'));
+    $('center').append(node('p', out ? 'Out of chips · Watching'
+      : ['market','lier'].includes(room.game) ? 'Watching until the next game' : 'Watching until the next deal'));
   }
 }

@@ -9,6 +9,7 @@ const invite = new URLSearchParams(location.hash.slice(1)).get('table');
 const activeKey = 'tablewild-active-table';
 let room, timer, busy = false, joining = false, sequence = 0;
 let selected = [];
+let clockOffset = 0;
 
 function node(tag, text, className = '') {
   const el = document.createElement(tag);
@@ -79,8 +80,9 @@ async function request(action, poll = false) {
   }
   let delay = 2200;
   try {
-    const data = await send({ code: room?.code, selection: room?.selection, turn: room?.match?.turn, ...action });
+    const { serverTime, ...data } = await send({ code: room?.code, selection: room?.selection, turn: room?.match?.turn, ...action });
     if (seq !== sequence) return;
+    if (serverTime) clockOffset = serverTime - Date.now();
     if (data.left) return lobby();
     if (!room) {
       history.replaceState(null, '', '#table=' + data.code);
@@ -94,7 +96,17 @@ async function request(action, poll = false) {
     if (newTurn || data.match?.played) selected = [];
     const changed = JSON.stringify(data) !== JSON.stringify(room);
     room = data;
-    if (changed) render();
+    if (changed) {
+      // Keep a bid in progress when another bidder submits.
+      const price = !newTurn && $('answers').querySelector('input');
+      const focused = price && document.activeElement === price;
+      render();
+      const replacement = price && $('answers').querySelector('input');
+      if (replacement) {
+        replacement.value = price.value;
+        if (focused) replacement.focus({ preventScroll: true });
+      }
+    }
     if (showTable && $('center').getBoundingClientRect().top < 0) {
       $('center').scrollIntoView({ block: 'start' });
     }
@@ -125,7 +137,7 @@ function render() {
   $('claim').hidden = !room.canClaim || me === host;
   $('title').textContent = spec.title;
   $('room').dataset.game = room.game;
-  const unit = room.game === 'holdem' ? 'Hand ' : 'Round ';
+  const unit = ['holdem','blackjack'].includes(room.game) ? 'Hand ' : room.game === 'lier' ? 'Turn ' : 'Round ';
   $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + spec.format;
   $('room-code').textContent = room.code;
   $('players').replaceChildren(...players.map(p => {
@@ -139,6 +151,7 @@ function render() {
   $('start').disabled = missing > 0;
   $('start').textContent = match ? 'Play again' : 'Start game';
   $('hand').hidden = true;
+  $('hand').querySelector('.claim-submit')?.remove();
   $('submit').hidden = true;
   $('cards').replaceChildren();
   $('answers').replaceChildren();
@@ -149,7 +162,7 @@ function render() {
     return;
   }
 
-  if (room.game !== 'blanks') return renderGame(room, { $, node, request, player });
+  if (room.game !== 'blanks') return renderGame(room, { $, node, request, player, now: () => Date.now() + clockOffset });
 
   const judging = match.judge === me;
   const canPick = match.phase === 'judge' && judging;

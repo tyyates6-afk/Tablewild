@@ -68,7 +68,7 @@ export function handler(store, account) {
         const now = Date.now();
         const changed = updateRoom(row.state, identity, action, now);
         if (changed && !await store.commit(code, row.revision, row.state)) continue;
-        return json(action.type === 'leave' ? { left: true } : { code, ...viewRoom(row.state, identity, now) });
+        return json(action.type === 'leave' ? { left: true } : { code, serverTime: Date.now(), ...viewRoom(row.state, identity, now) });
       }
       fail(409, 'Table busy. Try again.');
     } catch (error) {

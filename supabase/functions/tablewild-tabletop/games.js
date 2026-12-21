@@ -2,9 +2,18 @@ import { games } from './catalog.js';
 import { blanks } from './blanks.js';
 import { holdem } from './holdem.js';
 import { relay } from './relay.js';
+import { blackjack } from './blackjack.js';
+import { lier } from './lier.js';
+import { market } from './market.js';
 import { requireMove } from './validation.js';
 
-const engines = { blanks, holdem, relay };
+const engines = { blanks, holdem, relay, blackjack, lier, market };
+
+export function handleDeparture(room, id, now) {
+  const engine = engines[room.game];
+  if (engine.leave) engine.leave(room.match, id, now);
+  else start(room, room.match.round + 1, room.match);
+}
 
 export function start(room, round = 1, interrupted = null) {
   const spec = games.find(g => g.id === room.game);

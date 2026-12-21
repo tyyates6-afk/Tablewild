@@ -18,9 +18,15 @@ Choose **Tabletop Mode** on the home page. Create a room and share its 10-charac
 
 **Texas Hold’em** seats 2–8 with 1,000 play chips each and 5/10 blinds. Bet amounts are street totals. Short stacks can go all-in for less than a full raise. The table handles side pots, ties and automatic showdowns. Folded cards stay private. The last stack wins. If an active player leaves, the interrupted hand is canceled and the remaining players get their bets back.
 
-Use **Manage table** to return everyone to the game selector or remove a disconnected player. New players join on the next deal. Leaving transfers hosting to the next seat. If the host disconnects, a player can claim the role after two minutes. Empty rooms close immediately. Inactive rooms expire after 24 hours.
+**21** seats 1–8. The dealer stands on soft 17. A 10-chip stake comes from each player's 100 play chips at the start of each hand. Hit, stand, double down, or split a matching pair once. Split aces receive one more card each. A natural blackjack pays 3 to 2 and a push returns the stake. Most chips after ten hands wins.
 
-The standalone page uses the `tablewild-tabletop` Edge Function and its own migration. Only the function reads the complete room. The shared `catalog.js` contains game descriptions, `room.js` handles membership, and `games.js` dispatches actions to `blanks.js`, `relay.js` and `holdem.js`. Each game provides its own player view and uses `deck.js` for card draws. Run `node --test tests/tabletop.test.js tests/tabletop-games.test.js` to exercise them without a network connection.
+**LIER** seats 3–8. Select 1–4 cards to play face down. Each turn claims a specific rank, cycling from ace through king. Opponents have 15 seconds to call LIER or pass. On a challenge, only the latest play is revealed. Whoever was wrong takes the whole pile. The final claim must survive the challenge before the player wins.
+
+**Market Dominance** seats 2–8. Choose one of two routes each turn and collect 25 income. Buy an available business or open a 20-second sealed auction. Ties favor the traveler, then clockwise seat order. Visiting another owner costs rent and lets you offer a takeover. Owners have 25 seconds to respond. Upgrade your own lots up to twice for 35 each, adding 25 in value and 12 in rent per upgrade. Each other business in the same district you own adds 8 rent. After eight rounds the highest combined cash and property value wins.
+
+Use **Manage table** to return everyone to the game selector or remove a disconnected player. New players join on the next deal or the next game for LIER and Market Dominance. Leaving transfers hosting to the next seat. If the host disconnects, a player can claim the role after two minutes. Empty rooms close immediately. Inactive rooms expire after 24 hours.
+
+The standalone page uses the `tablewild-tabletop` Edge Function and its own migration. Only the function reads the complete room. The shared `catalog.js` contains game descriptions, `room.js` handles membership, and `games.js` dispatches actions to each game's rules module. Each game provides its own player view. Card games use `deck.js` for draws and shuffling. Run `node --test tests/tabletop.test.js tests/tabletop-games.test.js` to exercise them without a network connection.
 
 ## Use the table
 

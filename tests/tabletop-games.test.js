@@ -4,6 +4,7 @@ import { createRoom, updateRoom, viewRoom } from '../supabase/functions/tablewil
 import { bestHand, compare, settle } from '../supabase/functions/tablewild-tabletop/poker-hands.js';
 import { holdem } from '../supabase/functions/tablewild-tabletop/holdem.js';
 import { games } from '../supabase/functions/tablewild-tabletop/catalog.js';
+import { value } from '../supabase/functions/tablewild-tabletop/blackjack.js';
 
 function table(game, n = 3) {
   const room = createRoom('p0', { game, name: 'Player 0' }, 0);
@@ -19,11 +20,11 @@ function act(room, type, data = {}) {
 }
 const sum = o => Object.values(o).reduce((a,b) => a + b, 0);
 
-test('all three games use the same seats and invalidate earlier actions', () => {
+test('all six games use the same seats and invalidate earlier actions', () => {
   assert.equal(games[0].title, 'Cards Against People');
   const room = table('blanks');
   const seats = structuredClone(room.players);
-  for (const game of ['holdem', 'relay', 'blanks']) {
+  for (const game of ['holdem', 'relay', 'blackjack', 'lier', 'market', 'blanks']) {
     const turn = room.match.turn;
     const action = { type: 'switch', game, selection: room.selection };
     assert.throws(() => updateRoom(room, 'p1', action, 0));
@@ -31,9 +32,158 @@ test('all three games use the same seats and invalidate earlier actions', () => 
     assert.equal(room.match, null);
     updateRoom(room, 'p0', { type: 'start', selection: room.selection }, 0);
     assert.deepEqual(room.players, seats);
-    assert.equal(room.match.hands[seats[0].id].length, games.find(g => g.id === game).hand);
+    const size = games.find(g => g.id === game).hand;
+    if (size) assert.equal(room.match.hands[seats[0].id].length, size);
+    else assert.ok(viewRoom(room, 'p0', 0).match);
     assert.throws(() => updateRoom(room, 'p0', { type: 'play', turn }, 0));
   }
+});
+
+test('21 counts aces, hides the dealer card, splits pairs and settles doubles', () => {
+  assert.equal(value([12,25,7]), 21);
+  assert.equal(value([12,25,7,10]), 21);
+  const r = table('blackjack', 1);
+  const m = r.match, id = r.players[0].id;
+  Object.assign(m, { dealer: [12,4], actor: id, phase: 'play', index: 0, advanceAt: null });
+  m.scores[id] = 90;
+  m.hands[id] = [{ cards: [6,19], bet: 10 }];
+  m.cards.stock = [11, 8, 1];
+  const hidden = viewRoom(r,'p0',0).match;
+  assert.equal(hidden.dealer.length,1);
+  assert.equal(hidden.total,11);
+  act(r,'split');
+  assert.throws(() => act(r,'split'));
+  act(r,'double');
+  act(r,'stand');
+  assert.equal(m.scores[id],130);
+  assert.equal(m.dealer.length,2);
+  assert.equal(m.phase,'result');
+  assert.equal(viewRoom(r,'p0',0).match.results[id],30);
+});
+
+test('21 pays an initial blackjack at 3 to 2 and a push returns the stake', () => {
+  const r = table('blackjack',2);
+  const m = r.match, [a,b] = m.order;
+  Object.assign(m,{ dealer:[9,6], phase:'play', actor:b, index:0, advanceAt:null });
+  m.scores = { [a]:90, [b]:90 };
+  m.hands = { [a]:[{ cards:[12,8], bet:10 }], [b]:[{ cards:[7,20], bet:10 }] };
+  act(r,'stand');
+  assert.equal(m.scores[a],115);
+  assert.equal(m.scores[b],100);
+});
+
+test('21 completes ten hands for a full table', () => {
+  const r = table('blackjack', 8);
+  const m = r.match;
+  for (let i=0; i<10; i++) {
+    assert.equal(m.round,i+1);
+    while (m.phase === 'play') {
+      const seat = r.players.find(p => p.id === m.actor);
+      const v = viewRoom(r,seat.identity,0).match;
+      assert.equal(v.hand.length,1);
+      assert.equal(v.dealer.length,1);
+      assert.ok(!v.hands && !v.cards);
+      act(r,'stand');
+    }
+    if (i < 9) updateRoom(r,'p0',{type:'sync'},m.advanceAt);
+  }
+  assert.equal(m.phase,'finished');
+  assert.ok(viewRoom(r,'p0',0).match.winners.length);
+});
+
+test('LIER waits on the last card, rejects stale claims and reveals only challenged cards', () => {
+  const r = table('lier');
+  const m = r.match, [a,b,c] = m.order;
+  assert.equal(Object.values(m.hands).flat().length,52);
+  m.hands = { [a]: [0], [b]: [12], [c]: [1] };
+  assert.throws(() => act(r,'claim-rank',{ cards: [0,0] }));
+  assert.throws(() => act(r,'claim-rank',{ cards: [1] }));
+  act(r,'claim-rank',{ cards: [0] });
+  const v = viewRoom(r,'p1',100).match;
+  assert.equal(v.rank,'A');
+  assert.deepEqual(v.claim,{ id:a, count:1 });
+  assert.equal(v.winner,null);
+  assert.throws(() => updateRoom(r,'p0',{type:'challenge',turn:v.turn},110));
+  updateRoom(r,'p1',{type:'pass',turn:v.turn},111);
+  assert.throws(() => updateRoom(r,'p1',{type:'challenge',turn:v.turn},112));
+  updateRoom(r,'p2',{type:'challenge',turn:v.turn},113);
+  assert.deepEqual(m.hands[a],[0]);
+  assert.equal(m.verdict.bluff,true);
+  assert.equal(m.actor,b);
+  assert.throws(() => updateRoom(r,'p1',{type:'pass',turn:v.turn},120));
+  act(r,'claim-rank',{cards:[12]});
+  updateRoom(r,'p2',{type:'sync'},m.advanceAt);
+  assert.equal(m.winner,b);
+});
+
+test('LIER collects the full pile on a wrong challenge and cycles king to ace', () => {
+  const r = table('lier');
+  const m = r.match, [a,b,c] = m.order;
+  m.round = 13;
+  m.hands = { [a]: [11,0], [b]: [1], [c]: [3] };
+  m.pile = [5,6];
+  act(r,'claim-rank',{cards:[11]});
+  updateRoom(r,'p2',{type:'challenge',turn:m.turn},101);
+  assert.equal(m.verdict.bluff,false);
+  assert.equal(m.hands[c].length,4);
+  assert.equal(viewRoom(r,'p1',200).match.rank,'A');
+});
+
+test('Market Dominance hides sealed bids, enforces budgets and awards ties in seat order', () => {
+  const r = table('market');
+  const m = r.match, [a,b] = m.order;
+  act(r,'travel',{steps:m.routes[0]});
+  const lot = m.lots[m.positions[a]];
+  act(r,'auction');
+  const bid = amount => ({ type:'bid', amount, turn:m.turn });
+  assert.throws(() => updateRoom(r,'p2',bid(999),110));
+  updateRoom(r,'p1',bid(123),111);
+  assert.throws(() => updateRoom(r,'p1',bid(100),112));
+  const v = viewRoom(r,'p2',120).match;
+  assert.equal(v.bid,null);
+  assert.ok(!v.bids);
+  assert.equal(v.submitted,1);
+  updateRoom(r,'p2',bid(123),120);
+  updateRoom(r,'p0',{type:'sync'},m.advanceAt);
+  assert.equal(lot.owner,b);
+  assert.equal(m.scores[b],180-123+25);
+  assert.equal(m.actor,b);
+});
+
+test('Market rents, takeovers, upgrades, departures and eight-round final valuations', () => {
+  const r = table('market');
+  const m = r.match, [a,b] = m.order;
+  m.routes = [1,2];
+  m.lots[1].owner = m.lots[5].owner = b;
+  act(r,'travel',{ steps:1 });
+  assert.equal(m.scores[a],185);
+  act(r,'offer',{amount:80});
+  assert.throws(() => act(r,'accept'));
+  updateRoom(r,'p1',{type:'accept',turn:m.turn},101);
+  assert.equal(m.lots[1].owner,a);
+  assert.equal(m.scores[a],105);
+  m.routes = [1,2];
+  act(r,'travel',{steps:1});
+  act(r,'upgrade');
+  assert.equal(m.lots[5].level,1);
+  m.routes = [1,2];
+  act(r,'travel',{steps:1});
+  act(r,'auction');
+  updateRoom(r,'p2',{type:'bid',amount:40,turn:m.turn},102);
+  updateRoom(r,'p2',{type:'leave'},103);
+  assert.deepEqual(m.bids,{});
+  updateRoom(r,'p1',{type:'sync'},m.advanceAt);
+  while (m.phase !== 'finished') {
+    act(r,'travel',{steps:m.routes[0]});
+    if (m.stage === 'sale') {
+      act(r,'auction');
+      updateRoom(r,'p0',{type:'sync'},m.advanceAt);
+    } else act(r,'end');
+  }
+  assert.equal(m.round,8);
+  const v = viewRoom(r,'p0',0).match;
+  assert.ok(v.winners.includes(b));
+  assert.equal(v.wealth[b],m.scores[b]+m.lots[5].price+25);
 });
 
 test('Prism Relay protects hands, rejects illegal moves and completes a match', () => {
