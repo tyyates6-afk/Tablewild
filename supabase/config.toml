@@ -5,3 +5,7 @@ verify_jwt = false
 
 [functions.tablewild-accounts]
 verify_jwt = false
+
+[functions.tablewild-tabletop]
+# Validate Tablewild account tokens or private guest seat keys in the handler.
+verify_jwt = false

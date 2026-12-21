@@ -8,6 +8,16 @@ With Node.js installed, open this folder in a terminal and run `npm start`. Open
 
 To install Tablewild, open the hosted HTTPS site and choose **Install app** on the campaign home page. On iPhone or iPad, use Safari’s **Share → Add to Home Screen**. The installed app opens from your device’s launcher and uses the same hosted site for online play.
 
+## Tabletop Mode
+
+Choose **Tabletop Mode** on the home page. Create a room and share its 10-character code or invite link. On localhost, share the code with friends using a copy of the same frontend. A localhost link only works on your own device. Guests can reload in the same tab to recover their seat. Signed-in players can rejoin with their account.
+
+**Fill the Blank** is the working title for the first game. It uses original playtest cards. With 3–8 players, the host can start the deal. Everyone except the judge submits one or two cards in order. After the last submission the judge chooses from shuffled answers. The winner earns a point and the next judge gets a new prompt automatically. First to five wins.
+
+Use **Manage table** to return everyone to the game selector or remove a disconnected player. New players join on the next deal. Leaving transfers hosting to the next seat. If the host disconnects, a player can claim the role after two minutes. Empty rooms close immediately. Inactive rooms expire after 24 hours.
+
+The standalone page uses the `tablewild-tabletop` Edge Function and its own migration. Only the function reads the complete room. The shared `catalog.js` contains game descriptions, `room.js` handles membership, `games.js` manages rounds and player views, and `deck.js` handles draws and recycling. Run `node --test tests/tabletop.test.js` to exercise them without a network connection.
+
 ## Use the table
 
 - **Campaigns.** The home page lists your campaigns. Pick **GM mode** or **Player mode** on any campaign card. Use **New campaign** to start with a blank table. The previous saved table appears as your first campaign.

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#17141f">
+  <meta name="referrer" content="no-referrer">
+  <title>Tabletop Mode · Tablewild</title>
+  <link rel="icon" href="./assets/tablewild-180.png">
+  <link rel="stylesheet" href="./src/tabletop.css">
+  <script type="module" src="./src/tabletop.js"></script>
+</head>
+<body>
+  <header>
+    <a href="./" class="brand"><img src="./assets/tablewild-180.png" alt="" width="38" height="38">Tablewild</a>
+    <a href="./" id="home">Main menu</a>
+    <div class="actions" id="tools" hidden>
+      <button id="manage">Manage table</button>
+      <button id="leave">Leave</button>
+    </div>
+  </header>
+  <p id="notice" role="status" hidden></p>
+  <main>
+    <section id="entry">
+      <div class="intro">
+        <div class="fan" aria-hidden="true"><i></i><i></i><i>✦</i></div>
+        <p class="kicker">Tablewild &nbsp; / &nbsp; VTT edition</p>
+        <h1>Tabletop Mode</h1>
+        <p>Gather your friends around a private table. Share a room code and play from any device.</p>
+      </div>
+      <form id="lobby">
+        <div class="tabs">
+          <button type="button" id="create" aria-pressed="true">Create room</button>
+          <button type="button" id="join" aria-pressed="false">Join room</button>
+        </div>
+        <label>Display name<input id="name" autocomplete="nickname" maxlength="24" required placeholder="Your name at the table"></label>
+        <label id="code-label" hidden>Room code<input id="code" maxlength="14" autocapitalize="characters" spellcheck="false" placeholder="10-character code"></label>
+        <div id="game-fields">
+          <label>Game<select id="game"></select></label>
+          <p id="rules"></p>
+          <small id="limits"></small>
+        </div>
+        <button class="primary" id="enter">Create room</button>
+      </form>
+    </section>
+    <section id="room" hidden>
+      <div class="room-bar">
+        <div><p class="kicker" id="round"></p><h1 id="title"></h1></div>
+        <div class="invite"><strong id="room-code"></strong><button id="copy">Copy invite</button></div>
+      </div>
+      <ul id="players" aria-label="Players and scores"></ul>
+      <div class="felt">
+        <div id="center"></div>
+        <p id="status" role="status"></p>
+        <div id="answers"></div>
+        <button class="primary" id="start" hidden>Start game</button>
+        <button id="claim" hidden>Take over as host</button>
+      </div>
+      <section id="hand" hidden>
+        <div class="hand-bar">
+          <div><h2>Your hand</h2><small id="hint"></small></div>
+          <button class="primary" id="submit" hidden>Submit</button>
+        </div>
+        <div id="cards"></div>
+      </section>
+    </section>
+  </main>
+  <dialog id="settings">
+    <div class="room-bar"><h2>Manage table</h2><button id="close">Close</button></div>
+    <label>Game<select id="change"></select></label>
+    <p>Changing games clears hands and scores. Everyone stays in the room.</p>
+    <button class="primary" id="switch">Return to lobby</button>
+    <h3>Players</h3>
+    <div id="seats"></div>
+  </dialog>
+</body>
+</html>

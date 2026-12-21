@@ -7,6 +7,11 @@ const port = Number(process.env.PORT || 4173);
 const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
+  '/tabletop.html': ['tabletop.html', 'text/html; charset=utf-8'],
+  '/src/tabletop.css': ['src/tabletop.css', 'text/css; charset=utf-8'],
+  '/src/tabletop.js': ['src/tabletop.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-api.js': ['src/tabletop-api.js', 'text/javascript; charset=utf-8'],
+  '/supabase/functions/tablewild-tabletop/catalog.js': ['supabase/functions/tablewild-tabletop/catalog.js', 'text/javascript; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/terms.html': ['terms.html', 'text/html; charset=utf-8'],
   '/privacy.html': ['privacy.html', 'text/html; charset=utf-8'],
