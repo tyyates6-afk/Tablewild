@@ -190,7 +190,7 @@ function render() {
   warning('room-warning', match ? {} : spec);
   $('room').dataset.game = room.game;
   const unit = ['holdem','blackjack'].includes(room.game) ? 'Hand ' : room.game === 'lier' ? 'Turn ' : 'Round ';
-  const format = room.powerups ? match && !match.colorDeck ? 'Power-ups on' : 'UNO Mode' : spec.format;
+  const format = room.powerups ? match && !match.colorDeck ? 'Power-ups on' : 'Color Clash' : spec.format;
   $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + format;
   $('room-code').textContent = room.code;
   $('start').hidden = !waiting || me !== host;

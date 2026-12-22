@@ -196,7 +196,7 @@ test('Market rents, takeovers, upgrades, departures and eight-round final valuat
   assert.equal(v.wealth[b],m.scores[b]+m.lots[4].price+125);
 });
 
-test('Crazy Eights keeps standard cards and the host controls UNO Mode', () => {
+test('Crazy Eights keeps standard cards and the host controls Color Clash', () => {
   assert.equal(games.filter(g => ['relay','eights'].includes(g.id)).length,1);
   for (const powerups of [false,true]) {
     const r = table('eights');
@@ -237,7 +237,7 @@ test('Crazy Eights keeps standard cards and the host controls UNO Mode', () => {
   }
 });
 
-test('UNO Mode validates color and applies skip, reverse and draw penalties', () => {
+test('Color Clash validates color and applies skip, reverse and draw penalties', () => {
   const r = table('eights');
   updateRoom(r,'p0',{type:'switch',selection:r.selection,game:'eights',powerups:true},1);
   updateRoom(r,'p0',{type:'start',selection:r.selection},2);
