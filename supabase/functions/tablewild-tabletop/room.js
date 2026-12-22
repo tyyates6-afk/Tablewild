@@ -1,26 +1,29 @@
 import { games, capacity } from './catalog.js';
 import { start, nextRound, move, viewMatch, handleDeparture } from './games.js';
 import { requireMove } from './validation.js';
+import { emotes, normalizeWildling, publicGesture, seatWildling } from './wildling-data.js';
 
-function selectGame(room, game) {
+function selectGame(room, game, powerups = room.powerups) {
   requireMove(games.some(g => g.id === game), 'Select a game.');
   room.game = game;
+  room.powerups = game === 'eights' && powerups === true;
   room.match = null;
   room.selection = crypto.randomUUID();
 }
 
-function join(room, identity, name) {
+function join(room, identity, name, appearance) {
   name = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
   requireMove(name && name.length <= 24, 'Enter a name up to 24 characters.');
   requireMove(!room.players.some(p => p.name.toLowerCase() === name.toLowerCase()), 'That name is taken.');
   requireMove(room.players.length < capacity, 'This table is full.');
-  room.players.push({ id: crypto.randomUUID(), identity, name });
+  room.players.push({ id: crypto.randomUUID(), identity, name,
+    ...(appearance && { appearance: normalizeWildling(appearance) }) });
 }
 
-export function createRoom(identity, { game, name }, now) {
+export function createRoom(identity, { game, name, powerups, appearance }, now) {
   const room = { players: [], hostSeen: now };
-  selectGame(room, game);
-  join(room, identity, name);
+  selectGame(room, game, powerups);
+  join(room, identity, name, appearance);
   return room;
 }
 
@@ -43,12 +46,19 @@ function removePlayer(room, id, now) {
 export function updateRoom(room, identity, action, now) {
   const me = room.players.find(p => p.identity === identity);
   if (action.type === 'join' && !me) {
-    join(room, identity, action.name);
+    join(room, identity, action.name, action.appearance);
     return true;
   }
   if (!me) throw Object.assign(new Error('Your seat is no longer active.'), { status: 403 });
   const host = room.players[0] === me;
   let changed = false;
+  if (['join', 'sync', 'appearance'].includes(action.type) && action.appearance) {
+    const appearance = normalizeWildling(action.appearance);
+    if (JSON.stringify(appearance) !== JSON.stringify(me.appearance)) {
+      me.appearance = appearance;
+      changed = true;
+    }
+  }
   if (host && now - room.hostSeen >= 30000) {
     room.hostSeen = now;
     changed = true;
@@ -59,7 +69,15 @@ export function updateRoom(room, identity, action, now) {
   }
   switch (action.type) {
     case 'join':
-    case 'sync': return changed;
+    case 'sync':
+    case 'appearance': return changed;
+    case 'emote': {
+      requireMove(typeof action.emote === 'string' && Object.hasOwn(emotes, action.emote), 'Choose an emote.');
+      requireMove(now - (me.lastEmoteAt ?? -Infinity) >= 1200, 'Give your Wildling a moment.');
+      me.lastEmoteAt = now;
+      addGesture(room, me.id, action.emote, now);
+      break;
+    }
     case 'leave': removePlayer(room, me.id, now); break;
     case 'claim':
       requireMove(!host && now - room.hostSeen > 120000, 'The host is still active.');
@@ -74,16 +92,25 @@ export function updateRoom(room, identity, action, now) {
       if (action.type === 'remove') {
         requireMove(action.id !== me.id, 'Use Leave to give up your seat.');
         removePlayer(room, action.id, now);
-      } else if (action.type === 'switch') selectGame(room, action.game);
+      } else if (action.type === 'switch') selectGame(room, action.game, action.powerups);
       else {
         requireMove(!room.match || room.match.phase === 'finished', 'A game is already running.');
-        start(room);
+        start(room, 1, null, now);
         room.selection = crypto.randomUUID();
       }
       break;
-    default: move(room, me.id, action, now);
+    default: {
+      move(room, me.id, action, now);
+      const gesture = publicGesture(room.game, action.type);
+      if (gesture) addGesture(room, me.id, gesture, now);
+      break;
+    }
   }
   return true;
+}
+
+function addGesture(room, seat, name, at) {
+  room.gestures = [...(room.gestures ?? []).slice(-15), { id: crypto.randomUUID(), seat, name, at }];
 }
 
 export function viewRoom(room, identity, now) {
@@ -91,9 +118,11 @@ export function viewRoom(room, identity, now) {
   if (!me) return null;
   return {
     me: me.id, host: room.players[0].id, game: room.game, selection: room.selection,
-    canClaim: now - room.hostSeen > 120000,
-    players: room.players.map(({ id, name }) => ({
-      id, name, score: room.match?.scores[id] ?? 0, waiting: !!room.match && !room.match.hands[id],
+    canClaim: now - room.hostSeen > 120000, powerups: !!room.powerups,
+    gestures: (room.gestures ?? []).filter(event => now - event.at < 8000),
+    players: room.players.map(({ id, name, appearance }) => ({
+      id, name, appearance: appearance ?? seatWildling(id),
+      score: room.match?.scores[id] ?? 0, waiting: !!room.match && !room.match.hands[id],
       out: (room.game === 'holdem' && room.match?.scores[id] === 0 && !room.match.hands[id])
         || (room.game === 'blackjack' && room.match?.scores[id] < 10 && !room.match.hands[id]),
     })),

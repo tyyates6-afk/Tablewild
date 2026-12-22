@@ -1,6 +1,10 @@
 import { games, capacity } from '../supabase/functions/tablewild-tabletop/catalog.js';
 import { send } from './tabletop-api.js';
-import { renderGame, seatDetails } from './tabletop-games.js';
+import { renderGame } from './tabletop-games.js';
+import { mountSeats } from './tabletop-seats.js';
+import { guestAppearance, mountWildlingEditor } from './wildling-editor.js';
+import { wildling } from './wildling.js';
+import { emotes } from '../supabase/functions/tablewild-tabletop/wildling-data.js';
 
 const $ = id => document.getElementById(id);
 const game = id => games.find(g => g.id === id);
@@ -16,6 +20,31 @@ function node(tag, text, className = '') {
   el.className = className;
   el.textContent = text;
   return el;
+}
+
+const seating = mountSeats($('table-stage'), $('players'), node);
+mountWildlingEditor({ getSeat: () => room && player(room.me), refresh: () => sync() });
+
+const previewLooks = [
+  { body:'honey', hat:'none', clothing:'scarf', clothingColor:'wine', hair:'swept', glasses:'goggles', accessory:'satchel' },
+  { body:'aqua', hat:'wizard' },
+  { body:'lime', hat:'top', clothing:'suit', glasses:'monocle', accessory:'none' },
+  { body:'violet', hat:'none', clothing:'armor', accessory:'gem' },
+];
+for (const look of previewLooks) {
+  const figure = node('div', '', 'lobby-wildling');
+  figure.append(wildling(look));
+  $('lobby-table').append(figure);
+}
+for (const [emote, label] of Object.entries(emotes)) {
+  const button = node('button', label);
+  button.type = 'button';
+  button.onclick = () => request({ type: 'emote', emote });
+  $('emote-buttons').append(button);
+}
+
+function gameplayView({ players, gestures, ...data }) {
+  return { ...data, players: players.map(({ appearance, ...seat }) => seat) };
 }
 
 function notice(message = '') {
@@ -34,29 +63,41 @@ function mode(join) {
   notice();
 }
 
+function warning(id, spec) {
+  $(id).hidden = !spec.warning;
+  $(id).textContent = spec.warning || '';
+}
+
+const powers = ' Twos draw two for the next player, jacks skip and queens reverse.';
+const playerLimit = spec => spec.id === 'chess' ? '2 players · Up to 6 spectators' : spec.min + '–' + capacity + ' players';
 function describe() {
   const spec = game($('game').value);
-  $('rules').textContent = spec.rules;
-  $('limits').textContent = spec.min + '–' + capacity + ' players · ' + spec.format;
+  $('power').parentElement.hidden = spec.id !== 'eights';
+  $('rules').textContent = spec.rules + (spec.id === 'eights' && $('power').checked ? powers : '');
+  warning('warning', spec);
+  $('limits').textContent = playerLimit(spec) + (spec.id === 'chess' ? '' : ' · ' + spec.format);
 }
 
 for (const { id, title } of games) {
   for (const select of ['game', 'change']) $(select).add(new Option(title, id));
 }
 $('game').onchange = describe;
+$('power').onchange = describe;
 describe();
 $('join').onclick = () => mode(true);
 $('create').onclick = () => mode(false);
 $('lobby').onsubmit = event => {
   event.preventDefault();
   request({
-    name: $('name').value, game: $('game').value,
+    name: $('name').value, game: $('game').value, powerups: $('power').checked,
     type: joining ? 'join' : 'create', code: $('code').value.toUpperCase().replace(/[\s-]/g, ''),
   });
 };
 
 function lobby() {
   room = null;
+  seating.clear();
+  $('emote-status').textContent = '';
   selected = [];
   clearTimeout(timer);
   $('settings').close();
@@ -76,11 +117,15 @@ async function request(action, poll = false) {
   if (!poll) {
     busy = true;
     $('enter').disabled = true;
+    $('manage').disabled = true;
     notice();
   }
   let delay = 2200;
   try {
-    const { serverTime, ...data } = await send({ code: room?.code, selection: room?.selection, turn: room?.match?.turn, ...action });
+    const { serverTime, ...data } = await send({
+      code: room?.code, selection: room?.selection, turn: room?.match?.turn,
+      appearance: guestAppearance(), ...action,
+    });
     if (seq !== sequence) return;
     if (serverTime) clockOffset = serverTime - Date.now();
     if (data.left) return lobby();
@@ -94,8 +139,13 @@ async function request(action, poll = false) {
     if (newTurn) $('play-card').close();
     const showTable = newTurn || data.match?.phase !== room?.match?.phase || action.type === 'play';
     if (newTurn || data.match?.played) selected = [];
-    const changed = JSON.stringify(data) !== JSON.stringify(room);
+    const changed = !room || JSON.stringify(gameplayView(data)) !== JSON.stringify(gameplayView(room));
     room = data;
+    seating.draw(room);
+    seating.animate(room, Date.now() + clockOffset);
+    $('table-stage').classList.toggle('holding-private', !!room.match?.hand?.length
+      && ['blanks', 'eights', 'holdem', 'lier', 'spoons', 'blackjack'].includes(room.game));
+    if (room.match && ['sketch','spoons'].includes(room.game)) delay = room.game === 'sketch' ? 850 : 600;
     if (changed) {
       // Keep a bid in progress when another bidder submits.
       const price = !newTurn && $('answers').querySelector('input');
@@ -120,6 +170,7 @@ async function request(action, poll = false) {
     if (seq === sequence) {
       busy = false;
       $('enter').disabled = false;
+      $('manage').disabled = false;
       if (room) timer = setTimeout(sync, document.hidden ? 15000 : delay);
     }
   }
@@ -136,17 +187,11 @@ function render() {
   if (me !== host) $('settings').close();
   $('claim').hidden = !room.canClaim || me === host;
   $('title').textContent = spec.title;
+  warning('room-warning', match ? {} : spec);
   $('room').dataset.game = room.game;
   const unit = ['holdem','blackjack'].includes(room.game) ? 'Hand ' : room.game === 'lier' ? 'Turn ' : 'Round ';
-  $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + spec.format;
+  $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + spec.format + (room.powerups ? ' · Power-ups on' : '');
   $('room-code').textContent = room.code;
-  $('players').replaceChildren(...players.map(p => {
-    const item = node('li', p.name + (me === p.id ? ' (you)' : ''));
-    if (host === p.id) item.append(node('small', 'Host'));
-    if (match?.judge === p.id) item.append(node('small', 'Judge', 'gold'));
-    if (match) seatDetails(room, p, item, node);
-    return item;
-  }));
   $('start').hidden = !waiting || me !== host;
   $('start').disabled = missing > 0;
   $('start').textContent = match ? 'Play again' : 'Start game';
@@ -156,7 +201,7 @@ function render() {
   $('cards').replaceChildren();
   $('answers').replaceChildren();
   if (!match) {
-    $('center').replaceChildren(node('div', '✦', 'stack'), node('h2', 'Invite your friends'), node('p', spec.rules));
+    $('center').replaceChildren(node('div', '✦', 'stack'), node('h2', 'Invite your friends'), node('p', spec.rules + (room.powerups ? powers : '')));
     $('status').textContent = missing > 0 ? 'Waiting for ' + missing + ' more ' + (missing === 1 ? 'player' : 'players')
       : me === host ? 'Ready to deal' : 'Waiting for the host to start';
     return;
@@ -238,6 +283,7 @@ $('copy').onclick = async () => {
 };
 $('manage').onclick = () => {
   $('change').value = room.game;
+  $('change-power').checked = room.powerups;
   $('change').onchange();
   $('seats').replaceChildren(...room.players.filter(p => p.id !== room.me).map(p => {
     const row = node('div', p.name);
@@ -256,14 +302,19 @@ $('manage').onclick = () => {
 $('close').onclick = () => $('settings').close();
 $('change').onchange = () => {
   const spec = game($('change').value);
-  $('change-info').textContent = spec.min + '–' + capacity + ' players · ' + spec.rules;
-  $('switch').textContent = room.game === $('change').value ? 'Return to lobby' : 'Change game';
-  $('switch').disabled = room.game === $('change').value && !room.match;
+  $('change-power').parentElement.hidden = spec.id !== 'eights';
+  warning('change-warning',spec);
+  $('change-info').textContent = playerLimit(spec) + ' · ' + spec.rules
+    + (spec.id === 'eights' && $('change-power').checked ? powers : '');
+  const applying = spec.id === 'eights' && $('change-power').checked !== room.powerups;
+  $('switch').textContent = room.game !== spec.id ? 'Change game' : applying ? 'Apply rules' : 'Return to lobby';
+  $('switch').disabled = room.game === spec.id && !room.match && !applying;
 };
+$('change-power').onchange = () => $('change').onchange();
 $('switch').onclick = () => {
   if (!room.match || confirm('End this game and clear scores for everyone?')) {
     $('settings').close();
-    request({ type: 'switch', game: $('change').value });
+    request({ type: 'switch', game: $('change').value, powerups: $('change-power').checked });
   }
 };
 

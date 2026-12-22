@@ -20,11 +20,11 @@ function act(room, type, data = {}) {
 }
 const sum = o => Object.values(o).reduce((a,b) => a + b, 0);
 
-test('all six games use the same seats and invalidate earlier actions', () => {
-  assert.equal(games[0].title, 'Cards Against People');
-  const room = table('blanks');
+test('all games use the same seats and invalidate earlier actions', () => {
+  assert.equal(games.find(g => g.id === 'blanks').title, 'Cards Against People');
+  const room = table('blanks', 4);
   const seats = structuredClone(room.players);
-  for (const game of ['holdem', 'relay', 'blackjack', 'lier', 'market', 'blanks']) {
+  for (const { id: game } of games) {
     const turn = room.match.turn;
     const action = { type: 'switch', game, selection: room.selection };
     assert.throws(() => updateRoom(room, 'p1', action, 0));
@@ -186,38 +186,35 @@ test('Market rents, takeovers, upgrades, departures and eight-round final valuat
   assert.equal(v.wealth[b],m.scores[b]+m.lots[5].price+25);
 });
 
-test('Prism Relay protects hands, rejects illegal moves and completes a match', () => {
-  const room = table('relay', 4);
-  assert.throws(() => updateRoom(room, 'p1', { type: 'draw', turn: room.match.turn }, 0));
-  assert.throws(() => act(room, 'play', { card: -1, pile: 0 }));
-  for (let i = 0; i < 5000; i++) {
-    const m = room.match;
-    const all = [...m.cards.stock, ...m.cards.discard, ...Object.values(m.hands).flat(), ...m.piles.map(p => p.card)];
-    assert.equal(all.length, 116);
-    assert.equal(new Set(all).size, 116);
-    if (m.phase === 'finished') {
-      assert.equal(m.scores[m.winner], 3);
-      return;
-    }
-    if (m.phase === 'result') {
-      updateRoom(room, 'p0', { type: 'sync' }, m.advanceAt);
-      continue;
-    }
-    const { identity } = room.players.find(p => p.id === m.actor);
-    const v = viewRoom(room, identity, 0).match;
-    assert.ok(!v.hands && !v.cards);
-    assert.equal(v.hand.length, v.counts[v.actor]);
-    const card = v.hand.find(c => c.targets.length);
-    if (!card) act(room, 'draw');
-    else {
-      assert.throws(() => act(room, 'draw'));
-      const data = { card: card.card, pile: card.targets[0], color: 'Iris' };
-      if (!card.color) assert.throws(() => act(room, 'play', { ...data, color: 'fake' }));
-      act(room, 'play', data);
-      assert.equal(m.piles[data.pile].color, card.color ?? 'Iris');
-    }
+test('Crazy Eights is one game with optional host-controlled power-ups', () => {
+  assert.equal(games.filter(g => ['relay','eights'].includes(g.id)).length,1);
+  for (const powerups of [false,true]) {
+    const r = table('eights');
+    const settings = { type:'switch', selection:r.selection, game:'eights', powerups };
+    assert.throws(() => updateRoom(r,'p1',settings,1));
+    updateRoom(r,'p0',settings,1);
+    updateRoom(r,'p0',{type:'start',selection:r.selection},2);
+    const m = r.match;
+    const [a,b,c] = m.order;
+    assert.equal(m.powerups,powerups);
+    m.hands[a]=[0,6,9,10];
+    m.top=1;
+    m.suit='♣';
+    assert.throws(() => act(r,'draw'));
+    assert.throws(() => act(r,'play',{card:6,suit:'invalid'}));
+    act(r,'play',{card:0});
+    assert.equal(m.hands[b].length, powerups ? 7 : 5);
+    m.actor=a;
+    act(r,'play',{card:9});
+    assert.equal(m.actor,powerups?c:b);
+    m.actor=a;
+    act(r,'play',{card:10});
+    assert.equal(m.direction,powerups?-1:1);
+    m.actor=a;
+    act(r,'play',{card:6,suit:'♥'});
+    assert.equal(m.suit,'♥');
+    assert.deepEqual(m.winners,[a]);
   }
-  assert.fail('Match did not complete');
 });
 
 test('best five of seven handles wheel, full houses, flush kickers and playing the board', () => {

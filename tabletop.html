@@ -8,12 +8,14 @@
   <title>Tabletop Mode · Tablewild</title>
   <link rel="icon" href="./assets/tablewild-180.png">
   <link rel="stylesheet" href="./src/tabletop.css">
+  <link rel="stylesheet" href="./src/tabletop-room.css">
   <script type="module" src="./src/tabletop.js"></script>
 </head>
 <body>
   <header>
     <a href="./" class="brand"><img src="./assets/tablewild-180.png" alt="" width="38" height="38">Tablewild</a>
     <a href="./" id="home">Main menu</a>
+    <button type="button" id="edit-wildling" aria-haspopup="dialog">Wildling</button>
     <div class="actions" id="tools" hidden>
       <button id="manage">Manage table</button>
       <button id="leave">Leave</button>
@@ -23,8 +25,7 @@
   <main>
     <section id="entry">
       <div class="intro">
-        <div class="fan" aria-hidden="true"><i></i><i></i><i>✦</i></div>
-        <p class="kicker">Tablewild &nbsp; / &nbsp; VTT edition</p>
+        <div class="lobby-table" id="lobby-table" aria-hidden="true"><div class="lobby-surface"><span></span><span></span></div></div>
         <h1>Tabletop Mode</h1>
         <p>Gather your friends around a private table. Share a room code and play from any device.</p>
       </div>
@@ -37,7 +38,9 @@
         <label id="code-label" hidden>Room code<input id="code" maxlength="14" autocapitalize="characters" spellcheck="false" placeholder="10-character code"></label>
         <div id="game-fields">
           <label>Game<select id="game"></select></label>
+          <label class="power" hidden><input type="checkbox" role="switch" id="power">Power-ups</label>
           <p id="rules"></p>
+          <p id="warning" class="timing" hidden></p>
           <small id="limits"></small>
         </div>
         <button class="primary" id="enter">Create room</button>
@@ -48,14 +51,21 @@
         <div><p class="kicker" id="round"></p><h1 id="title"></h1></div>
         <div class="invite"><strong id="room-code"></strong><button id="copy">Copy invite</button></div>
       </div>
-      <ul id="players" aria-label="Players and scores"></ul>
-      <div class="felt">
-        <div id="center"></div>
-        <p id="status" role="status"></p>
-        <div id="answers"></div>
-        <button class="primary" id="start" hidden>Start game</button>
-        <button id="claim" hidden>Take over as host</button>
+      <p id="room-warning" class="timing" hidden></p>
+      <div id="table-stage" class="table-stage">
+        <ul id="players" role="list" aria-label="Players and scores"></ul>
+        <div class="table-shell">
+          <div class="felt">
+            <div id="center"></div>
+            <p id="status" role="status"></p>
+            <div id="answers"></div>
+            <button class="primary" id="start" hidden>Start game</button>
+            <button id="claim" hidden>Take over as host</button>
+          </div>
+        </div>
       </div>
+      <details class="table-emotes"><summary>Emotes</summary><div id="emote-buttons"></div></details>
+      <span class="sr-only" id="emote-status" role="status"></span>
       <section id="hand" hidden>
         <div class="hand-bar">
           <div><h2>Your hand</h2><small id="hint"></small></div>
@@ -65,11 +75,32 @@
       </section>
     </section>
   </main>
-  <dialog id="play-card" aria-label="Choose a pile"></dialog>
+  <dialog id="play-card" aria-label="Choose an option"></dialog>
+  <dialog id="wildling-editor" aria-labelledby="wildling-title">
+    <div class="room-bar"><h2 id="wildling-title">Your Wildling</h2><button type="button" id="wildling-close">Close</button></div>
+    <form id="wildling-form">
+      <div class="wildling-dressing">
+        <div class="wildling-mirror">
+          <div id="wildling-preview" role="img" aria-label="Preview of your Wildling"></div>
+          <p id="wildling-destination"></p>
+          <a href="./" id="wildling-signin" hidden>Sign in from the main menu</a>
+        </div>
+        <div id="wildling-fields" role="group" aria-label="Appearance"></div>
+      </div>
+      <p id="wildling-status" role="status"></p>
+      <div class="wildling-editor-actions">
+        <button type="button" id="wildling-random">Randomize</button>
+        <button type="button" id="wildling-reset">Reset</button>
+        <button class="primary" id="wildling-save">Save Wildling</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="settings">
     <div class="room-bar"><h2>Manage table</h2><button id="close">Close</button></div>
     <label>Game<select id="change"></select></label>
+    <label class="power" hidden><input type="checkbox" role="switch" id="change-power">Power-ups</label>
     <p id="change-info"></p>
+    <p id="change-warning" class="timing" hidden></p>
     <p>Changing games clears hands and scores. Everyone stays in the room.</p>
     <button class="primary" id="switch">Return to lobby</button>
     <h3>Players</h3>

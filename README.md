@@ -12,9 +12,23 @@ To install Tablewild, open the hosted HTTPS site and choose **Install app** on t
 
 Choose **Tabletop Mode** on the home page. Create a room and share its 10-character code or invite link. On localhost, share the code with friends using a copy of the same frontend. A localhost link only works on your own device. Guests can reload in the same tab to recover their seat. Signed-in players can rejoin with their account.
 
+Open **Wildling** in the Tabletop header to customize your avatar. The preview updates as you choose cosmetics. Choose **Save Wildling** to share your appearance with everyone at the table. Signed-in players keep their appearance across rooms and devices. Guest appearances stay in the current browser. All cosmetics are free. Open **Emotes** below the table to send a reaction to the room.
+
 **Cards Against People** uses original playtest cards. With 3–8 players, the host can start the deal. Everyone except the judge submits one or two cards in order. After the last submission the judge chooses from shuffled answers. The winner earns a point and the next judge gets a new prompt automatically. First to five wins.
 
-**Prism Relay** seats 2–8. Match a color or symbol on either pile. A Prism sets a new color, Flip reverses direction, Leap skips a player and Surge gives the next player two cards. If stuck, draw once to end your turn. Empty your hand to win a round. Win three rounds to finish.
+**Chess** uses the first two seats for White and Black. Other players can watch. Select a piece to highlight legal moves. Castling, promotion, en passant, checkmate, stalemate, repetition and the fifty-move rule are handled by the server using the bundled chess.js 1.4.0 library. Its license is included in `chess-lib.js`.
+
+**Mafia** seats 4–8. Open your secret role to learn your assignment. Nights last up to 45 seconds. The Mafia targets a player, the doctor protects one and the detective, included at five or more seats, investigates. Daytime discussion and voting last up to 90 seconds. Ties spare everyone. Town wins by eliminating the Mafia, the Mafia wins at parity, and the game ends in a draw after twelve unresolved days.
+
+**Echo Fleet** seats 2–8. Shuffle or position three hidden ships and lock your layout. Take turns firing at one opponent or spending one of two sonar charges to count hull squares in a 3 × 3 area. The last fleet afloat wins.
+
+**Spoons** seats 3–8. Pick one card to pass each beat. The dealer draws from the stock and the last player discards. Four of a kind lets you grab the first spoon. A shared countdown opens the race for the rest. One player is eliminated per deal. If multiple players miss the deadline, one of them is eliminated at random. A fast connection can give a player an advantage. Keep the tab visible.
+
+**Crazy Eights** seats 2–8. Match rank or suit, play an eight to name a suit, or draw until you can play. First empty hand wins. If everyone is blocked with no cards to draw, fewest cards wins. The host can enable **Power-ups** when creating a room or from **Manage table**. A two adds two cards to the next hand, a jack skips a seat and a queen reverses play. Changing rules mid-game returns everyone to the lobby.
+
+**Ink Sprint** seats 2–8. Everyone draws twice. The artist has 75 seconds per word. The first correct guess earns two points and the artist earns one. Strokes are shared when you lift your finger or mouse. Slow connections can delay strokes and guesses.
+
+**Conquest** seats 2–8. Reinforce your fantasy realms and make up to three marches per turn. All but one troop move to an adjacent realm. In battle each side adds a die roll to its army strength. Keeps grant one extra defense, and defenders win ties. Capture thirteen realms or lead at the end of round ten.
 
 **Texas Hold’em** seats 2–8 with 1,000 play chips each and 5/10 blinds. Bet amounts are street totals. Short stacks can go all-in for less than a full raise. The table handles side pots, ties and automatic showdowns. Folded cards stay private. The last stack wins. If an active player leaves, the interrupted hand is canceled and the remaining players get their bets back.
 
@@ -24,7 +38,7 @@ Choose **Tabletop Mode** on the home page. Create a room and share its 10-charac
 
 **Market Dominance** seats 2–8. Choose one of two routes each turn and collect 25 income. Buy an available business or open a 20-second sealed auction. Ties favor the traveler, then clockwise seat order. Visiting another owner costs rent and lets you offer a takeover. Owners have 25 seconds to respond. Upgrade your own lots up to twice for 35 each, adding 25 in value and 12 in rent per upgrade. Each other business in the same district you own adds 8 rent. After eight rounds the highest combined cash and property value wins.
 
-Use **Manage table** to return everyone to the game selector or remove a disconnected player. New players join on the next deal or the next game for LIER and Market Dominance. Leaving transfers hosting to the next seat. If the host disconnects, a player can claim the role after two minutes. Empty rooms close immediately. Inactive rooms expire after 24 hours.
+Use **Manage table** to return everyone to the game selector or remove a disconnected player. New arrivals can watch until the next game, or join the next deal in Cards Against People, 21 and Texas Hold’em. A departure can restart the current game. Leaving transfers hosting to the next seat. If the host disconnects, a player can claim the role after two minutes. Empty rooms close immediately. Inactive rooms expire after 24 hours.
 
 The standalone page uses the `tablewild-tabletop` Edge Function and its own migration. Only the function reads the complete room. The shared `catalog.js` contains game descriptions, `room.js` handles membership, and `games.js` dispatches actions to each game's rules module. Each game provides its own player view. Card games use `deck.js` for draws and shuffling. Run `node --test tests/tabletop.test.js tests/tabletop-games.test.js` to exercise them without a network connection.
 

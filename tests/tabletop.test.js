@@ -119,7 +119,7 @@ test('HTTP handler isolates account and guest seats, merges racing submissions a
       row = state.players.length ? { code, state, revision: revision + 1 } : null;
       return true;
     },
-  }, async bearer => bearer === 'Bearer signed' ? 'verified-user' : null);
+  }, async bearer => bearer === 'Bearer signed' ? { id: 'verified-user' } : null);
   async function call(key, type, data = {}, expected = 200) {
     const headers = key.length === 1 ? { 'X-Tablewild-Key': key.repeat(64) } : { Authorization: 'Bearer ' + key };
     const response = await api(new Request('http://localhost', {

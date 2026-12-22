@@ -23,6 +23,6 @@ export async function send(action) {
     cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000),
   });
   const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.error || 'Room unavailable.'), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(data.error || 'Tabletop service unavailable.'), { status: response.status });
   return data;
 }

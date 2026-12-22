@@ -6,7 +6,7 @@ function cardCount(n) {
   return n + (n === 1 ? ' card' : ' cards');
 }
 
-function countdown(end, ui) {
+export function countdown(end, ui) {
   const badge = ui.node('strong', '', 'deadline');
   ui.$('status').append(' ', badge);
   function tick() {

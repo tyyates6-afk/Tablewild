@@ -132,24 +132,7 @@ li b { color: var(--accent); font-size: .85rem }
 
 .acting { border-color: #ffce80; background: #40323c }
 #center .last { font-size: .9rem; color: #d2e7e2; overflow-wrap: anywhere }
-.piles,.palette,.bets,.poker-row,.showdown { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: center }
-.Rose { --hue: #ff91ac }
-.Tide { --hue: #89caff }
-.Mint { --hue: #76e7bc }
-.Gold { --hue: #ffcf66 }
-.Iris { --hue: #caa6ff }
-.wild { --hue: linear-gradient(145deg,#ffaac0,#fee693,#8cebd4,#c8adff) }
-.prism,.palette button {
-  border-radius: 14px; background: var(--hue); color: #201a29; border: 2px solid #fff8;
-  font-weight: 700; box-shadow: inset 0 0 0 4px #22173415,0 4px 8px #100c1959;
-}
-.prism { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 4px; justify-content: space-between }
-.prism strong { font-size: clamp(1.2rem,4vw,1.7rem); letter-spacing: -.04em }
-.prism small { color: inherit; font-weight: 600 }
-.prism:enabled:hover,.palette [aria-pressed=true] { outline: 3px solid white }
-.prism:disabled { opacity: .58 }
-.piles .prism { width: min(41%,135px); min-height: 140px }
-#room[data-game=relay] #cards { grid-template-columns: repeat(auto-fit,minmax(min(28%,130px),1fr)) }
+.bets,.poker-row,.showdown { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: center }
 #play-card > button:last-child { width: 100%; margin-top: 14px }
 .poker-row { flex-wrap: nowrap; gap: clamp(4px,1vw,10px); margin: 12px auto }
 .poker-card {
@@ -167,8 +150,6 @@ li b { color: var(--accent); font-size: .85rem }
   .bets { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); width: 100% }
   .bets input { width: 100%; min-width: 0 }
   .bets button:last-child:nth-child(5) { grid-column: 1 / -1 }
-  #room[data-game=relay] #cards { gap: 8px }
-  .prism small { font-size: .75rem }
 }
 
 .deadline { display: inline-block; min-width: 3em; border-radius: 12px; background: #193632; padding-inline: 8px }
@@ -216,4 +197,85 @@ li b { color: var(--accent); font-size: .85rem }
   .lot span { font-size: 1.05em }
   [data-game=lier] .hand-bar > div { flex: 1 1 110px }
   #room[data-game=lier] #cards { grid-template-columns: repeat(5,minmax(0,1fr)); gap: 6px }
+}
+
+.power { display: flex; gap: 12px; align-items: center; cursor: pointer }
+.power input { appearance: none; width: 50px; min-height: 28px; margin: 0; padding: 3px; border-radius: 22px; cursor: pointer }
+.power input::before { content: ""; display: block; background: #fff; width: 20px; height: 20px; border-radius: 100% }
+.power input:checked { background: #9470df }
+.power input:checked::before { transform: translateX(22px) }
+.timing { margin: 12px 0; padding: 10px 14px; background: #453229; color: #ffdeae; border-left: 3px solid #f9bb68; border-radius: 6px }
+#play-card button { margin: 10px 4px 2px; min-width: 48px }
+#play-card h2 + button { margin-left: 0 }
+.board-options,.waters,.brushes { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px }
+.board-options { margin-bottom: 12px }
+.board-options select,.brushes select { width: auto; max-width: 100%; margin: 0 }
+.waters section { flex: 0 1 340px; min-width: 0 }
+.sea,.chessboard,.province-map { display: grid; margin: 8px auto; overflow: hidden; border: 3px solid #191622; border-radius: 10px; box-shadow: 0 6px 18px #15121a60 }
+.sea { grid-template-columns: repeat(7,1fr); max-width: 340px; background: #223348; gap: 2px }
+.chessboard { grid-template-columns: repeat(8,1fr); max-width: 530px; border-color: #624635 }
+.sea button,.chessboard button,.province-map button {
+  position: relative; min-height: 0; min-width: 0; aspect-ratio: 1; padding: 0;
+  border: 0; border-radius: 0; line-height: 1; touch-action: manipulation; opacity: 1
+}
+.sea button { border-radius: 3px; color: #fff; background: #336589; font-size: 1.17rem }
+.sea button.hull { background: #9776d4 }
+.sea button.miss { background: #1c3a51 }
+.sea button.hit { background: #c74740 }
+.sea button small,.chessboard small { position: absolute; left: 2px; top: 2px; font-size: .62rem; color: inherit }
+.chessboard button { background: #f8e8c6; color: #5a4939; font-size: clamp(1.4rem,8.5vw,3.3rem) }
+.chessboard .dark { background: #967258; color: #ffebce }
+.chessboard .previous { background: #d8b25f }
+.chessboard .file { inset: auto 2px 2px auto }
+.chessboard span { font-family: "Segoe UI Symbol","DejaVu Sans",serif; font-weight: normal; color: #201725 }
+.chessboard span.white { color: #fffdf6; -webkit-text-stroke: 1px #211831; filter: drop-shadow(0 1px 1px #140d24) }
+.chessboard .legal::after { position: absolute; inset: 34%; border-radius: 100%; background: #3b236da8; content: "" }
+.chessboard .legal:has(span)::after { inset: 1px; background: transparent; border: 4px solid #993d51 }
+.chessboard .selected,.sea button:enabled:hover,.province-map .selected { box-shadow: inset 0 0 0 4px #fcce44 }
+.chessboard button:focus-visible,.sea button:focus-visible,.province:focus-visible { outline-offset: -3px }
+.role { background: #1714209c; padding: 12px; width: min(100%,360px); border-radius: 14px; margin: 12px auto }
+.role summary { cursor: pointer; color: #f0dfff }
+.role strong { font-size: 1.4rem }
+.role button { margin: 6px 4px 0 }
+.party-chat { display: flex; flex: 1 1 100%; padding: 0; border: 0; background: none; gap: 8px; max-width: 520px; box-shadow: none }
+.party-chat input { margin: 0; min-width: 0 }
+.party-log { max-height: 145px; overflow: auto; text-align: left }
+#center .party-log p { background: #0d152858; border-radius: 6px; padding: 5px 10px; margin: 4px auto }
+.spoon-rack { font-size: clamp(2rem,6vw,3.6rem) }
+#room:is([data-game=spoons],[data-game=eights]) #cards { grid-template-columns: repeat(auto-fit,minmax(min(18%,85px),1fr)); gap: 6px }
+.bluff-card:enabled:hover .poker-card { outline: 3px solid var(--accent) }
+.sketch-pad { display: block; width: min(100%,720px); background: #fffdf5; border-radius: 10px; margin: 12px auto }
+.sketch-pad.drawing { touch-action: none; cursor: crosshair }
+.brushes button { text-transform: capitalize }
+.swatch { width: 42px; border: 2px solid #ffffffb0; border-radius: 50%; padding: 0; min-height: 42px }
+.swatch[aria-pressed=true] { outline: 3px solid #ffd377; outline-offset: 2px }
+.faction-1 { --flag:#87343b }
+.faction-2 { --flag:#23548e }
+.faction-3 { --flag:#276236 }
+.faction-4 { --flag:#733f8e }
+.faction-5 { --flag:#914e19 }
+.faction-6 { --flag:#126169 }
+.faction-7 { --flag:#4c4241 }
+.faction-8 { --flag:#953766 }
+#room[data-game=conquest] .seat-caption { border-left: 4px solid var(--flag) }
+.province-map { width: min(100%,740px); grid-template-columns: repeat(6,minmax(0,1fr)); grid-template-rows: repeat(4,1fr); background-size: 100% 100%; aspect-ratio: 720/488; border-color: #624635 }
+.province-map .province { display: block; background: none; aspect-ratio: auto; color: #2f2218; font-size: clamp(.78rem,2vw,1.2rem) }
+.province span { position: absolute; top: 45%; left: 0; right: 0; font-family: Georgia,serif; font-size: .8em; white-space: nowrap }
+.province b,.province small { position: absolute; top: 64%; background: var(--flag); color: white; padding: 3px 6px; min-width: 24% }
+.province b { left: 49%; border-radius: 0 5px 5px 0 }
+.province small { right: 51%; border-radius: 5px 0 0 5px; font-size: 1em; color: #fff4cf }
+.province.legal { outline: 4px solid #f8ffb2; outline-offset: -5px; background: #fff7b744 }
+.province:enabled:hover { background: #ffffff50 }
+@media(max-width:640px) {
+  #room:is([data-game=chess],[data-game=conquest],[data-game=fleet],[data-game=sketch]) .felt { padding-inline: 4px; border-radius: 22px }
+  .chessboard small { font-size: .48rem; left: 1px; top: 1px }
+  .chessboard .file { inset: auto 1px 1px auto }
+  .province-map { aspect-ratio: 1.16 }
+  .province b,.province small { font-size: .8rem; padding: 2px; top: 58% }
+  .province span { font-size: clamp(.52rem,2vw,.8rem); top: 40% }
+  .waters { flex-direction: column }
+  .waters section { width: 100%; flex-basis: auto }
+  .sea button small { font-size: .5rem }
+  .brushes { gap: 6px }
+  .swatch { width: 32px; min-height: 32px }
 }

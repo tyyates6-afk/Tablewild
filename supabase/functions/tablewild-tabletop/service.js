@@ -1,5 +1,6 @@
 import { createRoom, updateRoom, viewRoom } from './room.js';
 import { requireMove } from './validation.js';
+import { normalizeWildling } from './wildling-data.js';
 
 const headers = {
   'Access-Control-Allow-Origin': '*',
@@ -16,14 +17,17 @@ const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), n =
 async function identify(request, account) {
   const token = request.headers.get('authorization');
   if (token) {
-    const id = /^Bearer \S+$/i.test(token) && await account(token);
-    if (!id) fail(401, 'Sign in again from the main menu.');
-    return 'account:' + id;
+    const user = /^Bearer \S+$/i.test(token) && await account(token);
+    if (!user?.id) fail(401, 'Sign in again from the main menu.');
+    return {
+      identity: 'account:' + user.id, token,
+      appearance: user.appearance ? normalizeWildling(user.appearance) : undefined,
+    };
   }
   const key = request.headers.get('x-tablewild-key');
   if (!/^[a-f0-9]{64}$/.test(key ?? '')) fail(401, 'A private seat key is required.');
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
-  return 'guest:' + btoa(String.fromCharCode(...new Uint8Array(digest)));
+  return { identity: 'guest:' + btoa(String.fromCharCode(...new Uint8Array(digest))) };
 }
 
 async function input(request) {
@@ -44,14 +48,25 @@ async function input(request) {
   catch { fail(400, 'Invalid action.'); }
 }
 
-export function handler(store, account) {
+export function handler(store, account, saveAppearance) {
   return async request => {
     if (request.method === 'OPTIONS') return new Response(null, { headers });
     try {
       if (request.method !== 'POST') fail(405, 'Use POST.');
       const action = await input(request);
       requireMove(typeof action?.type === 'string', 'Missing action.');
-      const identity = await identify(request, account);
+      const { identity, token, appearance } = await identify(request, account);
+      if (action.type === 'wildling-profile') return json({ signedIn: !!token, appearance });
+      if (action.type === 'save-wildling') {
+        if (!token) fail(401, 'Sign in to save your Wildling to your account.');
+        requireMove(action.appearance && typeof action.appearance === 'object'
+          && !Array.isArray(action.appearance), 'Choose an appearance.');
+        const saved = normalizeWildling(action.appearance);
+        await saveAppearance(token, saved);
+        return json({ appearance: saved });
+      }
+      // Signed-in seats always reflect their verified account, never a client override.
+      if (token) action.appearance = appearance ?? null;
       if (action.type === 'create') {
         const now = Date.now();
         const room = createRoom(identity, action, now);

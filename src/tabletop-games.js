@@ -1,12 +1,28 @@
-import { colors } from '../supabase/functions/tablewild-tabletop/catalog.js';
+import { games } from '../supabase/functions/tablewild-tabletop/catalog.js';
+import { chess, fleet, conquest } from './tabletop-boards.js';
+import { mafia, spoons, eights } from './tabletop-party.js';
+import { sketch } from './tabletop-ink.js';
 import { blackjack, lier, market } from './tabletop-more.js';
 
 export function seatDetails({ match: m, game }, p, item, node) {
   if (m.actor === p.id) item.classList.add('acting');
   if (p.waiting) {
-    item.append(node('small', p.out ? 'Out' : ['market','lier'].includes(game) ? 'Next game' : 'Next deal'));
+    item.append(node('small', p.out ? 'Out' : games.find(g => g.id === game).fixed || ['market','lier'].includes(game) ? 'Watching' : 'Next deal'));
     return;
   }
+  if (game === 'chess') return item.append(node('b', m.order[0] === p.id ? 'White' : 'Black'));
+  if (game === 'mafia') {
+    const label = m.alive.includes(p.id) ? (m.winningSide ? m.reveals[p.id] : 'Alive') : 'Out · ' + m.reveals[p.id];
+    return item.append(node('b',label));
+  }
+  if (game === 'fleet') return item.append(node('b', m.phase === 'setup' ? (m.ready.includes(p.id) ? 'Ready' : 'Placing') : m.waters[p.id].remaining + ' HP'));
+  if (game === 'conquest') {
+    const n = m.order.indexOf(p.id)+1;
+    item.classList.add('faction-'+n);
+    return item.append(node('b', '#' + n + ' · ' + p.score + ' lands'));
+  }
+  if (game === 'spoons') return item.append(node('b', !m.active.includes(p.id) ? 'Out' : m.grabbed.includes(p.id) ? 'Safe' : 'Playing'));
+  if (game === 'eights') return item.append(node('b', m.counts[p.id] + ' left'));
   if (game === 'lier') return item.append(node('b', m.counts[p.id] + (m.counts[p.id] === 1 ? ' card' : ' cards')));
   if (game === 'blackjack') {
     item.append(node('b', p.score + ' chips'));
@@ -30,7 +46,6 @@ export function seatDetails({ match: m, game }, p, item, node) {
     }
     item.append(node('b', p.score + ' chips'));
   } else {
-    if (game === 'relay') item.append(node('small', m.counts[p.id] + ' cards'));
     item.append(node('b', p.score + ' pt'));
   }
 }
@@ -41,68 +56,6 @@ function button(node, label, click, primary = false) {
   return el;
 }
 
-function relayFace(node, card, tag = 'div') {
-  const el = node(tag, '', 'prism ' + (card.color || 'wild'));
-  el.append(node('small', card.color || 'Any color'), node('strong', card.rank));
-  return el;
-}
-
-function relay({ match: m, me }, { $, node, request, player }) {
-  const piles = node('div', '', 'piles');
-  for (const [i, pile] of m.piles.entries()) {
-    const face = relayFace(node, pile);
-    face.append(node('small', 'Pile ' + (i + 1)));
-    piles.append(face);
-  }
-  $('center').append(node('p', m.direction === 1 ? '↻ Clockwise' : '↺ Counterclockwise'), piles);
-  if (m.phase !== 'play') {
-    $('status').textContent = !m.winner ? 'Blocked round. Dealing again…' :
-      player(m.winner).name + (m.phase === 'finished' ? ' wins the game!' : ' wins the round! Dealing again…');
-    return;
-  }
-  $('status').textContent = me === m.actor
-    ? m.canDraw ? 'No matches. Draw to end your turn.' : 'Your turn · Pick a matching card'
-    : player(m.actor).name + ' is playing';
-  if (m.canDraw) $('answers').append(button(node, 'Draw one', () => request({ type: 'draw' }), true));
-  if (!m.hand.length) return;
-  $('hand').hidden = false;
-  $('hint').textContent = 'Flip reverses · Leap skips · Surge adds two';
-  for (const card of m.hand) {
-    const el = relayFace(node, card, 'button');
-    el.disabled = m.actor !== me || !card.targets.length;
-    el.onclick = () => {
-      const dialog = $('play-card');
-      dialog.replaceChildren(node('h2', 'Play ' + (card.color || '') + ' ' + card.rank));
-      let color = card.color;
-      if (!color) {
-        const picker = node('div', '', 'palette');
-        dialog.append(node('p', 'Choose the next color'), picker);
-        for (const hue of colors) {
-          const option = button(node, hue, () => {
-            color = hue;
-            for (const other of picker.children) other.setAttribute('aria-pressed', other === option);
-            for (const target of dialog.querySelectorAll('.target')) target.disabled = false;
-          });
-          option.className = hue;
-          picker.append(option);
-        }
-      }
-      for (const pile of card.targets) {
-        const top = m.piles[pile];
-        const target = button(node, 'Pile ' + (pile + 1) + ' · ' + top.color + ' ' + top.rank, () => {
-          dialog.close();
-          request({ type: 'play', card: card.card, pile, color });
-        }, true);
-        target.classList.add('target');
-        target.disabled = !color;
-        dialog.append(target);
-      }
-      dialog.append(button(node, 'Cancel', () => dialog.close()));
-      dialog.showModal();
-    };
-    $('cards').append(el);
-  }
-}
 
 function pokerCards(node, cards, count) {
   const row = node('div', '', 'poker-row');
@@ -166,16 +119,16 @@ function holdem({ match: m, me }, { $, node, request, player }) {
   $('answers').append(controls);
 }
 
-const renderers = { relay, holdem, blackjack, lier, market };
+const renderers = { chess, fleet, conquest, mafia, spoons, eights, sketch, holdem, blackjack, lier, market };
 export function renderGame(room, ui) {
   const { $, node, player } = ui;
   const { last } = room.match;
-  $('center').replaceChildren();
+  if (room.game !== 'sketch') $('center').replaceChildren();
   renderers[room.game](room, { ...ui, pokerCards, button });
   if (last) $('center').append(node('p', player(last.id).name + ' ' + last.text, 'last'));
-  if (player(room.me).waiting) {
+  if (player(room.me).waiting && room.game !== 'sketch') {
     const out = player(room.me).out;
     $('center').append(node('p', out ? 'Out of chips · Watching'
-      : ['market','lier'].includes(room.game) ? 'Watching until the next game' : 'Watching until the next deal'));
+      : games.find(g => g.id === room.game).fixed || ['market','lier'].includes(room.game) ? 'Watching until the next game' : 'Watching until the next deal'));
   }
 }

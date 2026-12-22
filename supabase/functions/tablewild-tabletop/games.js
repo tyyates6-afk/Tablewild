@@ -1,24 +1,29 @@
 import { games } from './catalog.js';
 import { blanks } from './blanks.js';
 import { holdem } from './holdem.js';
-import { relay } from './relay.js';
 import { blackjack } from './blackjack.js';
 import { lier } from './lier.js';
 import { market } from './market.js';
+import { mafia } from './mafia.js';
+import { fleet } from './fleet.js';
+import { spoons, eights } from './classic-cards.js';
+import { sketch } from './sketch.js';
+import { conquest } from './conquest.js';
+import { chess } from './chess.js';
 import { requireMove } from './validation.js';
 
-const engines = { blanks, holdem, relay, blackjack, lier, market };
+const engines = { blanks, holdem, blackjack, lier, market, mafia, fleet, spoons, eights, sketch, conquest, chess };
 
 export function handleDeparture(room, id, now) {
   const engine = engines[room.game];
   if (engine.leave) engine.leave(room.match, id, now);
-  else start(room, room.match.round + 1, room.match);
+  else start(room, room.match.round + 1, room.match, now);
 }
 
-export function start(room, round = 1, interrupted = null) {
+export function start(room, round = 1, interrupted = null, now = Date.now()) {
   const spec = games.find(g => g.id === room.game);
   requireMove(room.players.length >= spec.min, 'Invite more players before starting.');
-  engines[room.game].start(room, round, interrupted);
+  engines[room.game].start(room, round, interrupted, now);
 }
 
 export function nextRound({ match, players, game }, now) {

@@ -11,7 +11,16 @@ async function account(authorization: string) {
   if (response.status >= 500 || response.status === 429) throw new Error('Auth service unavailable');
   if (!response.ok) return null;
   const user = await response.json();
-  return user.is_anonymous ? null : user.id;
+  return user.is_anonymous ? null : { id: user.id, appearance: user.user_metadata?.tablewild_wildling };
 }
 
-Deno.serve(handler(store, account));
+async function saveAppearance(authorization: string, appearance: Record<string, string>) {
+  const response = await fetch(project + '/auth/v1/user', {
+    method: 'PUT',
+    headers: { apikey: Deno.env.get('SUPABASE_ANON_KEY')!, authorization, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ data: { tablewild_wildling: appearance } }),
+  });
+  if (!response.ok) throw new Error('Wildling save failed');
+}
+
+Deno.serve(handler(store, account, saveAppearance));
