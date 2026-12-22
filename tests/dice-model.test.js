@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { readDie } from '../src/dice-model.js';
+import { d4RestPose, readDie } from '../src/dice-model.js';
 import { evaluateRoll } from '../supabase/functions/tablewild-live/dice-engine.js';
 import { makeChatEntry, chatForViewer } from '../supabase/functions/tablewild-live/chat-data.js';
 
@@ -14,13 +14,27 @@ for (const [value, expected] of [[1,32], [2,795], [3,1317], [4,135]]) {
   test('d4 result ' + value + ' puts all three matching engravings at the top', () => {
     const roll = evaluateRoll('d4+5', { random: () => (value - .5) / 4 });
     assert.equal(roll.total, value + 5);
-    const columns = model.tips[roll.dice[0].value - 1];
+    const columns = d4RestPose(model.tips[roll.dice[0].value - 1]);
+    const height = columns.map(column => column[1]);
     const { position, index } = model.parts[1];
-    // Undo the preview camera elevation to measure height above the table.
-    const height = columns.map(([,y,z]) => .90733 * y + .42041 * z);
     const upper = index.filter(i => height.reduce((sum, h, k) =>
       sum + h * position[3*i + k], 0) > .3);
     assert.equal(upper.length / 3, expected);
+
+    const body = model.parts[0];
+    const ground = Math.min(...Array.from(body.index, i => height.reduce((sum, h, k) =>
+      sum + h * body.position[3*i + k], 0)));
+    let contactArea = 0;
+    for (let i = 0; i < body.index.length; i += 3) {
+      const corners = Array.from(body.index.slice(i, i + 3), vertex =>
+        [0, 1, 2].map(axis => columns.reduce((sum, column, k) =>
+          sum + column[axis] * body.position[3*vertex + k], 0)));
+      if (!corners.every(([,y]) => Math.abs(y - ground) < .0001)) continue;
+      const [[ax,,az], [bx,,bz], [cx,,cz]] = corners;
+      contactArea += Math.abs((bx - ax) * (cz - az) - (bz - az) * (cx - ax)) / 2;
+    }
+    // The flat portion of the bevelled base spans a broad area.
+    assert.ok(contactArea > .85, `expected a flat base, got area ${contactArea}`);
   });
 }
 

@@ -123,14 +123,14 @@ function rotation(angles) {
 function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled, model }) {
   const transform = rotation;
   ctx.globalAlpha = die.kept === false && settled ? 0.48 : 1;
+  if (die.d4 && model && model(ctx, die.d4, transform, color, x, y, radius, height)) {
+    ctx.globalAlpha = 1;
+    return true;
+  }
   ctx.beginPath();
   ctx.ellipse(x + 4, y + radius * 0.72, radius * (0.86 - height / 450), radius * 0.3, 0, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(5, 3, 10, 0.55)';
   ctx.fill();
-  if (die.d4 && model && model(ctx, die.d4, transform, color, x, y-height, radius)) {
-    ctx.globalAlpha = 1;
-    return true;
-  }
   const vertices = die.points.map(transform);
   const projected = vertices.map(([a, b, z]) => {
     const perspective = (4.4 / (4.4 - z)) * radius;
@@ -262,7 +262,7 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
         let lift = Math.abs(Math.sin(time * Math.PI * 4)) * remaining;
         let rest = [0.19, -0.24, (i % 3 - 1) * 0.12];
         if (die.d4 && model) {
-          // The exported pose already puts the rolled tip upright.
+          // Rock briefly around the face-down resting pose.
           const hop = Math.min(3, Math.floor((1 - Math.sqrt(1 - time)) * 4));
           const span = 7 - 2 * hop;
           const t = (time * 16 - hop * (8 - hop)) / span;

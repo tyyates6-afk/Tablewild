@@ -35,7 +35,43 @@ export function readDie(buffer) {
   return { parts: geometry, tips };
 }
 
+const boardElevation = Math.PI * 40 / 180;
+const boardCos = Math.cos(boardElevation);
+const boardSin = Math.sin(boardElevation);
+const modelScale = 0.98;
+
+export function d4RestPose(previewPose) {
+  // Undo the asset preview camera. The rolled tip is the world-up axis
+  // and the three vertices of the opposite face share one ground height.
+  const elevation = Math.atan2(.47, Math.hypot(1, .17));
+  const cos = Math.cos(elevation), sin = Math.sin(elevation);
+  // Turn a base edge toward the camera so the broad contact face reads clearly.
+  const yaw = Math.PI * 165 / 180;
+  return previewPose.map(([x, y, z]) => {
+    const depth = cos * z - sin * y;
+    return [Math.cos(yaw) * x + Math.sin(yaw) * depth,
+      cos * y + sin * z, Math.cos(yaw) * depth - Math.sin(yaw) * x];
+  });
+}
+
+function drawContactShadow(ctx, x, y, radius, lift) {
+  ctx.save();
+  ctx.translate(x, y);
+  const spread = 1 + lift / radius * .4;
+  ctx.scale(radius * .85 * spread, radius * .78 * boardSin * spread);
+  const fade = 1 / (1 + lift / radius * 3);
+  const shade = ctx.createRadialGradient(0, 0, .25, 0, 0, 1);
+  shade.addColorStop(0, `rgba(12, 7, 19, ${.36 * fade})`);
+  shade.addColorStop(.7, `rgba(12, 7, 19, ${.19 * fade})`);
+  shade.addColorStop(1, 'rgba(12, 7, 19, 0)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(-1, -1, 2, 2);
+  ctx.restore();
+}
+
 function renderer({ parts, tips }) {
+  const restPoses = tips.map(d4RestPose);
+  const body = parts[0].position;
   // Reuse one tiny transparent depth buffer for every d4 on the 2D board.
   const tile = document.createElement('canvas');
   tile.width = tile.height = 192;
@@ -55,7 +91,7 @@ function renderer({ parts, tips }) {
     varying vec3 n, point;
     void main() {
       vec3 p = pose * position;
-      gl_Position = vec4(p.xy * 0.98, -p.z * 0.6, 1.0 - p.z / 12.0);
+      gl_Position = vec4(p.xy * ${modelScale}, -p.z * 0.6, 1.0);
       n = pose * normal; point = p;
     }`);
   shader(gl.FRAGMENT_SHADER, `
@@ -107,14 +143,24 @@ function renderer({ parts, tips }) {
     };
   });
   if (gl.getError() !== gl.NO_ERROR) return null;
-  return (ctx, value, rotate, color, x, y, radius) => {
+  return (ctx, value, rotate, color, x, y, radius, lift) => {
     if (gl.isContextLost()) return false;
+    const world = restPoses[value - 1].map(rotate);
+    const [a, b, c] = world.map(column => column[1]);
+    let lowest = Infinity;
+    for (let i = 0; i < body.length; i += 3) {
+      lowest = Math.min(lowest, a * body[i] + b * body[i+1] + c * body[i+2]);
+    }
+    const camera = world.flatMap(([right, up, depth]) =>
+      [right, boardCos * up - boardSin * depth, boardSin * up + boardCos * depth]);
     const tint = color.toLowerCase() === '#bfa5ff' ? null :
       [1,3,5].map(i => 0.005 + 0.16 * (parseInt(color.slice(i,i+2),16)/255) ** 2.2);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniformMatrix3fv(pose, false, tips[value - 1].flatMap(rotate));
+    gl.uniformMatrix3fv(pose, false, camera);
     draws.forEach(draw => draw(tint));
-    ctx.drawImage(tile, x-radius, y-radius, radius*2, radius*2);
+    drawContactShadow(ctx, x, y, radius, lift);
+    const rise = (-lowest * radius * modelScale + lift) * boardCos;
+    ctx.drawImage(tile, x-radius, y-rise-radius, radius*2, radius*2);
     return true;
   };
 }
