@@ -23,4 +23,13 @@ async function saveAppearance(authorization: string, appearance: Record<string, 
   if (!response.ok) throw new Error('Wildling save failed');
 }
 
-Deno.serve(handler(store, account, saveAppearance));
+const handle = handler(store, account, saveAppearance);
+const revision = Deno.env.get('DENO_DEPLOYMENT_ID')?.match(/_(\d+)$/)?.[1];
+Deno.serve(async (request) => {
+  const response = await handle(request);
+  if (revision) {
+    response.headers.append('Access-Control-Expose-Headers', 'X-Tablewild-Backend-Revision');
+    response.headers.set('X-Tablewild-Backend-Revision', 'v' + revision);
+  }
+  return response;
+});

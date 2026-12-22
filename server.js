@@ -1,10 +1,20 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { serveCampaignInbox } from './campaign-inbox.js';
 
 const host = '127.0.0.1';
 const port = Number(process.env.PORT || 4173);
+let frontendRevision;
+try {
+  frontendRevision = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: new URL('.', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+  }).trim();
+} catch { /* Source archives can be served without a Git checkout. */ }
 const files = {
+  '/package.json': ['package.json', 'application/json'],
+  '/src/version.js': ['src/version.js', 'text/javascript; charset=utf-8'],
+  '/src/version.css': ['src/version.css', 'text/css; charset=utf-8'],
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
   '/tabletop.html': ['tabletop.html', 'text/html; charset=utf-8'],
@@ -108,6 +118,11 @@ const server = createServer(async (request, response) => {
     return;
   }
   const route = request.url.split('?', 1)[0];
+  if (route === '/build-info.json') {
+    response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+    response.end(request.method === 'HEAD' ? undefined : JSON.stringify({ frontendRevision, local: true }));
+    return;
+  }
   if (!Object.hasOwn(files, route)) {
     response.writeHead(404).end();
     return;

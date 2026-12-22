@@ -178,18 +178,18 @@ function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled, mod
 // Launch coordinates are fractions of the viewport. Each tile crossed in
 // unfolded space is one rebound. The mirrored endpoint is the landing slot.
 export const throwPaths = [
-  { launch: [0, .24], tiles: [1, 0], spin: [9, 14, -7] },
-  { launch: [0, .70], tiles: [1, -1], spin: [-13, 8, 12] },
-  { launch: [0, .44], tiles: [2, 1], spin: [15, -12, 6] },
-  { launch: [1, .33], tiles: [-1, 0], spin: [-8, -15, 10] },
-  { launch: [1, .80], tiles: [-1, -1], spin: [14, -8, -13] },
-  { launch: [1, .55], tiles: [-2, 1], spin: [-16, 12, -8] },
-  { launch: [.29, 0], tiles: [0, 1], spin: [15, 7, 9] },
-  { launch: [.77, 0], tiles: [-1, 1], spin: [12, -10, 14] },
-  { launch: [.42, 0], tiles: [1, 2], spin: [-16, -9, 7] },
-  { launch: [.72, 1], tiles: [0, -1], spin: [-12, 8, -14] },
-  { launch: [.22, 1], tiles: [1, -1], spin: [16, 6, -9] },
-  { launch: [.56, 1], tiles: [-1, -2], spin: [-14, 11, 10] },
+  { launch: [0, .24], tiles: [1, 0], landing: [.83, .22], spin: [9, 14, -7] },
+  { launch: [0, .70], tiles: [1, -1], landing: [.82, .82], spin: [-13, 8, 12] },
+  { launch: [0, .44], tiles: [2, 1], landing: [.62, .18], spin: [15, -12, 6] },
+  { launch: [1, .33], tiles: [-1, 0], landing: [.43, .18], spin: [-8, -15, 10] },
+  { launch: [1, .80], tiles: [-1, -1], landing: [.22, .82], spin: [14, -8, -13] },
+  { launch: [1, .55], tiles: [-2, 1], landing: [.82, .43], spin: [-16, 12, -8] },
+  { launch: [.29, 0], tiles: [0, 1], landing: [.18, .65], spin: [15, 7, 9] },
+  { launch: [.77, 0], tiles: [-1, 1], landing: [.62, .82], spin: [12, -10, 14] },
+  { launch: [.42, 0], tiles: [1, 2], landing: [.18, .42], spin: [-16, -9, 7] },
+  { launch: [.72, 1], tiles: [0, -1], landing: [.82, .65], spin: [-12, 8, -14] },
+  { launch: [.22, 1], tiles: [1, -1], landing: [.2, .2], spin: [16, 6, -9] },
+  { launch: [.56, 1], tiles: [-1, -2], landing: [.42, .82], spin: [-14, 11, 10] },
 ];
 
 export function chooseThrowPath(previous, random = Math.random) {
@@ -205,6 +205,15 @@ export function rebound(launch, target, low, high, tile, progress) {
   const position = launch + (endpoint - launch) * progress;
   const wrapped = ((position % 2) + 2) % 2;
   return low + (1 - Math.abs(1 - wrapped)) * span;
+}
+
+export function landingCenter(path, width, height, radius, columns, rows) {
+  const marginX = radius * (1.14 + (columns - 1) * 1.22);
+  const marginY = radius * (1.32 + (rows - 1) * 1.16);
+  return [
+    marginX + (width - 2 * marginX) * path.landing[0],
+    marginY + (height - 2 * marginY) * path.landing[1],
+  ];
 }
 
 export function setupDiceTray(element, board = document.querySelector('.board-shell')) {
@@ -246,7 +255,7 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       return { left, top, width: right - left, height: bottom - top };
     }
     let landing = landingArea();
-    const compact = landing.width < 430;
+    const compact = width < 430;
     const { result, omitted } = visualDice(roll, compact ? 8 : 12);
     if (!result.length) { hide(); return; }
     const hasD4 = result.some(die => die.d4);
@@ -270,8 +279,8 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     const started = performance.now();
     const columns = Math.min(result.length, compact ? 4 : 6);
     const rows = Math.ceil(result.length / columns);
-    if (duration) previousPath = chooseThrowPath(previousPath);
-    const path = throwPaths[Math.max(0, previousPath)];
+    previousPath = chooseThrowPath(previousPath);
+    const path = throwPaths[previousPath];
 
     function frame(now) {
       if (serial !== number) return;
@@ -281,7 +290,8 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
         landing = landingArea();
         resizeCanvas();
       }
-      const radius = Math.min(compact ? 43 : 58, landing.width / (columns * 2.65), landing.height / (rows * 3.2));
+      const radius = Math.min(compact ? 43 : 58, width / (columns * 3.25), height / (rows * 3.6));
+      const [landingX, landingY] = landingCenter(path, width, height, radius, columns, rows);
       const time = duration ? Math.max(0, Math.min(1, (now - started) / duration)) : 1;
       const remaining = (1 - time) ** 2;
       let tipVisible = false;
@@ -290,8 +300,8 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
         const row = Math.floor(i / columns);
         const column = i % columns;
         const inRow = Math.min(columns, result.length - row * columns);
-        const targetX = landing.left + landing.width / 2 + (column - (inRow - 1) / 2) * radius * 2.44;
-        const targetY = landing.top + landing.height * .47 + (row - (rows - 1) / 2) * radius * 2.32 + Math.sin(i*4)*radius*.18;
+        const targetX = landingX + (column - (inRow - 1) / 2) * radius * 2.44;
+        const targetY = landingY + (row - (rows - 1) / 2) * radius * 2.32 + Math.sin(i*4)*radius*.18;
         const progress = 1 - remaining * (1 + .14 * (i % 5) * time);
         const [launchX, launchY] = path.launch.map(value => value === 0 || value === 1 ? value :
           value + ((i % 5) - 2) * .045);

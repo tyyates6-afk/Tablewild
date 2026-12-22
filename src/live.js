@@ -1,4 +1,5 @@
 import { sharedHandouts, targetedHandouts } from './handout-data.js';
+import { recordBackendRevision } from './version.js';
 import { defaultVision } from '../supabase/functions/tablewild-live/scene-vision.js';
 import { defaultJukebox } from '../supabase/functions/tablewild-live/jukebox-data.js';
 import { defaultAnnotations } from '../supabase/functions/tablewild-live/annotations-data.js';
@@ -78,6 +79,7 @@ async function request(room, action, { method = 'GET', data, image, query = {}, 
     failure.network = true;
     throw failure;
   }
+  recordBackendRevision('RPG', response);
   if (!response.ok) {
     const result = await response.json().catch(() => ({}));
     const failure = new Error(result.error || 'The live room could not be reached.');

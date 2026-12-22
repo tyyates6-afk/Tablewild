@@ -1,0 +1,38 @@
+# TableWild changelog
+
+The early releases below are reconstructed from Git history. The published baseline is **v1.1.11 Beta** at `3f9fd70`. Published test and fix checkpoints count as patch releases. Substantial feature milestones advance the minor version and reset the patch to zero. For example, the completed custom dice set is planned for v1.2.0. The current version lives in `package.json`.
+
+## v1.1.12 Beta — next release
+
+- Show the version and frontend build in the main menu, RPG mode, and Tabletop Mode. Live RPG and Tabletop services report their own revision when available.
+- Give the 12 throw paths separate landing zones across the viewport and route them away from the middle. Keep the custom d4's flat overhead pose and shared roll results.
+
+## v1.1.1–v1.1.11 Beta — December 21–22, 2026
+
+| Version | Commit | Checkpoint |
+| --- | --- | --- |
+| 1.1.11 | `3f9fd70` | Extended dice throws across the viewport with varied screen-edge rebounds. |
+| 1.1.10 | `7163976` | Matched the d4 camera to the overhead map. |
+| 1.1.9 | `902a879` | Set the d4 on a flat face and added a contact shadow. |
+| 1.1.8 | `d54b436` | Switched to the finished tip-reading d4 with matching engravings. |
+| 1.1.7 | `5e01fae` | Added the first engraved custom 3D d4. |
+| 1.1.6 | `5e0046f` | Added shared board dice, illustrated rulebooks, card fans, and Conquest and Market play changes. |
+| 1.1.5 | `52ef1c7` | Renamed the Crazy Eights option to Color Clash. |
+| 1.1.4 | `06c974f` | Expanded the game lineup and redesigned game boards and table layouts. |
+| 1.1.3 | `e4b3605` | Added games and customizable Wildling avatars. |
+| 1.1.2 | `7bc2d64` | Added Blackjack, LIER, and Market Dominance. |
+| 1.1.1 | `493de92` | Added Prism Relay and Texas Hold’em. |
+
+## v1.1.0 — December 21, 2026
+
+- Introduced multiplayer Tabletop Mode with private rooms and shared games in `08661ab`.
+
+## v1.0.x — December 2–20, 2026
+
+- Added live multiplayer and player invitations, synced scenes and map tools, initiative, token HP, and shared handouts.
+- Added character sheet PDF and Universal VTT imports, portable campaign packages, account-linked rooms, mobile tools, and animated player-colored dice.
+- Expanded GM tools, session planning, chat, and backup and recovery workflows. Added Discord account linking and campaign voice links.
+
+## v1.0.0 — December 2, 2026
+
+- First working browser-based virtual tabletop in `f2bd633`.

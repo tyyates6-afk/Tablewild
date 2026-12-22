@@ -1,0 +1,9 @@
+.release-label {
+  font-size: .72rem;
+  font-weight: 500;
+  color: var(--muted, #cec6db);
+  line-height: 1.35;
+}
+.release-label > span { white-space: nowrap }
+.campaign-policy-footer .release-label { display: block; margin-top: .45rem }
+.masthead .release-label { flex-shrink: 0 }

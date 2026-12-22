@@ -1,0 +1,4 @@
+---
+layout: null
+---
+{"frontendRevision": {{ site.github.build_revision | jsonify }}}

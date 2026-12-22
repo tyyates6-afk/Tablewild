@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { chooseThrowPath, rebound, throwPaths } from '../src/dice-tray.js';
+import { chooseThrowPath, landingCenter, rebound, throwPaths } from '../src/dice-tray.js';
 
 test('all throw paths enter from the viewport perimeter and rebound into their landing slots', () => {
   const edges = new Set();
@@ -32,5 +32,26 @@ test('each roll can pick any path except the previous one', () => {
     const expected = throwPaths.map((_, index) => index).filter(index => index !== previous);
     const chosen = expected.map((_, i) => chooseThrowPath(previous, () => (i + .5) / expected.length));
     assert.deepEqual(chosen, expected);
+  }
+});
+
+test('landing zones cover the viewport and throws have routes around the center', () => {
+  for (const [width, height, radius] of [[1440, 900, 58], [375, 667, 43]]) {
+    const quadrants = new Set();
+    const endpoints = new Set();
+    let routesAroundCenter = 0;
+    const pad = radius * 1.14;
+    for (const path of throwPaths) {
+      const target = landingCenter(path, width, height, radius, 1, 1);
+      endpoints.add(target.map(Math.round).join(','));
+      quadrants.add(2 * Number(target[0] > width / 2) + Number(target[1] > height / 2));
+      const nearCenter = Array.from({ length: 201 }, (_, frame) => target.map((end, axis) =>
+        rebound(path.launch[axis], end, pad, [width, height][axis] - pad, path.tiles[axis], frame / 200)))
+        .some(([x, y]) => Math.abs(x / width - .5) < .12 && Math.abs(y / height - .5) < .12);
+      if (!nearCenter) routesAroundCenter++;
+    }
+    assert.equal(endpoints.size, 12);
+    assert.equal(quadrants.size, 4);
+    assert.ok(routesAroundCenter >= 8);
   }
 });

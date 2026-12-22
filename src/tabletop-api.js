@@ -1,4 +1,5 @@
 import { accountApi } from './account-api.js';
+import { recordBackendRevision } from './version.js';
 
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-tabletop';
 let guestKey;
@@ -22,6 +23,7 @@ export async function send(action) {
     method: 'POST', headers, body: JSON.stringify(action),
     cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000),
   });
+  recordBackendRevision('Tabletop', response);
   const data = await response.json();
   if (!response.ok) throw Object.assign(new Error(data.error || 'Tabletop service unavailable.'), { status: response.status });
   return data;

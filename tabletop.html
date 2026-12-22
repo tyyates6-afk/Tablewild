@@ -10,13 +10,16 @@
   <link rel="stylesheet" href="./src/tabletop.css">
   <link rel="stylesheet" href="./src/tabletop-room.css">
   <link rel="stylesheet" href="./src/dice-board.css">
+  <link rel="stylesheet" href="./src/version.css">
   <link rel="stylesheet" href="./src/tabletop-rules.css">
   <script type="module" src="./src/tabletop.js"></script>
+  <script type="module" src="./src/version.js"></script>
 </head>
 <body>
   <header>
     <a href="./" class="brand"><img src="./assets/tablewild-180.png" alt="" width="38" height="38">Tablewild</a>
     <a href="./" id="home">Main menu</a>
+    <small class="release-label"><span data-release-version></span><span data-backend-revision="Tabletop" hidden></span></small>
     <button type="button" id="edit-wildling" aria-haspopup="dialog">Wildling</button>
     <div class="actions" id="tools" hidden>
       <button id="manage">Manage table</button>

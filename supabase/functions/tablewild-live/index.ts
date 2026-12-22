@@ -18,11 +18,16 @@ import { consumedHandoff, handoffLifetime, handoffPlayer, parseHandoffContext } 
 const project = Deno.env.get('SUPABASE_URL');
 const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
 const authKey = Deno.env.get('SUPABASE_ANON_KEY') ?? Deno.env.get('SUPABASE_PUBLISHABLE_KEY');
+const revision = Deno.env.get('DENO_DEPLOYMENT_ID')?.match(/_(\d+)$/)?.[1];
 const headers = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'authorization, content-type, x-tablewild-key',
   'Access-Control-Max-Age': '600',
+  ...(revision && {
+    'Access-Control-Expose-Headers': 'X-Tablewild-Backend-Revision',
+    'X-Tablewild-Backend-Revision': 'v' + revision,
+  }),
   'Cache-Control': 'no-store',
 };
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
