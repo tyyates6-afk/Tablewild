@@ -1,9 +1,9 @@
+import { rollPair } from './roll.js';
 import { shuffled } from './deck.js';
 import { seated, publicTurn, finish, clockwise } from './seats.js';
 import { requireMove } from './validation.js';
 import { connected, territories } from './world-map.js';
 
-const die = () => 1 + Math.floor(crypto.getRandomValues(new Uint32Array(1))[0] / 2**32 * 6);
 function counts(m) {
   return Object.fromEntries(m.order.map(id => [id,m.lands.filter(l => l.owner === id).length]));
 }
@@ -55,7 +55,7 @@ function move(m,id,a) {
     target.troops += amount;
     m.last = { id, text: 'marched from ' + source.name + ' to ' + target.name };
   } else {
-    const attack = die(), defense = die();
+    const [attack, defense] = rollPair(m, id);
     const bonus = target.terrain === 'keep' ? 1 : 0;
     const won = attack + amount > defense + target.troops + bonus;
     if (won) {
@@ -65,11 +65,11 @@ function move(m,id,a) {
       m.scores = counts(m);
     } else source.troops -= Math.ceil(amount/2);
     m.last = { id, text: (won ? 'captured ' : 'was repelled at ') + target.name + ' · Dice ' + attack + ' vs ' + defense + (bonus ? ' + 1 keep' : '') };
-    if (m.scores[id] > m.lands.length / 2) return finish(m,[id]);
+    if (m.scores[id] >= Math.ceil(m.lands.length * 0.75)) return finish(m,[id]);
   }
   if (--m.moves === 0) advance(m);
 }
 
 export const conquest = { start, move, view(m) {
-  return { ...publicTurn(m), lands: m.lands, reserve: m.reserve, moves: m.moves, winners: m.winners, last: m.last };
+  return { ...publicTurn(m), lands: m.lands, reserve: m.reserve, moves: m.moves, winners: m.winners, last: m.last, rolls:m.rolls ?? [] };
 } };

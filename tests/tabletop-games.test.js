@@ -129,11 +129,12 @@ test('LIER collects the full pile on a wrong challenge and cycles king to ace', 
   assert.equal(viewRoom(r,'p1',200).match.rank,'A');
 });
 
-test('Market Dominance hides sealed bids, enforces budgets and awards ties in seat order', () => {
+test('Market Dominance hides sealed bids, enforces budgets and awards ties in seat order', t => {
+  t.mock.method(crypto, 'getRandomValues', buffer => buffer.fill(0));
   const r = table('market');
   const m = r.match, [a,b] = m.order;
-  m.routes = [1,2];
-  act(r,'travel',{steps:m.routes[0]});
+  act(r,'travel');
+  assert.equal(m.stage, 'sale');
   const lot = m.lots[m.positions[a]];
   act(r,'auction');
   const bid = amount => ({ type:'bid', amount, turn:m.turn });
@@ -151,40 +152,42 @@ test('Market Dominance hides sealed bids, enforces budgets and awards ties in se
   assert.equal(m.actor,b);
 });
 
-test('Market rents, takeovers, upgrades, departures and eight-round final valuations', () => {
+test('Market rents, takeovers, upgrades, departures and eight-round final valuations', t => {
+  t.mock.method(crypto, 'getRandomValues', buffer => buffer.fill(0));
   const r = table('market');
   const m = r.match, [a,b] = m.order;
   assert.equal(m.lots.length,40);
   for (const [kind,count] of [['corner',4],['property',22],['rail',4],['utility',2]]) {
     assert.equal(m.lots.filter(lot=>lot.kind === kind).length,count);
   }
-  m.routes = [1,2];
+  m.positions[a] = 39;
   m.lots[1].owner = m.lots[4].owner = b;
-  act(r,'travel',{ steps:1 });
-  assert.equal(m.scores[a],185);
+  act(r,'travel');
+  assert.equal(m.positions[a], 1);
+  assert.equal(m.scores[a], 185);
   act(r,'offer',{amount:80});
   assert.throws(() => act(r,'accept'));
   updateRoom(r,'p1',{type:'accept',turn:m.turn},101);
   assert.equal(m.lots[1].owner,a);
   assert.equal(m.scores[a],105);
-  m.routes = [1,2];
-  m.positions[b] = 3;
+  m.positions[b] = 2;
   m.lots[4].level = 4;
   const before = m.scores[b];
-  act(r,'travel',{steps:1});
+  act(r,'travel');
+  assert.equal(m.stage, 'develop');
   act(r,'upgrade');
   assert.equal(m.lots[4].level,5);
   assert.equal(m.scores[b],before-35);
-  m.routes = [1,2];
   m.positions[m.actor] = 5;
-  act(r,'travel',{steps:1});
+  act(r,'travel');
+  assert.equal(m.stage, 'sale');
   act(r,'auction');
   updateRoom(r,'p2',{type:'bid',amount:40,turn:m.turn},102);
   updateRoom(r,'p2',{type:'leave'},103);
   assert.deepEqual(m.bids,{});
   updateRoom(r,'p1',{type:'sync'},m.advanceAt);
   while (m.phase !== 'finished') {
-    act(r,'travel',{steps:m.routes[0]});
+    act(r,'travel');
     if (m.stage === 'sale') {
       act(r,'auction');
       updateRoom(r,'p0',{type:'sync'},m.advanceAt);
@@ -358,4 +361,34 @@ test('folding hides cards at showdown, leaving refunds outstanding bets and late
   act(room, 'raise', { to: 400 });
   updateRoom(room, 'late', { type: 'leave' }, 100);
   assert.equal(sum(room.match.scores) + sum(room.match.paid), before - 1000);
+});
+
+test('Market uses both authoritative dice, wraps and rejects stale or early decisions', t => {
+  const r=table('market',2);
+  const m=r.match, [a,b]=m.order;
+  t.mock.method(crypto,'getRandomValues',buffer=>{buffer.set([0,0xffffffff]);return buffer;});
+  const turn=m.turn;
+  assert.throws(()=>act(r,'buy'));
+  assert.throws(()=>act(r,'decline'));
+  assert.throws(()=>updateRoom(r,'p1',{type:'travel',turn},101));
+  m.positions[a]=35;
+  act(r,'travel',{steps:1,dice:[6,6]});
+  assert.equal(m.positions[a],2);
+  const view=key=>viewRoom(r,key,102).match;
+  assert.deepEqual(view('p0').rolls,[{id:1,player:a,dice:[1,6]}]);
+  assert.deepEqual(view('p1').rolls,view('p0').rolls);
+  assert.ok(!('routes' in view('p1')));
+  assert.throws(()=>updateRoom(r,'p0',{type:'travel',turn},103));
+  act(r,'buy');
+  assert.equal(m.lots[2].owner,a);
+  act(r,'travel');
+  act(r,'decline');
+  assert.equal(m.lots[7].owner,null);
+  assert.equal(m.actor,a);
+  m.positions[a]=3;
+  act(r,'travel');
+  assert.equal(m.stage,'stop');
+  assert.throws(()=>act(r,'buy'));
+  assert.throws(()=>act(r,'decline'));
+  assert.equal(m.positions[b],7);
 });

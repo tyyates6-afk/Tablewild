@@ -114,20 +114,20 @@ function board(m, ui) {
   const full = m.lots.length === 40;
   const grid = node('div', '', 'market-board' + (full ? ' city-board' : ''));
   const hub = node('div', '', 'market-hub');
-  if (full) hub.append(node('h2', 'Market Dominance'), node('p', 'Property trading'));
+  if (full) hub.append(node('h2', 'Market Dominance'), node('p', m.actor ? m.lots[m.positions[m.actor]].name : 'Property trading'));
   hub.append(node('strong', m.phase === 'finished' ? 'Closing bell' : 'Round ' + m.round + ' / 8'),
     node('span', m.phase === 'finished' ? 'Final values' : player(m.actor).name));
   if (full) {
     const table = node('div', '', 'market-table');
     const dice = node('div', '', 'market-dice');
-    if (m.stage === 'route') for (const n of m.routes) {
+    for (const n of m.rolls?.at(-1)?.dice ?? []) {
       const die = node('span', '⚀⚁⚂⚃⚄⚅'[n-1]);
-      die.title = 'Move ' + n;
+      die.title = 'Rolled ' + n;
       dice.append(die);
     }
     table.append(node('span', '✦ Dispatch', 'market-deck dispatch'), dice, node('span', '+ Grant', 'market-deck grant'));
     hub.append(table);
-  } else if (m.stage === 'route') hub.append(node('small', '↻  +' + m.routes.join(' or +')));
+  }
   grid.append(hub);
   m.lots.forEach((lot, i) => {
     const tile = node('div', '', 'lot ' + (lot.district ?? lot.kind));
@@ -138,7 +138,6 @@ function board(m, ui) {
     if (full && i > 20 && i < 30) tile.classList.add('edge-top');
     if (full && i > 30) tile.classList.add('edge-right');
     if (m.actor && i === m.positions[m.actor]) tile.classList.add('occupied');
-    if (m.stage === 'route' && m.routes.some(n => (m.positions[m.actor] + n) % m.lots.length === i)) tile.classList.add('destination');
     const visitors = m.order.filter(id => m.positions[id] === i);
     const buildings = lot.level ? lot.level === 5 ? '▉' : '⌂'.repeat(lot.level) : '';
     const details = lot.owner ? '#' + (m.order.indexOf(lot.owner)+1) + ' · ' + lot.rent : lot.price ? String(lot.price) : '';
@@ -152,6 +151,14 @@ function board(m, ui) {
       node('span', details), node('span', buildings, lot.level === 5 ? 'hotel' : 'houses'), pieces);
     tile.title = lot.name + (lot.owner ? ' · ' + player(lot.owner).name + ' · Value ' + lot.value + ' · Rent ' + lot.rent : '')
       + (lot.level ? lot.level === 5 ? ' · Hotel' : ' · Houses: ' + lot.level : '');
+    if (full) {
+      tile.tabIndex = 0;
+      tile.setAttribute('role','button');
+      tile.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tile.click(); } };
+      tile.setAttribute('aria-label',tile.title);
+      const inspect = () => { hub.querySelector('p').textContent = tile.title; };
+      tile.onclick = tile.onfocus = inspect;
+    }
     grid.append(tile);
   });
   if (!full) return grid;
@@ -207,16 +214,12 @@ export function market({ match: m, me }, ui) {
       option('Decline', 'decline');
     }
   } else if (active) {
-    if (m.stage === 'route') {
-      status.textContent = 'Choose a route · Outlined lots are reachable';
-      for (const steps of m.routes) {
-        const target = m.lots[(m.positions[me] + steps) % m.lots.length];
-        const cost = target.owner ? target.owner === me ? 'Yours' : 'Rent ' + target.rent : target.price ? 'Buy ' + target.price : '';
-        option('+' + steps + ' ' + target.name + (cost ? ' · ' + cost : ''), 'travel', { steps });
-      }
+    if (m.stage === 'roll') {
+      status.textContent = 'Roll two dice to travel';
+      option('Roll 2d6', 'travel', {}, true);
     } else if (m.stage === 'sale') {
       if (cash >= lot.price) option('Buy for ' + lot.price, 'buy', {}, true);
-      option('Open auction', 'auction');
+      option('Decline', 'decline');
     } else {
       if (m.stage === 'develop' && cash >= 35) {
         if (lot.kind === 'property' && lot.level < 5) option(lot.level === 4 ? 'Build hotel for 35' : 'Build house for 35', 'upgrade', {}, true);

@@ -9,6 +9,8 @@
   <link rel="icon" href="./assets/tablewild-180.png">
   <link rel="stylesheet" href="./src/tabletop.css">
   <link rel="stylesheet" href="./src/tabletop-room.css">
+  <link rel="stylesheet" href="./src/dice-board.css">
+  <link rel="stylesheet" href="./src/tabletop-rules.css">
   <script type="module" src="./src/tabletop.js"></script>
 </head>
 <body>
@@ -75,6 +77,7 @@
       </section>
     </section>
   </main>
+  <div id="dice-tray" class="dice-tray" hidden><canvas aria-hidden="true"></canvas><output></output></div>
   <dialog id="play-card" aria-label="Choose an option"></dialog>
   <dialog id="wildling-editor" aria-labelledby="wildling-title">
     <div class="room-bar"><h2 id="wildling-title">Your Wildling</h2><button type="button" id="wildling-close">Close</button></div>

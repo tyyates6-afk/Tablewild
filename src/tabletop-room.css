@@ -166,7 +166,8 @@ header #edit-wildling:hover { border-color: var(--accent) }
   background: #613d85;
   box-shadow: 2px 3px #9e82bf,4px 6px #c2a1e5;
 }
-.market-deck.grant { background: #337467 }
+.market-deck.dispatch { rotate: -4deg }
+.market-deck.grant { background: #337467; rotate: 4deg }
 .market-dice { display: flex; min-width: 88px; justify-content: center; gap: 4px; font-size: 2.13rem }
 .city-board .lot {
   position: relative;
@@ -458,4 +459,79 @@ header #edit-wildling:hover { border-color: var(--accent) }
 }
 @media (prefers-reduced-motion: reduce) {
   .table-stage *, .wildling *, .lobby-table * { animation: none !important; transition: none !important }
+}
+
+.atlas-window {
+  position: relative;
+  overflow: clip;
+  aspect-ratio: 1000/510; min-height: 235px;
+  touch-action: none;
+  user-select: none;
+  padding: 0;
+  border-radius: 12px;
+  background: #ded2f5;
+  cursor: grab;
+}
+.atlas-window:active { cursor: grabbing }
+.atlas-window .conquest-atlas { position: absolute; inset: 0 auto auto 0; min-width: 0; margin: 0 }
+.atlas-window .province { font-size: var(--label-size); max-width: 6.6em }
+.atlas-window .province.compact { padding: 1px; border-radius: 50%; width: 1.8em; height: 1.8em; border: 2px solid var(--flag); }
+.atlas-window .province.compact :is(span,small) { display: none }
+.atlas-window .province.compact b { padding: 0; color: #241932; background: none }
+.atlas-window .province.compact:is(:hover,:focus-visible,.selected) { width: max-content; height: auto; padding: 3px; border-radius: 4px }
+.atlas-window .province.compact:is(:hover,:focus-visible,.selected) span { display: block }
+.board-options output { align-self: center; min-width: 4em; font-weight: 700 }
+
+#room #cards {
+  display: flex; align-items: flex-end; justify-content: safe center;
+  padding: 32px 22px 30px; overflow-x: auto; gap: 0;
+}
+#cards > button {
+  position: relative; flex: 0 0 clamp(56px, 9vw, 86px);
+  transform-origin: 50% 100%;
+  transform: translateY(var(--drop)) rotate(var(--tilt));
+  transition: transform .16s ease-out, filter .16s;
+}
+#cards > button + button { margin-left: clamp(-26px,-2.8vw,-15px) }
+#cards > .card { flex-basis: 155px; text-align: left; padding-right: 28px }
+#cards > button:is(:hover,:active,:focus-visible,[aria-pressed=true]) {
+  z-index: 2; transform: translateY(-14px) scale(1.045); filter: brightness(1.06);
+}
+#room[data-game=eights] #cards button:enabled :is(.color-card,.poker-card) {
+  outline: 3px solid #dec1ff; box-shadow: 0 0 15px #ca84ff;
+}
+#room[data-game=eights] #cards button:disabled { opacity: .68 }
+.pocket .poker-card:first-child,.twenty-one .poker-card:first-child { rotate: -7deg }
+.pocket .poker-card:last-child,.twenty-one .poker-card:last-child { rotate: 7deg }
+:is(.pocket,.twenty-one) .poker-card + .poker-card { margin-left: -16px }
+:is(.pocket,.twenty-one) .poker-card:is(:hover,:active) { translate: 0 -10px; z-index: 1 }
+.card-piles { display: flex; justify-content: center; align-items: center; gap: 26px; margin: 18px 0 }
+.draw-pile,.discard-pile,.card-flight:not(.poker-card,.color-card) {
+  display: grid; place-items: center; border-radius: 10px;
+  width: 78px; aspect-ratio: 5/7; color: #fff; font-size: 32px;
+  background: repeating-linear-gradient(45deg,#573c88 0 5px,#62489a 5px 7px);
+  border: 3px solid #fff;
+}
+.draw-pile,.discard-pile,.claim-back {
+  rotate: -4deg;
+  box-shadow: 1px 2px #8b79a5,2px 4px white,3px 5px #9280af,4px 7px white,5px 8px #796796,5px 11px 12px #2a183c48;
+}
+.discard-pile { rotate: 4deg; border: 0; background: white }
+.discard-pile .poker-row { margin: 0; width: 100% }
+.discard-pile :is(.poker-card,.color-card) { width: 100%; height: 100% }
+.card-flight { position: fixed; pointer-events: none; z-index: 100; box-shadow: 0 10px 20px #16072866 }
+@media (prefers-reduced-motion:reduce) { #cards > button { transition: none } }
+
+@media (max-width: 700px) {
+  .city-board { min-width: 0; --corner: minmax(0,1.5fr) }
+  .city-board .market-hub h2 { font-size: 1.15rem }
+  .city-board .market-hub { padding: 4px; gap: 3px }
+  .city-board .lot { font-size: .65rem }
+  .city-board .lot strong,.city-board .space-property small,.city-board .lot .houses:empty { display: none }
+  .city-board .lot:not(.space-property) small { display: block; font-size: 10px }
+  .city-board .lot > span { font-size: .8em }
+  .city-board .market-table { gap: 5px; margin: 3px 0 }
+  .city-board .market-deck { width: 52px; height: 38px; font-size: .56rem }
+  .city-board .market-dice { min-width: 55px; font-size: 1.35rem }
+  .city-board .market-pieces b { min-width: 9px; padding: 1px }
 }

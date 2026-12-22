@@ -1,3 +1,4 @@
+import { rollPair } from './roll.js';
 import { shuffled } from './deck.js';
 import { requireMove } from './validation.js';
 
@@ -28,8 +29,7 @@ function wealth(m, id) {
 function begin(m, id) {
   m.actor = id;
   m.scores[id] += 25;
-  m.routes = shuffled(m.lots.length === 40 ? [1,2,3,4,5,6] : [1,2,3,4]).slice(0,2).sort();
-  m.stage = 'route';
+  m.stage = 'roll';
   m.turn = crypto.randomUUID();
   m.advanceAt = null;
   m.bids = {};
@@ -112,11 +112,13 @@ function move(m, id, action, now) {
     return endTurn(m);
   }
   requireMove(id === m.actor, 'Wait for your turn.');
-  if (m.stage === 'route') {
-    requireMove(type === 'travel' && m.routes.includes(action.steps), 'Choose an available route.');
-    const index = m.positions[id] = (m.positions[id] + action.steps) % m.lots.length;
+  if (m.stage === 'roll' || m.stage === 'route') {
+    requireMove(type === 'travel', 'Roll the dice to move.');
+    const dice = rollPair(m, id);
+    const steps = dice[0] + dice[1];
+    const index = m.positions[id] = (m.positions[id] + steps) % m.lots.length;
     const target = m.lots[index];
-    m.last = { id, text: 'visited ' + target.name };
+    m.last = { id, text: 'rolled ' + dice.join(' + ') + ' = ' + steps + ' and visited ' + target.name };
     if (target.kind && !target.district) {
       m.stage = 'stop';
       if (target.kind === 'event') {
@@ -134,7 +136,7 @@ function move(m, id, action, now) {
       const fee = Math.min(m.scores[id], rent(m, target));
       m.scores[id] -= fee;
       m.scores[target.owner] += fee;
-      m.last = { id, text: 'paid ' + fee + ' rent at ' + target.name };
+      m.last.text += ' · paid ' + fee + ' rent';
       m.stage = 'visit';
     }
     m.turn = crypto.randomUUID();
@@ -154,7 +156,9 @@ function move(m, id, action, now) {
     m.advanceAt = now + 25000;
     return;
   }
-  if (m.stage === 'sale' && type === 'buy' && m.scores[id] >= lot.price) {
+  if (m.stage === 'sale' && type === 'decline') {
+    m.last = { id, text: 'declined ' + lot.name };
+  } else if (m.stage === 'sale' && type === 'buy' && m.scores[id] >= lot.price) {
     lot.owner = id;
     m.scores[id] -= lot.price;
     m.last = { id, text: 'bought ' + lot.name + ' for ' + lot.price };
@@ -192,9 +196,9 @@ function leave(m, id) {
 }
 
 function view(m, id) {
-  const { round, phase, turn, stage, actor, positions, routes, last, offer, advanceAt, winners, order } = m;
+  const { round, phase, turn, stage, actor, positions, last, offer, advanceAt, winners, order } = m;
   return {
-    round, phase, turn, stage, actor, positions, routes, last, offer, advanceAt, winners, order,
+    round, phase, turn, stage: stage === 'route' ? 'roll' : stage, actor, positions, last, offer, advanceAt, winners, order, rolls: m.rolls ?? [],
     lots: m.lots.map(p => ({ ...p, rent: p.owner ? rent(m,p) : 0, value: value(p) })),
     wealth: Object.fromEntries(order.map(p => [p,wealth(m,p)])),
     bid: m.bids[id] ?? null, submitted: Object.keys(m.bids).length,

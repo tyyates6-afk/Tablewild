@@ -85,7 +85,9 @@ function holdem({ match: m, me }, { $, node, request, player }) {
     center.append(results);
   }
   if (m.hand.length && (!showdown.length || m.folded.includes(me))) {
-    center.append(node('p', m.folded.includes(me) ? 'Your cards · Folded' : 'Your cards · Private'), pokerCards(node, m.hand, 2));
+    const hand = pokerCards(node, m.hand, 2);
+    hand.classList.add('pocket');
+    center.append(node('p', m.folded.includes(me) ? 'Your cards · Folded' : 'Your cards · Private'), hand);
   }
   if (m.phase !== 'play') {
     const paid = Object.entries(m.payouts).map(([id, chips]) => player(id).name + ' takes ' + chips);

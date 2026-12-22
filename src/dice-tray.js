@@ -168,13 +168,34 @@ function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled }) {
   ctx.globalAlpha = 1;
 }
 
-export function setupDiceTray(element) {
+// Mirror an unbounded trajectory at the two walls. Work backwards from a
+// reserved landing spot so frame rate and wall hits cannot change the roll.
+function rebound(start, end, low, high, remaining) {
+  const span = high - low;
+  if (span <= 0) return (low + high) / 2;
+  const path = 2 * high - end;
+  const distance = path + (start - path) * remaining - low;
+  return low + span - Math.abs(span - distance);
+}
+
+export function setupDiceTray(element, board = document.querySelector('.board-shell')) {
+  const pending = [];
+  function fit() {
+    const rect = board.getBoundingClientRect();
+    const x = Math.max(0, rect.left), y = Math.max(0, rect.top);
+    const w = Math.min(innerWidth, rect.right) - x, h = Math.min(innerHeight, rect.bottom) - y;
+    Object.assign(element.style, { left: x+'px', top: y+'px', width: Math.max(0,w)+'px', height: Math.max(0,h)+'px' });
+  }
+  function reposition() { if (!element.hidden) fit(); }
+  window.addEventListener('resize', reposition);
+  window.addEventListener('scroll', reposition, { passive:true });
   const canvas = element.querySelector('canvas');
   const text = element.querySelector('output');
   let request, dismiss, number = 0;
   let context;
 
   function hide() {
+    pending.length = 0;
     number += 1;
     cancelAnimationFrame(request);
     clearTimeout(dismiss);
@@ -183,9 +204,14 @@ export function setupDiceTray(element) {
 
   function play(roll, name = '') {
     if (!Array.isArray(roll?.dice) || !roll.dice.length) return;
+    if (!element.hidden) {
+      pending.push([roll, name]);
+      if (pending.length > 10) pending.shift();
+      return;
+    }
+    fit();
     context ??= canvas.getContext('2d');
     if (!context) return;
-    hide();
     element.hidden = false;
     const serial = number;
     const { width, height } = canvas.getBoundingClientRect();
@@ -201,11 +227,11 @@ export function setupDiceTray(element) {
     element.style.setProperty('--dice-roll-color', color);
     text.value = '';
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const duration = reduced || document.hidden ? 0 : 1020;
+    const duration = reduced || document.hidden ? 0 : 1310;
     const started = performance.now();
     const columns = Math.min(result.length, compact ? 4 : 6);
     const rows = Math.ceil(result.length / columns);
-    const radius = Math.min(compact ? 54 : 74, width / (columns * 2.65), height / (rows * 2.7));
+    const radius = Math.min(compact ? 43 : 58, width / (columns * 2.65), height / (rows * 3.2));
 
     function frame(now) {
       if (serial !== number) return;
@@ -216,16 +242,22 @@ export function setupDiceTray(element) {
         const row = Math.floor(i / columns);
         const column = i % columns;
         const inRow = Math.min(columns, result.length - row * columns);
-        const x = width / 2 + (column - (inRow - 1) / 2) * radius * 2.44 - remaining * width * 0.27;
-        const y = height / 2 + (row - (rows - 1) / 2) * radius * 2.32;
-        const bounce = radius * Math.abs(Math.sin(time * Math.PI * 3.6)) * remaining;
+        const targetX = width / 2 + (column - (inRow - 1) / 2) * radius * 2.44;
+        const targetY = height * .47 + (row - (rows - 1) / 2) * radius * 2.32 + Math.sin(i*4)*radius*.18;
+        const pad = radius * 1.12;
+        const x = rebound(pad + i % 3 * radius*.28, targetX, pad, width-pad, remaining);
+        const y = height - rebound(pad + (i * .31 % .45) * height, height-targetY, pad, height-pad, remaining);
+        const bounce = Math.min(y-pad, radius * Math.abs(Math.sin(time * Math.PI * 4)) * remaining);
         const angles = [0.19 + die.spin[0] * remaining, -0.24 + die.spin[1] * remaining, (i % 3 - 1) * 0.12 + die.spin[2] * remaining];
         drawDie(context, die, { x, y, radius, height: bounce, rotation: rotation(angles), color, settled: time === 1 });
       });
       if (time < 1) request = requestAnimationFrame(frame);
       else {
         text.value = [name, String(roll.total), omitted ? '+' + omitted + ' more ' + (omitted === 1 ? 'die' : 'dice') : ''].filter(Boolean).join(' · ');
-        dismiss = setTimeout(hide, 2300);
+        dismiss = setTimeout(() => {
+          element.hidden = true;
+          if (pending.length) play(...pending.shift());
+        }, pending.length ? 450 : 1450);
       }
     }
     if (duration) request = requestAnimationFrame(frame);

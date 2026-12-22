@@ -1345,9 +1345,9 @@ async function setMyPlayerColor(value) {
 function showNewLiveRoll(room, viewer, entries) {
   const rolls = entries.filter((entry) => entry.kind === 'roll' && !entry.hidden && entry.result);
   const sameViewer = diceFeed.room === room && diceFeed.viewer === viewer;
-  const incoming = sameViewer && rolls.findLast((entry) => entry.authorId !== viewer && !diceFeed.seen.has(entry.id));
+  const incoming = sameViewer && rolls.filter((entry) => entry.authorId !== viewer && !diceFeed.seen.has(entry.id));
   diceFeed = { room, viewer, seen: new Set(rolls.map(({ id }) => id)) };
-  if (incoming) dice.animate(incoming.result, incoming.authorName);
+  if (incoming) for (const roll of incoming) dice.animate(roll.result, roll.authorName);
 }
 
 async function refreshChat(room, { queueIfBusy = false } = {}) {

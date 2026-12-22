@@ -1,3 +1,6 @@
+import { setupDiceTray } from './dice-tray.js';
+import { mountRulebook } from './tabletop-rules.js';
+import { capturePlay } from './tabletop-party.js';
 import { games, capacity, colorRules } from '../supabase/functions/tablewild-tabletop/catalog.js';
 import { send } from './tabletop-api.js';
 import { renderGame } from './tabletop-games.js';
@@ -22,6 +25,8 @@ function node(tag, text, className = '') {
   return el;
 }
 
+const dice = setupDiceTray($('dice-tray'), document.querySelector('#table-stage .felt'));
+let closeBook;
 const seating = mountSeats($('table-stage'), $('players'), node);
 mountWildlingEditor({ getSeat: () => room && player(room.me), refresh: () => sync() });
 
@@ -95,6 +100,8 @@ $('lobby').onsubmit = event => {
 };
 
 function lobby() {
+  closeBook?.();
+  dice.hide();
   room = null;
   seating.clear();
   $('emote-status').textContent = '';
@@ -122,6 +129,7 @@ async function request(action, poll = false) {
   }
   let delay = 2200;
   try {
+    const fly = capturePlay(room, action);
     const { serverTime, ...data } = await send({
       code: room?.code, selection: room?.selection, turn: room?.match?.turn,
       appearance: guestAppearance(), ...action,
@@ -140,6 +148,14 @@ async function request(action, poll = false) {
     const showTable = newTurn || data.match?.phase !== room?.match?.phase || action.type === 'play';
     if (newTurn || data.match?.played) selected = [];
     const changed = !room || JSON.stringify(gameplayView(data)) !== JSON.stringify(gameplayView(room));
+    const fresh = room?.selection !== data.selection;
+    if (!room || room.game !== data.game || room.powerups !== data.powerups) {
+      closeBook?.();
+      closeBook = mountRulebook({ gameId: data.game, anchor: $('title').parentElement, powerups: data.powerups });
+    }
+    if (fresh) dice.hide();
+    // A seated observer can receive the start and first throw in one poll.
+    const lastRoll = !room ? Infinity : fresh ? 0 : room.match?.rolls?.at(-1)?.id ?? 0;
     room = data;
     seating.draw(room);
     seating.animate(room, Date.now() + clockOffset);
@@ -150,7 +166,15 @@ async function request(action, poll = false) {
       // Keep a bid in progress when another bidder submits.
       const price = !newTurn && $('answers').querySelector('input');
       const focused = price && document.activeElement === price;
+      const scroll = $('cards').scrollLeft;
       render();
+      const cards = [...$('cards').children];
+      cards.forEach((card,i) => {
+        const t = (2*i-cards.length+1)/Math.max(1,cards.length-1);
+        card.style.setProperty('--tilt',t*10+'deg');
+        card.style.setProperty('--drop',t*t*12+'px');
+      });
+      $('cards').scrollLeft = scroll;
       const replacement = price && $('answers').querySelector('input');
       if (replacement) {
         replacement.value = price.value;
@@ -159,6 +183,15 @@ async function request(action, poll = false) {
     }
     if (showTable && $('center').getBoundingClientRect().top < 0) {
       $('center').scrollIntoView({ block: 'start' });
+    }
+    fly?.();
+    for (const event of room.match?.rolls ?? []) {
+      if (event.id <= lastRoll) continue;
+      const [a,b] = event.dice;
+      dice.play({
+        dice: event.dice.map(value => ({ sides: 6, value })),
+        total: room.game === 'market' ? a + ' + ' + b + ' = ' + (a+b) : a + ' vs ' + b,
+      }, player(event.player)?.name);
     }
     if ($('notice').textContent.startsWith('Reconnecting')) notice();
   } catch (error) {

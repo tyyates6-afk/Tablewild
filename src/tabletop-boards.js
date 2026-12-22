@@ -183,7 +183,112 @@ function worldArtwork(pick) {
   return map;
 }
 
-export function conquest({ match:m, me }, { $, node, request, player, button }) {
+// The outlines and buttons share one scaled coordinate system. Keep the
+// camera local to this seat when the server refreshes troops or advances turns.
+let camera = {};
+function atlasCamera(viewport, map, selection, node, button) {
+  if (camera.selection !== selection) camera = { selection, zoom: 1, x: 0, y: 0 };
+  const view = camera;
+  viewport.classList.add('atlas-window');
+  const controls = node('div','','board-options');
+  const label = node('output');
+  const pointers = new Map();
+  let drag;
+  let previousWidth;
+  function draw() {
+    if (!viewport.isConnected) return;
+    const w = viewport.clientWidth, h = viewport.clientHeight;
+    const width = w * view.zoom, height = width * .51;
+    view.x = Math.min(0, Math.max(w-width, view.x));
+    view.y = height < h ? (h-height)/2 : Math.min(0, Math.max(h-height, view.y));
+    map.style.width = width+'px';
+    map.style.transform = 'translate('+view.x+'px,'+view.y+'px)';
+    map.style.setProperty('--label-size',Math.min(16,Math.max(10,width/90))+'px');
+    // Collapse only labels which would cover a neighbor's target. Keep a
+    // visible faction marker and troop count in dense areas until zoomed.
+    if (previousWidth !== width) {
+      previousWidth = width;
+      const cells = [...map.querySelectorAll('.province')];
+      cells.forEach(cell=>cell.classList.remove('compact'));
+      const boxes = cells.map(cell=>cell.getBoundingClientRect());
+      const used = [];
+      cells.forEach((cell,i)=>{
+        const b = boxes[i];
+        const blocked = boxes.some((other,j)=>{
+          if (i===j) return false;
+          const x=(other.left+other.right)/2, y=(other.top+other.bottom)/2;
+          return x>b.left-11 && x<b.right+11 && y>b.top-11 && y<b.bottom+11;
+        });
+        if (width < 600 || blocked || used.some(r=>r.left<b.right+2 && r.right>b.left-2 && r.top<b.bottom+2 && r.bottom>b.top-2)) {
+          cell.classList.add('compact');
+        } else used.push(b);
+      });
+    }
+    viewport.title = width < 720 ? 'Zoom in for territory names' : 'Drag to pan';
+    label.value = Math.round(view.zoom*100)+'%';
+  }
+  function zoom(level,x=viewport.clientWidth/2,y=viewport.clientHeight/2) {
+    const next = Math.min(6,Math.max(1,level));
+    view.x = x-(x-view.x)*next/view.zoom;
+    view.y = y-(y-view.y)*next/view.zoom;
+    view.zoom = next;
+    draw();
+  }
+  controls.append(button(node,'−',()=>zoom(view.zoom/1.4)),label,
+    button(node,'+',()=>zoom(view.zoom*1.4)),button(node,'Fit map',()=>zoom(1)));
+  viewport.before(controls);
+  viewport.onwheel = e => {
+    e.preventDefault();
+    const r = viewport.getBoundingClientRect();
+    zoom(view.zoom*Math.exp(-Math.sign(e.deltaY)*.18),e.clientX-r.left,e.clientY-r.top);
+  };
+  function gesture() {
+    const [a,b=a] = pointers.values();
+    const r = viewport.getBoundingClientRect();
+    return { x:(a.clientX+b.clientX)/2-r.left, y:(a.clientY+b.clientY)/2-r.top,
+      span:Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY) };
+  }
+  viewport.onpointerdown = e => {
+    if (e.button !== 0) return;
+    if (!pointers.size) drag = false;
+    pointers.set(e.pointerId,e);
+    if (pointers.size>1) drag = true;
+  };
+  viewport.onpointermove = e => {
+    const last = pointers.get(e.pointerId);
+    if (!last) return;
+    if (!drag && Math.hypot(e.clientX-last.clientX,e.clientY-last.clientY)<5) return;
+    drag = true;
+    viewport.setPointerCapture(e.pointerId);
+    const before = gesture();
+    pointers.set(e.pointerId,e);
+    const after = gesture();
+    view.x += after.x-before.x;
+    view.y += after.y-before.y;
+    zoom(view.zoom*(before.span ? after.span/before.span : 1),after.x,after.y);
+  };
+  viewport.onpointerup = viewport.onpointercancel = e => pointers.delete(e.pointerId);
+  viewport.onpointerleave = e => { if (!viewport.hasPointerCapture(e.pointerId)) pointers.delete(e.pointerId); };
+  viewport.addEventListener('click',e=>{
+    if (drag && e.detail) { e.stopPropagation(); e.preventDefault(); }
+  },true);
+  viewport.addEventListener('focusin',e=>{
+    if (!e.target.matches('.province:focus-visible')) return;
+    const box=e.target.getBoundingClientRect(),r=viewport.getBoundingClientRect();
+    view.x += r.left+r.width/2-box.left-box.width/2;
+    view.y += r.top+r.height/2-box.top-box.height/2;
+    draw();
+  });
+  const observer = new ResizeObserver(() => {
+    if (!viewport.isConnected) observer.disconnect();
+    else draw();
+  });
+  observer.observe(viewport);
+  draw();
+  return () => { previousWidth = null; draw(); };
+}
+
+export function conquest({ match:m, me, selection }, { $, node, request, player, button }) {
   const world = m.lands.length === territories.length;
   const map = node('div','',world ? 'conquest-atlas' : 'province-map');
   const status = $('status');
@@ -191,6 +296,7 @@ export function conquest({ match:m, me }, { $, node, request, player, button }) 
   const adjacent = (a,b) => connected(m.lands.length,a,b);
   const viewport = node('div','','board-viewport');
   const tokens = world ? node('div','','atlas-pieces') : map;
+  let refreshCamera;
   let from = null;
   function pick(i) {
     if (m.reserve) return request({type:'reinforce',to:i});
@@ -220,6 +326,7 @@ export function conquest({ match:m, me }, { $, node, request, player, button }) 
       cell.title = label + (fortified ? ' · Fortified (+1 defense)' : '');
       tokens.append(cell);
     });
+    refreshCamera?.();
     status.textContent = m.winners ? result(m,player) : m.actor !== me ? player(m.actor).name+' is moving'
       : m.reserve ? 'Reinforce your realms · '+m.reserve+' left'
       : (from == null ? 'Choose a realm with at least two troops' : m.lands[from].name+' · Choose a highlighted neighbor')+' · '+m.moves+' moves';
@@ -236,11 +343,12 @@ export function conquest({ match:m, me }, { $, node, request, player, button }) 
       legend.append(item);
     }
     $('center').append(viewport,legend);
+    refreshCamera = atlasCamera(viewport,map,selection,node,button);
   } else {
     map.style.backgroundImage = 'url("'+terrainMap(m.lands)+'")';
     $('center').append(map);
   }
-  $('center').append(node('p', (world ? 'Dashed lines mark crossings. ◆ adds 1 defense. ' : 'Keeps add 1 defense. ')
+  $('center').append(node('p', (world ? 'Zoom in for names. Dashed lines mark crossings. ◆ adds 1 defense. ' : 'Keeps add 1 defense. ')
     + 'All but one troop march. Defenders win ties.'));
   if (m.actor === me) $('answers').append(button(node,'End turn',()=>request({type:'end'})));
   paint();
