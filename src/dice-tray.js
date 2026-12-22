@@ -277,7 +277,7 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       });
       if (time < 1) request = requestAnimationFrame(frame);
       else {
-        text.value = [name, String(roll.total), tipVisible ? 'd4 · top number' : '', omitted ? '+' + omitted + ' more ' + (omitted === 1 ? 'die' : 'dice') : ''].filter(Boolean).join(' · ');
+        text.value = [name, String(roll.total), tipVisible ? 'd4 · read the center' : '', omitted ? '+' + omitted + ' more ' + (omitted === 1 ? 'die' : 'dice') : ''].filter(Boolean).join(' · ');
         dismiss = setTimeout(() => {
           element.hidden = true;
           if (pending.length) play(...pending.shift());

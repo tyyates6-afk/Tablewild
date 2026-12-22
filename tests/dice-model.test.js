@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { d4RestPose, readDie } from '../src/dice-model.js';
+import { d4OverheadPose, d4RestPose, readDie } from '../src/dice-model.js';
 import { evaluateRoll } from '../supabase/functions/tablewild-live/dice-engine.js';
 import { makeChatEntry, chatForViewer } from '../supabase/functions/tablewild-live/chat-data.js';
 
@@ -22,6 +22,16 @@ for (const [value, expected] of [[1,32], [2,795], [3,1317], [4,135]]) {
     assert.equal(upper.length / 3, expected);
 
     const body = model.parts[0];
+    const camera = d4OverheadPose(columns);
+    const apex = [];
+    for (let i = 0; i < body.position.length; i += 3) {
+      const point = [0, 1, 2].map(axis => camera.reduce((sum, column, k) =>
+        sum + column[axis] * body.position[i + k], 0));
+      if (point[2] > .99) apex.push(point);
+    }
+    assert.ok(apex.length > 0);
+    assert.ok(apex.every(([x, y]) => Math.hypot(x, y) < .02), 'beveled apex is centered in the overhead view');
+
     const ground = Math.min(...Array.from(body.index, i => height.reduce((sum, h, k) =>
       sum + h * body.position[3*i + k], 0)));
     let contactArea = 0;

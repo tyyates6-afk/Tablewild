@@ -35,9 +35,6 @@ export function readDie(buffer) {
   return { parts: geometry, tips };
 }
 
-const boardElevation = Math.PI * 40 / 180;
-const boardCos = Math.cos(boardElevation);
-const boardSin = Math.sin(boardElevation);
 const modelScale = 0.98;
 
 export function d4RestPose(previewPose) {
@@ -45,20 +42,20 @@ export function d4RestPose(previewPose) {
   // and the three vertices of the opposite face share one ground height.
   const elevation = Math.atan2(.47, Math.hypot(1, .17));
   const cos = Math.cos(elevation), sin = Math.sin(elevation);
-  // Turn a base edge toward the camera so the broad contact face reads clearly.
-  const yaw = Math.PI * 165 / 180;
-  return previewPose.map(([x, y, z]) => {
-    const depth = cos * z - sin * y;
-    return [Math.cos(yaw) * x + Math.sin(yaw) * depth,
-      cos * y + sin * z, Math.cos(yaw) * depth - Math.sin(yaw) * x];
-  });
+  // Keep a base corner near the top of the screen for all four results.
+  return previewPose.map(([x, y, z]) => [-x, cos * y + sin * z, sin * y - cos * z]);
+}
+
+export function d4OverheadPose(worldPose) {
+  // Screen axes lie in the board plane. World height only controls depth.
+  return worldPose.map(([right, up, depth]) => [right, -depth, up]);
 }
 
 function drawContactShadow(ctx, x, y, radius, lift) {
   ctx.save();
   ctx.translate(x, y);
   const spread = 1 + lift / radius * .4;
-  ctx.scale(radius * .85 * spread, radius * .78 * boardSin * spread);
+  ctx.scale(radius * .85 * spread, radius * .85 * spread);
   const fade = 1 / (1 + lift / radius * 3);
   const shade = ctx.createRadialGradient(0, 0, .25, 0, 0, 1);
   shade.addColorStop(0, `rgba(12, 7, 19, ${.36 * fade})`);
@@ -71,7 +68,6 @@ function drawContactShadow(ctx, x, y, radius, lift) {
 
 function renderer({ parts, tips }) {
   const restPoses = tips.map(d4RestPose);
-  const body = parts[0].position;
   // Reuse one tiny transparent depth buffer for every d4 on the 2D board.
   const tile = document.createElement('canvas');
   tile.width = tile.height = 192;
@@ -107,7 +103,7 @@ function renderer({ parts, tips }) {
       vec3 rgb = pigment.rgb * (0.36 + 1.15 * diffuse + 0.85 * max(v.z,0.0) + 0.32 * point.y)
                + vec3(0.11 * sheen + 0.012 * rim);
       if (pigment.a > 0.5) {
-        float highlight = smoothstep(0.12, 0.32, point.y);
+        float highlight = smoothstep(0.18, 0.42, point.z);
         rgb = pigment.rgb * (0.23 + 0.74 * abs(v.z) + 0.2 * diffuse + 0.69 * highlight);
       }
       gl_FragColor = vec4(pow(rgb, vec3(1.0/2.2)), 1.0);
@@ -145,22 +141,16 @@ function renderer({ parts, tips }) {
   if (gl.getError() !== gl.NO_ERROR) return null;
   return (ctx, value, rotate, color, x, y, radius, lift) => {
     if (gl.isContextLost()) return false;
-    const world = restPoses[value - 1].map(rotate);
-    const [a, b, c] = world.map(column => column[1]);
-    let lowest = Infinity;
-    for (let i = 0; i < body.length; i += 3) {
-      lowest = Math.min(lowest, a * body[i] + b * body[i+1] + c * body[i+2]);
-    }
-    const camera = world.flatMap(([right, up, depth]) =>
-      [right, boardCos * up - boardSin * depth, boardSin * up + boardCos * depth]);
+    const camera = d4OverheadPose(restPoses[value - 1].map(rotate));
     const tint = color.toLowerCase() === '#bfa5ff' ? null :
       [1,3,5].map(i => 0.005 + 0.16 * (parseInt(color.slice(i,i+2),16)/255) ** 2.2);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniformMatrix3fv(pose, false, camera);
+    gl.uniformMatrix3fv(pose, false, camera.flat());
     draws.forEach(draw => draw(tint));
     drawContactShadow(ctx, x, y, radius, lift);
-    const rise = (-lowest * radius * modelScale + lift) * boardCos;
-    ctx.drawImage(tile, x-radius, y-rise-radius, radius*2, radius*2);
+    // A small increase in scale conveys lift without shifting its footprint.
+    const size = radius + lift * .2;
+    ctx.drawImage(tile, x-size, y-size, size*2, size*2);
     return true;
   };
 }
