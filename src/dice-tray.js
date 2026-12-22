@@ -1,4 +1,5 @@
 import { loadD4 } from './dice-model.js';
+import { confineDie, resolveDiceContacts } from './dice-collisions.js';
 
 const defaultColor = '#bfa5ff';
 const phi = (1 + Math.sqrt(5)) / 2;
@@ -217,125 +218,258 @@ export function landingCenter(path, width, height, radius, columns, rows) {
 }
 
 export function setupDiceTray(element, board = document.querySelector('.board-shell')) {
-  const pending = [];
   const canvas = element.querySelector('canvas');
-  const text = element.querySelector('output');
-  let request, dismiss, number = 0;
-  let context;
+  const output = element.querySelector('output');
+  const active = new Set();
+  let context, width, height, ratio, request, cleanup, lastFrame;
+  let modelLoading, model;
   let previousPath = -1;
 
   function hide() {
-    pending.length = 0;
-    number += 1;
+    active.clear();
     cancelAnimationFrame(request);
-    clearTimeout(dismiss);
+    clearTimeout(cleanup);
+    request = cleanup = lastFrame = undefined;
+    output.replaceChildren();
     element.hidden = true;
   }
 
-  async function play(roll, name = '') {
-    if (!Array.isArray(roll?.dice) || !roll.dice.length) return;
-    if (!element.hidden) {
-      pending.push([roll, name]);
-      if (pending.length > 10) pending.shift();
-      return;
-    }
-    context ??= canvas.getContext('2d');
-    if (!context) return;
-    element.hidden = false;
-    const serial = number;
-    let { width, height } = canvas.getBoundingClientRect();
-    if (!width || !height) { hide(); return; }
-    function landingArea() {
-      const rect = board?.getBoundingClientRect();
-      const left = Math.max(0, rect?.left ?? 0);
-      const top = Math.max(0, rect?.top ?? 0);
-      const right = Math.min(width, rect?.right ?? width);
-      const bottom = Math.min(height, rect?.bottom ?? height);
-      if (right - left < 80 || bottom - top < 80) return { left: 0, top: 0, width, height };
-      return { left, top, width: right - left, height: bottom - top };
-    }
-    let landing = landingArea();
-    const compact = width < 430;
-    const { result, omitted } = visualDice(roll, compact ? 8 : 12);
-    if (!result.length) { hide(); return; }
-    const hasD4 = result.some(die => die.d4);
-    const ratio = Math.min(2, window.devicePixelRatio || 1);
-    function resizeCanvas() {
-      canvas.width = Math.round(width * ratio);
-      canvas.height = Math.round(height * ratio);
-      context.setTransform(ratio, 0, 0, ratio, 0, 0);
-      element.style.setProperty('--dice-caption-left', landing.left + landing.width / 2 + 'px');
-      element.style.setProperty('--dice-caption-bottom', height - landing.top - landing.height * .91 + 'px');
-    }
-    resizeCanvas();
-    const color = /^#[\da-f]{6}$/i.test(roll.color) ? roll.color : defaultColor;
-    element.style.setProperty('--dice-roll-color', color);
-    text.value = '';
-    // Clear the previous roll before waiting for the first model load.
-    const model = hasD4 ? await Promise.race([loadD4(), new Promise(resolve => setTimeout(resolve, 450))]) : null;
-    if (serial !== number) return;
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const duration = reduced || document.hidden ? 0 : 1310;
-    const started = performance.now();
-    const columns = Math.min(result.length, compact ? 4 : 6);
-    const rows = Math.ceil(result.length / columns);
-    previousPath = chooseThrowPath(previousPath);
-    const path = throwPaths[previousPath];
-
-    function frame(now) {
-      if (serial !== number) return;
-      if (element.clientWidth !== width || element.clientHeight !== height) {
-        width = element.clientWidth;
-        height = element.clientHeight;
-        landing = landingArea();
-        resizeCanvas();
-      }
-      const radius = Math.min(compact ? 43 : 58, width / (columns * 3.25), height / (rows * 3.6));
-      const [landingX, landingY] = landingCenter(path, width, height, radius, columns, rows);
-      const time = duration ? Math.max(0, Math.min(1, (now - started) / duration)) : 1;
-      const remaining = (1 - time) ** 2;
-      let tipVisible = false;
-      context.clearRect(0, 0, width, height);
-      result.forEach((die, i) => {
-        const row = Math.floor(i / columns);
-        const column = i % columns;
-        const inRow = Math.min(columns, result.length - row * columns);
-        const targetX = landingX + (column - (inRow - 1) / 2) * radius * 2.44;
-        const targetY = landingY + (row - (rows - 1) / 2) * radius * 2.32 + Math.sin(i*4)*radius*.18;
-        const progress = 1 - remaining * (1 + .14 * (i % 5) * time);
-        const [launchX, launchY] = path.launch.map(value => value === 0 || value === 1 ? value :
-          value + ((i % 5) - 2) * .045);
-        const pad = radius * 1.14;
-        const x = rebound(launchX, targetX, pad, width-pad, path.tiles[0], progress);
-        const y = rebound(launchY, targetY, pad, height-pad, path.tiles[1], progress);
-        let lift = Math.abs(Math.sin(time * Math.PI * 4)) * remaining;
-        let rest = [0.19, -0.24, (i % 3 - 1) * 0.12];
-        if (die.d4 && model) {
-          // Rock briefly around the face-down resting pose.
-          const hop = Math.min(3, Math.floor((1 - Math.sqrt(1 - time)) * 4));
-          const span = 7 - 2 * hop;
-          const t = (time * 16 - hop * (8 - hop)) / span;
-          lift = 4 * t * (1 - t) * (span / 7) ** 2;
-          const rock = Math.sin(time * Math.PI * 9) * (1-time) * 0.3;
-          rest = [rock, 0, 0];
-        }
-        const bounce = Math.max(0, Math.min(y-pad, radius * lift));
-        const angles = rest.map((angle, axis) => angle + path.spin[axis] * die.spinSpeed * remaining);
-        const drawn = drawDie(context, die, { x, y, radius, height: bounce, rotation: rotation(angles), color, settled: time === 1, model });
-        if (drawn) tipVisible = true;
-      });
-      if (time < 1) request = requestAnimationFrame(frame);
-      else {
-        text.value = [name, String(roll.total), tipVisible ? 'd4 · read the center' : '', omitted ? '+' + omitted + ' more ' + (omitted === 1 ? 'die' : 'dice') : ''].filter(Boolean).join(' · ');
-        dismiss = setTimeout(() => {
-          element.hidden = true;
-          if (pending.length) play(...pending.shift());
-        }, pending.length ? 450 : 1450);
-      }
-    }
-    if (duration) request = requestAnimationFrame(frame);
-    else frame(started);
+  function scheduleFrame() {
+    clearTimeout(cleanup);
+    cleanup = undefined;
+    if (active.size && request === undefined) request = requestAnimationFrame(frame);
   }
 
+  function fitCanvas() {
+    const nextWidth = element.clientWidth;
+    const nextHeight = element.clientHeight;
+    const nextRatio = Math.min(2, window.devicePixelRatio || 1);
+    if (width === nextWidth && height === nextHeight && ratio === nextRatio) return;
+    width = nextWidth;
+    height = nextHeight;
+    ratio = nextRatio;
+    canvas.width = Math.round(width * ratio);
+    canvas.height = Math.round(height * ratio);
+    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    for (const animation of active) animation.sprite = null;
+  }
+
+  function positionCaption() {
+    const rect = board?.getBoundingClientRect();
+    const left = Math.max(0, rect?.left ?? 0);
+    const top = Math.max(0, rect?.top ?? 0);
+    const right = Math.min(width, rect?.right ?? width);
+    const bottom = Math.min(height, rect?.bottom ?? height);
+    const visible = right - left >= 80 && bottom - top >= 80;
+    element.style.setProperty('--dice-caption-left', (visible ? (left + right) / 2 : width / 2) + 'px');
+    element.style.setProperty('--dice-caption-bottom', (visible ? height - bottom + (bottom - top) * .09 : height * .09) + 'px');
+  }
+
+  function play(roll, name = '') {
+    if (!Array.isArray(roll?.dice) || !roll.dice.length) return;
+    context ??= canvas.getContext('2d');
+    if (!context) return;
+
+    const compact = (element.hidden ? window.innerWidth : element.clientWidth) < 430;
+    const { result, omitted } = visualDice(roll, compact ? 8 : 12);
+    if (!result.length) return;
+    const hasD4 = result.some(die => die.d4);
+    if (hasD4 && !modelLoading) {
+      // The procedural die is ready for the first frame while the GLB loads.
+      modelLoading = loadD4().then(loaded => {
+        model = loaded;
+        if (!loaded) return;
+        for (const animation of active) {
+          if (animation.hasD4) animation.sprite = null;
+        }
+        scheduleFrame();
+      });
+    }
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const duration = reduced || document.hidden ? 0 : 1310;
+    const columns = Math.min(result.length, compact ? 4 : 6);
+    const occupied = new Set(Array.from(active, animation => animation.path));
+    const available = throwPaths.filter((path, index) => index !== previousPath && !occupied.has(path));
+    previousPath = available.length
+      ? throwPaths.indexOf(available[Math.floor(Math.random() * available.length)])
+      : chooseThrowPath(previousPath);
+    active.add({
+      result, omitted, name, total: roll.total, hasD4, compact, columns,
+      rows: Math.ceil(result.length / columns), path: throwPaths[previousPath],
+      color: /^#[\da-f]{6}$/i.test(roll.color) ? roll.color : defaultColor,
+      started: performance.now(), duration,
+      poses: result.map(() => ({ offsetX: 0, offsetY: 0, kickX: 0, kickY: 0,
+        tumbleX: 0, tumbleY: 0, rockX: 0, rockY: 0 })),
+    });
+    element.hidden = false;
+    scheduleFrame();
+  }
+
+  function positionRoll(animation, now, step) {
+    const { result, columns, rows, path, radius, landingX, landingY, duration, started } = animation;
+    const fixed = animation.expiresAt !== undefined;
+    const time = duration ? Math.max(0, Math.min(1, (now - started) / duration)) : 1;
+    const remaining = (1 - time) ** 2;
+    result.forEach((die, i) => {
+      const row = Math.floor(i / columns);
+      const column = i % columns;
+      const inRow = Math.min(columns, result.length - row * columns);
+      const targetX = landingX + (column - (inRow - 1) / 2) * radius * 2.44;
+      const targetY = landingY + (row - (rows - 1) / 2) * radius * 2.32 + Math.sin(i*4)*radius*.18;
+      const progress = 1 - remaining * (1 + .14 * (i % 5) * time);
+      const [launchX, launchY] = path.launch.map(value => value === 0 || value === 1 ? value :
+        value + ((i % 5) - 2) * .045);
+      const pad = radius * 1.14;
+      const x = rebound(launchX, targetX, pad, width-pad, path.tiles[0], progress);
+      const y = rebound(launchY, targetY, pad, height-pad, path.tiles[1], progress);
+      let lift = Math.abs(Math.sin(time * Math.PI * 4)) * remaining;
+      let rest = [0.19, -0.24, (i % 3 - 1) * 0.12];
+      if (die.d4 && model) {
+        // Rock briefly around the face-down resting pose.
+        const hop = Math.min(3, Math.floor((1 - Math.sqrt(1 - time)) * 4));
+        const span = 7 - 2 * hop;
+        const t = (time * 16 - hop * (8 - hop)) / span;
+        lift = 4 * t * (1 - t) * (span / 7) ** 2;
+        const rock = Math.sin(time * Math.PI * 9) * (1-time) * 0.3;
+        rest = [rock, 0, 0];
+      }
+      const pose = animation.poses[i];
+      const oldX = pose.x ?? x, oldY = pose.y ?? y;
+      if (!fixed && step) {
+        const damping = Math.exp(-step / 100);
+        pose.offsetX = (pose.offsetX + pose.kickX * step) * damping;
+        pose.offsetY = (pose.offsetY + pose.kickY * step) * damping;
+        pose.kickX *= damping;
+        pose.kickY *= damping;
+        pose.rockX = (pose.rockX + pose.tumbleX * step) * damping;
+        pose.rockY = (pose.rockY + pose.tumbleY * step) * damping;
+        pose.tumbleX *= damping;
+        pose.tumbleY *= damping;
+      }
+      pose.x = x + pose.offsetX;
+      pose.y = y + pose.offsetY;
+      pose.vx = step ? (pose.x - oldX) / step : 0;
+      pose.vy = step ? (pose.y - oldY) / step : 0;
+      pose.fixed = fixed;
+      pose.contact = radius * .82;
+      pose.minX = pad;
+      pose.maxX = width - pad;
+      pose.minY = pad;
+      pose.maxY = height - pad;
+      confineDie(pose);
+      pose.lift = radius * lift;
+      pose.angles = rest.map((angle, axis) => angle + path.spin[axis] * die.spinSpeed * remaining);
+      pose.rockFade = Math.min(1, (1 - time) * 8);
+    });
+  }
+
+  function paintRoll(ctx, animation, settled) {
+    const { result, poses, radius, color } = animation;
+    let tipVisible = false;
+    result.forEach((die, index) => {
+      const pose = poses[index];
+      const angles = [...pose.angles];
+      angles[0] += Math.max(-2, Math.min(2, pose.rockX)) * pose.rockFade;
+      angles[1] += Math.max(-2, Math.min(2, pose.rockY)) * pose.rockFade;
+      const height = Math.max(0, Math.min(pose.y - pose.minY, pose.lift));
+      if (drawDie(ctx, die, { x: pose.x, y: pose.y, radius, height,
+        rotation: rotation(angles), color, settled, model })) tipVisible = true;
+    });
+    return tipVisible;
+  }
+
+  function paintSettled(animation) {
+    if (!animation.sprite) {
+      // Cache the resting dice so they need no WebGL work during other throws.
+      const { poses, radius } = animation;
+      const left = Math.max(0, Math.floor(Math.min(...poses.map(pose => pose.x)) - radius * 1.25));
+      const top = Math.max(0, Math.floor(Math.min(...poses.map(pose => pose.y)) - radius * 1.25));
+      const right = Math.min(width, Math.ceil(Math.max(...poses.map(pose => pose.x)) + radius * 1.25));
+      const bottom = Math.min(height, Math.ceil(Math.max(...poses.map(pose => pose.y)) + radius * 1.25));
+      const layer = element.ownerDocument.createElement('canvas');
+      layer.width = Math.max(1, Math.ceil((right - left) * ratio));
+      layer.height = Math.max(1, Math.ceil((bottom - top) * ratio));
+      const ctx = layer.getContext('2d');
+      if (!ctx) return paintRoll(context, animation, true);
+      ctx.setTransform(ratio, 0, 0, ratio, -left * ratio, -top * ratio);
+      const tipVisible = paintRoll(ctx, animation, true);
+      animation.sprite = { layer, left, top, tipVisible };
+    }
+    const { layer, left, top, tipVisible } = animation.sprite;
+    context.drawImage(layer, left, top, layer.width / ratio, layer.height / ratio);
+    return tipVisible;
+  }
+
+  function frame(now) {
+    request = undefined;
+    fitCanvas();
+    positionCaption();
+    context.clearRect(0, 0, width, height);
+    for (const animation of active) {
+      if (now >= animation.expiresAt) {
+        animation.caption?.remove();
+        active.delete(animation);
+        continue;
+      }
+      const { compact, columns, rows, path } = animation;
+      animation.radius = Math.min(compact ? 43 : 58, width / (columns * 3.25), height / (rows * 3.6));
+      [animation.landingX, animation.landingY] = landingCenter(path, width, height, animation.radius, columns, rows);
+    }
+
+    if (!active.size) {
+      lastFrame = undefined;
+      element.hidden = true;
+      return;
+    }
+    if (!width || !height) return;
+
+    // Substep the collisions so fast throws can make contact between display frames.
+    const interval = Math.max(0, Math.min(48, now - (lastFrame ?? now)));
+    const steps = Math.max(1, Math.ceil(interval / 6));
+    const step = interval / steps;
+    for (let i = 1; i <= steps; i++) {
+      const sample = now - (steps - i) * step;
+      const dice = [];
+      for (const animation of active) {
+        if (sample < animation.started && i < steps) continue;
+        if (!animation.sprite) positionRoll(animation, sample, step);
+        dice.push(...animation.poses);
+      }
+      resolveDiceContacts(dice, sample);
+    }
+    lastFrame = now;
+
+    let moving = false;
+    let nextCleanup = Infinity;
+    for (const animation of active) {
+      const { duration, started, name, total, omitted } = animation;
+      if (now - started < duration) {
+        paintRoll(context, animation, false);
+        moving = true;
+        continue;
+      }
+
+      const tipVisible = paintSettled(animation);
+      if (!animation.caption) {
+        for (const pose of animation.poses) pose.fixed = true;
+        animation.expiresAt = now + 1450;
+        animation.caption = element.ownerDocument.createElement('span');
+        output.append(animation.caption);
+      }
+      const label = [name, String(total), tipVisible ? 'd4 · read the center' : '',
+        omitted ? '+' + omitted + ' more ' + (omitted === 1 ? 'die' : 'dice') : ''].filter(Boolean).join(' · ');
+      if (animation.caption.textContent !== label) animation.caption.textContent = label;
+      nextCleanup = Math.min(nextCleanup, animation.expiresAt);
+    }
+
+    if (moving) scheduleFrame();
+    else {
+      // Resting dice are static. Wake only when a roll expires or another starts.
+      lastFrame = undefined;
+      cleanup = setTimeout(scheduleFrame, Math.max(0, nextCleanup - performance.now()));
+    }
+  }
+
+  window.addEventListener('resize', scheduleFrame);
   return { play, hide };
 }

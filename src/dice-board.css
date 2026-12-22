@@ -18,3 +18,4 @@
   text-shadow: 0 1px 3px #180a32, 0 0 5px #180a32, 0 0 8px #180a32;
   text-align: center;
 }
+.dice-tray output > span { display: block }

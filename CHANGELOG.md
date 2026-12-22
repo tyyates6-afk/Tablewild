@@ -1,8 +1,12 @@
 # TableWild changelog
 
-The early releases below are reconstructed from Git history. The published baseline is **v1.1.11 Beta** at `3f9fd70`. Published test and fix checkpoints count as patch releases. Substantial feature milestones advance the minor version and reset the patch to zero. For example, the completed custom dice set is planned for v1.2.0. The current version lives in `package.json`.
+The early releases below are reconstructed from Git history. The versioning baseline was **v1.1.11 Beta** at `3f9fd70`. Published test and fix checkpoints count as patch releases. Substantial feature milestones advance the minor version and reset the patch to zero. For example, the completed custom dice set is planned for v1.2.0. The current version lives in `package.json`.
 
-## v1.1.12 Beta — next release
+## v1.1.13 Beta — next release
+
+- Animate independent rolls together, with visual rebounds and tumbling when dice collide. Each roll keeps its own chat result and clears independently.
+
+## v1.1.12 Beta
 
 - Show the version and frontend build in the main menu, RPG mode, and Tabletop Mode. Live RPG and Tabletop services report their own revision when available.
 - Give the 12 throw paths separate landing zones across the viewport and route them away from the middle. Keep the custom d4's flat overhead pose and shared roll results.
