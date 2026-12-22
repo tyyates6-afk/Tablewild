@@ -82,6 +82,8 @@ const files = {
   '/src/board.js': ['src/board.js', 'text/javascript; charset=utf-8'],
   '/src/dice.js': ['src/dice.js', 'text/javascript; charset=utf-8'],
   '/src/dice-tray.js': ['src/dice-tray.js', 'text/javascript; charset=utf-8'],
+  '/src/dice-model.js': ['src/dice-model.js', 'text/javascript; charset=utf-8'],
+  '/assets/dice/d4.glb': ['assets/dice/d4.glb', 'model/gltf-binary'],
   '/src/handout-data.js': ['src/handout-data.js', 'text/javascript; charset=utf-8'],
   '/src/handouts.js': ['src/handouts.js', 'text/javascript; charset=utf-8'],
   '/src/storage.js': ['src/storage.js', 'text/javascript; charset=utf-8'],

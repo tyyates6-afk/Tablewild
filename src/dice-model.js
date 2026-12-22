@@ -1,0 +1,133 @@
+// Camera-facing result, in the exported GLB's Y-up coordinates.
+// Each pair is the outward normal and the upright direction of the engraving.
+const faces = [
+  null,
+  [[0, 1/3, Math.sqrt(8)/3], [0, Math.sqrt(8)/3, -1/3]],
+  [[Math.sqrt(2/3), 1/3, -Math.sqrt(2)/3], [-Math.sqrt(3)/6, Math.sqrt(8)/3, 1/6]],
+  [[-Math.sqrt(2/3), 1/3, -Math.sqrt(2)/3], [Math.sqrt(3)/6, Math.sqrt(8)/3, 1/6]],
+  [[0, -1, 0], [0, 0, 1]],
+];
+
+export function faceMatrix(value, rotate) {
+  const [front, up] = faces[value];
+  const [a,b,c] = up, [x,y,z] = front;
+  const right = [b*z-c*y, c*x-a*z, a*y-b*x];
+  return front.flatMap((v, i) => rotate([right[i], up[i], v]));
+}
+
+// Only the export profile in tools/export-d4.py is supported. No scene graph,
+// textures, interleaving, compression or runtime glTF dependency.
+export function readDie(buffer) {
+  const header = new DataView(buffer);
+  const length = header.getUint32(12, true);
+  if (header.getUint32(0,true) !== 0x46546c67 || header.getUint32(4,true) !== 2 ||
+      header.getUint32(8,true) !== buffer.byteLength || header.getUint32(24+length,true) !== 0x004e4942)
+    throw Error('Invalid dice GLB');
+  const model = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, length)));
+  function data(id, indices = false) {
+    const item = model.accessors[id];
+    const view = model.bufferViews[item.bufferView];
+    if (view.byteStride || item.sparse || item.componentType !== (indices ? 5123 : 5126) ||
+        item.type !== (indices ? 'SCALAR' : 'VEC3')) throw Error('Unsupported dice attribute');
+    const Type = indices ? Uint16Array : Float32Array;
+    return new Type(buffer, 28 + length + (view.byteOffset || 0) + (item.byteOffset || 0),
+      item.count * (indices ? 1 : 3));
+  }
+  const parts = model.meshes[0].primitives;
+  if (parts.length !== 2) throw Error('Expected body and engraving');
+  return parts.map(({ attributes, indices, material }) => {
+    const position = data(attributes.POSITION), normal = data(attributes.NORMAL), index = data(indices, true);
+    if (!index.length || index.length % 3 || position.length !== normal.length ||
+        index.some(i => i >= position.length / 3)) throw Error('Invalid dice geometry');
+    const color = model.materials[material].pbrMetallicRoughness.baseColorFactor.slice(0,3);
+    return { position, normal, index, color };
+  });
+}
+
+function renderer(parts) {
+  // Reuse one tiny transparent depth buffer for every d4 on the 2D board.
+  const tile = document.createElement('canvas');
+  tile.width = tile.height = 192;
+  const gl = tile.getContext('webgl', { alpha: true, antialias: true, powerPreference: 'low-power' });
+  if (!gl) return null;
+  const program = gl.createProgram();
+  function shader(type, source) {
+    const stage = gl.createShader(type);
+    gl.shaderSource(stage, source);
+    gl.compileShader(stage);
+    gl.attachShader(program, stage);
+    gl.deleteShader(stage);
+  }
+  shader(gl.VERTEX_SHADER, `
+    attribute vec3 position, normal;
+    uniform mat3 pose;
+    varying vec3 n, point;
+    void main() {
+      vec3 p = pose * position;
+      gl_Position = vec4(p.xy * 0.98, -p.z * 0.6, 1.0 - p.z / 12.0);
+      n = pose * normal; point = p;
+    }`);
+  shader(gl.FRAGMENT_SHADER, `
+    precision mediump float;
+    varying vec3 n, point;
+    uniform vec4 pigment;
+    void main() {
+      vec3 v = normalize(n);
+      vec3 light = normalize(vec3(-0.5,0.7,0.85));
+      float diffuse = max(dot(v, light), 0.0);
+      float sheen = pow(max(dot(v, normalize(light + vec3(0,0,1))), 0.0), 24.0);
+      float rim = pow(1.0 - abs(v.z), 3.0);
+      vec3 rgb = pigment.rgb * (0.36 + 1.15 * diffuse + 0.85 * max(v.z,0.0) + 0.32 * point.y)
+               + vec3(0.11 * sheen + 0.012 * rim);
+      if (pigment.a > 0.5) rgb = pigment.rgb * (0.24 + 0.95 * abs(v.z) + 0.2 * diffuse);
+      gl_FragColor = vec4(pow(rgb, vec3(1.0/2.2)), 1.0);
+    }`);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
+  gl.useProgram(program);
+  gl.enable(gl.DEPTH_TEST);
+  const pose = gl.getUniformLocation(program, 'pose');
+  const pigment = gl.getUniformLocation(program, 'pigment');
+  function upload(target, data) {
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(target, buffer);
+    gl.bufferData(target, data, gl.STATIC_DRAW);
+    return buffer;
+  }
+  const draws = parts.map(({ position, normal, index, color }, i) => {
+    const indices = upload(gl.ELEMENT_ARRAY_BUFFER, index);
+    const bind = Object.entries({ position, normal }).map(([name, data]) => {
+      const location = gl.getAttribLocation(program, name);
+      const buffer = upload(gl.ARRAY_BUFFER, data);
+      gl.enableVertexAttribArray(location);
+      return () => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 0, 0);
+      };
+    });
+    return tint => {
+      bind.forEach(fn => fn());
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
+      gl.uniform4f(pigment, ...(i === 0 && tint ? tint : color), i);
+      gl.drawElements(gl.TRIANGLES, index.length, gl.UNSIGNED_SHORT, 0);
+    };
+  });
+  if (gl.getError() !== gl.NO_ERROR) return null;
+  return (ctx, value, rotate, color, x, y, radius) => {
+    if (gl.isContextLost()) return false;
+    const tint = color.toLowerCase() === '#bfa5ff' ? null :
+      [1,3,5].map(i => 0.005 + 0.16 * (parseInt(color.slice(i,i+2),16)/255) ** 2.2);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.uniformMatrix3fv(pose, false, faceMatrix(value, rotate));
+    draws.forEach(draw => draw(tint));
+    ctx.drawImage(tile, x-radius, y-radius, radius*2, radius*2);
+    return true;
+  };
+}
+
+let pending;
+export function loadD4() {
+  pending ??= Promise.resolve().then(() => fetch(new URL('../assets/dice/d4.glb', import.meta.url)))
+    .then(response => response.arrayBuffer()).then(readDie).then(renderer).catch(() => null);
+  return pending;
+}
