@@ -22,6 +22,7 @@ const files = {
   '/src/tabletop-ink.js': ['src/tabletop-ink.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop-api.js': ['src/tabletop-api.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-tabletop/catalog.js': ['supabase/functions/tablewild-tabletop/catalog.js', 'text/javascript; charset=utf-8'],
+  '/supabase/functions/tablewild-tabletop/world-map.js': ['supabase/functions/tablewild-tabletop/world-map.js', 'text/javascript; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/terms.html': ['terms.html', 'text/html; charset=utf-8'],
   '/privacy.html': ['privacy.html', 'text/html; charset=utf-8'],

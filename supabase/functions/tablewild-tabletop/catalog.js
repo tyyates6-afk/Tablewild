@@ -1,4 +1,5 @@
 export const goal = 5;
+export const colorRules = 'Match the color, number or symbol. If stuck, draw one card. Wilds set the next color. Wild Draw Four requires no card of the current color. First empty hand wins.';
 export const games = [
   { id: 'blanks', title: 'Cards Against People', min: 3, hand: 10, format: 'First to ' + goal + ' points',
     rules: 'Play white cards to complete the black prompt. The judge picks the funniest anonymous answer and passes the role to the next player.' },
@@ -16,8 +17,8 @@ export const games = [
   { id: 'sketch', title: 'Ink Sprint', min: 2, format: 'Draw & guess', fixed: true,
     warning: 'Drawing delay · Other players see each stroke after you lift your finger or mouse. Slow connections can delay guesses.',
     rules: 'Draw your secret word without writing letters. Everyone else guesses for 75 seconds. The first correct guess earns two points and the artist earns one. Everyone draws twice.' },
-  { id: 'conquest', title: 'Conquest', min: 2, format: 'Fantasy conquest', fixed: true,
-    rules: 'March your banners across 24 realms. Reinforce, invade neighbors and hold enchanted keeps for +1 defense. Control 13 realms or lead after ten rounds.' },
+  { id: 'conquest', title: 'Conquest', min: 2, format: 'World conquest', fixed: true,
+    rules: 'March your armies across 42 territories on six continents. Reinforce, invade connected neighbors and hold fortified territories for +1 defense. Control a majority or lead after ten rounds.' },
   { id: 'holdem', title: 'Texas Hold’em', min: 2, hand: 2, format: 'No limit · Play chips',
     rules: 'Start with 1,000 chips. Blinds are 5 and 10. Make the best five-card hand using your two private cards and the board, or get everyone else to fold. Last stack standing wins.' },
   { id: 'blackjack', title: '21', min: 1, format: 'Blackjack · 10 hands',
@@ -25,6 +26,6 @@ export const games = [
   { id: 'lier', title: 'LIER', min: 3, format: 'Bluff · Empty your hand',
     rules: 'Play 1–4 cards face down claiming the required rank, from ace through king. Anyone else can call LIER. The bluffer or the mistaken challenger takes the pile. Empty your hand and survive the challenge to win.' },
   { id: 'market', title: 'Market Dominance', min: 2, format: 'Property trading · 8 rounds',
-    rules: 'Choose a route through twelve businesses. Buy, auction, upgrade or negotiate a takeover. Matching districts boost rent. Earn 25 per turn. Highest cash plus property value after eight rounds wins.' },
+    rules: 'Choose a route around a 40-space city board. Buy, auction, build houses and hotels, or negotiate takeovers. Matching districts boost rent. Earn 25 per turn. Highest cash plus property value after eight rounds wins.' },
 ];
 export const capacity = 8;

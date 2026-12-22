@@ -126,14 +126,20 @@ test('Ink Sprint hides the word, validates drawing rights, rotates artists and s
 
 test('Conquest enforces borders and troop limits and resolves a majority win',()=>{
   const {m,play,ids:[a,b]}=setup('conquest',2);
-  m.lands.forEach((l,i)=>{l.owner=i<12?a:b;l.troops=2;});
-  assert.throws(()=>play(a,'reinforce',{to:17}));
+  assert.equal(m.lands.length,42);
+  assert.equal(atlas.length,6);
+  const rim = territories.findIndex(t=>t.name==='Pacific Rim');
+  assert.ok(connected(42,0,rim));
+  m.lands.forEach((l,i)=>{l.owner=i<21?a:b;l.troops=2;});
+  m.lands[0].troops=1;
+  assert.throws(()=>play(a,'reinforce',{to:rim}));
   while(m.reserve) play(a,'reinforce',{to:6});
-  assert.throws(()=>play(a,'march',{from:6,to:5}));
-  assert.throws(()=>play(a,'march',{from:6,to:20}));
-  m.lands[6].troops=14;
-  play(a,'march',{from:6,to:12});
-  assert.equal(m.lands[6].troops,1);
-  assert.equal(m.lands[12].owner,a);
+  assert.throws(()=>play(a,'march',{from:0,to:rim}));
+  m.lands[0].troops=14;
+  assert.throws(()=>play(a,'march',{from:0,to:20}));
+  play(a,'march',{from:0,to:rim});
+  assert.equal(m.lands[0].troops,1);
+  assert.equal(m.lands[rim].owner,a);
   assert.deepEqual(m.winners,[a]);
 });
+import { atlas, connected, territories } from '../supabase/functions/tablewild-tabletop/world-map.js';

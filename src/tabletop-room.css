@@ -96,6 +96,173 @@ header #edit-wildling:hover { border-color: var(--accent) }
 .felt .answer,.felt .poker-card,.felt .sketch-pad { box-shadow: 0 3px 10px #47276538 }
 .felt .sketch-pad { outline: 1px solid #beaad6 }
 
+.color-card {
+  display: inline-grid;
+  position: relative;
+  isolation: isolate;
+  align-content: space-between;
+  width: min(100%,82px);
+  aspect-ratio: 5/7;
+  padding: 5px;
+  border: 3px solid #fff;
+  border-radius: 10px;
+  background: var(--card-ink,#35264c);
+  color: #fff;
+  line-height: 1;
+  box-shadow: 0 3px 9px #3a205650;
+}
+.color-card.red { --card-ink: #be293f }
+.color-card.yellow { --card-ink: #f3ca44; color: #3e2c16 }
+.color-card.green { --card-ink: #197451 }
+.color-card.blue { --card-ink: #225bb5 }
+.color-card::before {
+  content: "";
+  position: absolute;
+  inset: 20% 10%;
+  z-index: -1;
+  transform: skewY(-18deg);
+  border-radius: 30% 6% 30% 6%;
+  background: #ffffff30;
+}
+.color-card.wild::before {
+  background: conic-gradient(from 45deg,#276bd1 25%,#228c62 0 50%,#f3ca44 0 75%,#be293f 0);
+  opacity: .9;
+}
+.color-card strong { font-size: clamp(1.1rem,4vw,2.2rem); text-shadow: 0 1px #10092555 }
+.felt .color-card small { color: inherit; text-align: left; font-weight: 800 }
+.color-card small:last-child { transform: rotate(180deg) }
+.bluff-card:enabled:hover .color-card,.bluff-card:focus-visible .color-card { outline: 3px solid #7740bb }
+
+.board-viewport { overflow-x: auto; max-width: 100%; padding: 5px; scrollbar-color: #8d6abf #eadefc }
+.city-board {
+  --corner: minmax(64px,1.5fr);
+  min-width: 590px;
+  width: min(100%,780px);
+  aspect-ratio: 1;
+  grid-template: var(--corner) repeat(9,minmax(0,1fr)) var(--corner) / var(--corner) repeat(9,minmax(0,1fr)) var(--corner);
+  gap: 1px;
+  background: #8d76a8;
+  border: 3px solid #684591;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.city-board .market-hub {
+  grid-area: 2 / 2 / 11 / 11;
+  color: #462762;
+  background: radial-gradient(ellipse,#fff 5%,#ecddfc 75%,#c5a5ec);
+  border-radius: 0;
+}
+.city-board .market-hub h2 { margin: 0; font-size: clamp(1.7rem,4vw,3.25rem); line-height: 1.04 }
+#center .city-board .market-hub p { margin: 0 auto 10px }
+.market-table { display: flex; justify-content: center; align-items: center; gap: 16px; margin-top: 14px }
+.market-deck {
+  display: grid;
+  place-items: center;
+  width: 94px;
+  height: 62px;
+  border: 2px solid #fcf5ff;
+  border-radius: 7px;
+  color: #fff;
+  background: #613d85;
+  box-shadow: 2px 3px #9e82bf,4px 6px #c2a1e5;
+}
+.market-deck.grant { background: #337467 }
+.market-dice { display: flex; min-width: 88px; justify-content: center; gap: 4px; font-size: 2.13rem }
+.city-board .lot {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 2px 1px;
+  border-radius: 0;
+  background: #fcf8ff;
+  font-size: clamp(.52rem,1.07vw,.68rem);
+  line-height: 1.08;
+}
+.city-board .lot strong { margin: 0; overflow-wrap: normal }
+.city-board .lot small { color: #563575; background: transparent; font-size: .9em; padding: 0 1px }
+.city-board .space-property small { display: none }
+.city-board .edge-bottom.space-property { border-top: 7px solid var(--district) }
+.city-board .edge-left.space-property { border-right: 7px solid var(--district) }
+.city-board .edge-top.space-property { border-bottom: 7px solid var(--district) }
+.city-board .edge-right.space-property { border-left: 7px solid var(--district) }
+.city-board .space-corner { background: #ddcaf4; color: #49306d; font-size: .72rem }
+.city-board .space-corner small { font-size: 1.35em }
+.city-board .space-rail,.city-board .space-utility { background: #eceaf9 }
+.city-board .space-event,.city-board .space-fee { background: #eee3fa }
+.city-board .occupied { background: #e5d3fc; outline: 0 }
+.city-board .destination { box-shadow: inset 0 0 0 3px #9d5e14; outline: 0 }
+.Commons { --district: #f4d375 }
+.Waterfront { --district: #75caca }
+.Heights { --district: #ed9ab7 }
+.Summit { --district: #9b91ed }
+.houses { color: #266244; font-weight: 900 }
+.hotel { color: #aa1f49 }
+.market-pieces { display: flex; flex-wrap: wrap; justify-content: center; gap: 1px }
+.market-pieces b { min-width: 12px; min-height: 0; padding: 1px 2px; border-radius: 5px; color: white; background: var(--flag) }
+
+.conquest-atlas {
+  position: relative;
+  isolation: isolate;
+  min-width: 760px;
+  width: min(100%,1080px);
+  margin: auto;
+  aspect-ratio: 1000/510;
+  border-radius: 12px;
+  overflow: hidden;
+  outline: 2px solid #9b7db9;
+  background: repeating-linear-gradient(0deg,#ffffff50 0 1px,transparent 1px 10%),
+    repeating-linear-gradient(90deg,#ffffff50 0 1px,transparent 1px 10%),
+    radial-gradient(ellipse at 48% 38%,#e4d8fb,#b4a1d5);
+}
+.conquest-atlas svg,.atlas-pieces { position: absolute; inset: 0; width: 100%; height: 100% }
+.territory-outline { stroke: #4d3e65; stroke-width: 1.6 }
+.coastline { fill: none; stroke: #493768; stroke-width: 2.5; pointer-events: none }
+.world-crossing { fill: none; stroke: #513777; stroke-width: 2.1; stroke-dasharray: 5 5; pointer-events: none }
+.atlas-pieces { pointer-events: none }
+.conquest-atlas .province {
+  position: absolute;
+  transform: translate(-50%,-50%);
+  pointer-events: auto;
+  min-width: 0;
+  min-height: 0;
+  max-width: 70px;
+  padding: 2px 4px;
+  line-height: 1.02;
+  font-size: clamp(.53rem,.93vw,.66rem);
+  background: #fffaf1e8;
+  border: 1px solid #675374;
+  color: #352747;
+  border-radius: 5px;
+  opacity: 1;
+}
+.conquest-atlas .province span,.conquest-atlas .province small,.conquest-atlas .province b {
+  position: static;
+  font: inherit;
+  white-space: normal;
+}
+.conquest-atlas .province span { display: block; font-weight: 750; margin-bottom: 2px }
+.conquest-atlas .province small,.conquest-atlas .province b { display: inline-block; padding: 2px 3px }
+.conquest-atlas .province:is(.selected,.legal,:enabled:hover,:focus-visible) {
+  z-index: 1;
+  background: #fff;
+  outline: 2px solid #6033a1;
+  outline-offset: 1px;
+}
+.conquest-atlas .province.legal { background: #fff0a5 }
+.atlas-legend { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; font-size: .76rem }
+.atlas-legend span::before {
+  content: "";
+  display: inline-block;
+  width: .8em;
+  height: .8em;
+  margin-right: 4px;
+  border-radius: 3px;
+  background: var(--continent);
+  border: 1px solid #654c7c;
+}
+
 .table-seat {
   position: relative;
   display: flex;

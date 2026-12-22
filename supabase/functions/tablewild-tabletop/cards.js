@@ -80,10 +80,10 @@ export const answers = [
   'a wet little man from the swamp', 'a sword with performance anxiety',
   'the cleric’s side hustle', 'a poorly timed resurrection',
   'a pocket dimension full of unpaid bills', 'a walk of shame in chain mail',
-  'a wizard with no concept of personal space', 'a deeply erotic treasure map',
+  'a wizard with no concept of personal space', 'a treasure map with terrible handwriting',
   'the smell of an adventuring party in July', 'a very expensive trapdoor',
   'a tavern brawl in slow motion', 'the dungeon’s only working bathroom',
   'a prophecy scribbled on a bar napkin', 'a werewolf at a waxing salon',
-  'a necromancer with attachment issues', 'an anatomically correct snowman',
+  'a necromancer with attachment issues', 'a snowman wearing a fake mustache',
   'a family reunion at the bottom of the sea', 'a bathtub with a steering wheel',
 ];

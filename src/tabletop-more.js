@@ -100,27 +100,66 @@ export function lier({ match: m, me }, ui) {
 
 const track = [[1,1],[1,2],[1,3],[1,4],[2,4],[3,4],[4,4],[4,3],[4,2],[4,1],[3,1],[2,1]];
 
+function perimeter(i) {
+  if (i <= 10) return [11,11-i];
+  if (i <= 20) return [21-i,1];
+  if (i <= 30) return [1,i-19];
+  return [i-29,11];
+}
+
+const spaceIcons = { rail:'▰', utility:'ϟ', event:'✦', fee:'−', corner:'◆' };
+
 function board(m, ui) {
   const { node, player } = ui;
-  const grid = node('div', '', 'market-board');
+  const full = m.lots.length === 40;
+  const grid = node('div', '', 'market-board' + (full ? ' city-board' : ''));
   const hub = node('div', '', 'market-hub');
+  if (full) hub.append(node('h2', 'Market Dominance'), node('p', 'Property trading'));
   hub.append(node('strong', m.phase === 'finished' ? 'Closing bell' : 'Round ' + m.round + ' / 8'),
-    node('span', m.phase === 'finished' ? 'Final values' : player(m.actor).name),
-    node('small', m.stage === 'route' ? '↻  +' + m.routes.join(' or +') : m.stage.toUpperCase()));
+    node('span', m.phase === 'finished' ? 'Final values' : player(m.actor).name));
+  if (full) {
+    const table = node('div', '', 'market-table');
+    const dice = node('div', '', 'market-dice');
+    if (m.stage === 'route') for (const n of m.routes) {
+      const die = node('span', '⚀⚁⚂⚃⚄⚅'[n-1]);
+      die.title = 'Move ' + n;
+      dice.append(die);
+    }
+    table.append(node('span', '✦ Dispatch', 'market-deck dispatch'), dice, node('span', '+ Grant', 'market-deck grant'));
+    hub.append(table);
+  } else if (m.stage === 'route') hub.append(node('small', '↻  +' + m.routes.join(' or +')));
   grid.append(hub);
   m.lots.forEach((lot, i) => {
-    const tile = node('div', '', 'lot ' + lot.district);
-    tile.style.gridArea = track[i].join(' / ');
+    const tile = node('div', '', 'lot ' + (lot.district ?? lot.kind));
+    tile.style.gridArea = (full ? perimeter(i) : track[i]).join(' / ');
+    if (lot.kind) tile.classList.add('space-' + lot.kind);
+    if (full && i > 0 && i < 10) tile.classList.add('edge-bottom');
+    if (full && i > 10 && i < 20) tile.classList.add('edge-left');
+    if (full && i > 20 && i < 30) tile.classList.add('edge-top');
+    if (full && i > 30) tile.classList.add('edge-right');
     if (m.actor && i === m.positions[m.actor]) tile.classList.add('occupied');
-    if (m.stage === 'route' && m.routes.some(n => (m.positions[m.actor] + n) % 12 === i)) tile.classList.add('destination');
-    const visitors = m.order.filter(id => m.positions[id] === i).map(id => m.order.indexOf(id) + 1);
-    tile.append(node('small', lot.district), node('strong', lot.name),
-      node('span', lot.owner ? '#' + (m.order.indexOf(lot.owner)+1) + ' · ' + lot.rent : 'Buy ' + lot.price),
-      node('b', visitors.length ? '● ' + visitors.join(' ') : ''));
-    tile.title = lot.owner ? player(lot.owner).name + ' · Value ' + lot.value + ' · Rent ' + lot.rent : 'Available';
+    if (m.stage === 'route' && m.routes.some(n => (m.positions[m.actor] + n) % m.lots.length === i)) tile.classList.add('destination');
+    const visitors = m.order.filter(id => m.positions[id] === i);
+    const buildings = lot.level ? lot.level === 5 ? '▉' : '⌂'.repeat(lot.level) : '';
+    const details = lot.owner ? '#' + (m.order.indexOf(lot.owner)+1) + ' · ' + lot.rent : lot.price ? String(lot.price) : '';
+    const pieces = node('div', '', 'market-pieces');
+    for (const id of visitors) {
+      const token = node('b', m.order.indexOf(id)+1, 'faction-'+(m.order.indexOf(id)+1));
+      token.title = player(id).name;
+      pieces.append(token);
+    }
+    tile.append(node('small', spaceIcons[lot.kind] ?? lot.district), node('strong', lot.name),
+      node('span', details), node('span', buildings, lot.level === 5 ? 'hotel' : 'houses'), pieces);
+    tile.title = lot.name + (lot.owner ? ' · ' + player(lot.owner).name + ' · Value ' + lot.value + ' · Rent ' + lot.rent : '')
+      + (lot.level ? lot.level === 5 ? ' · Hotel' : ' · Houses: ' + lot.level : '');
     grid.append(tile);
   });
-  return grid;
+  if (!full) return grid;
+  const viewport = node('div', '', 'board-viewport');
+  viewport.tabIndex = 0;
+  viewport.setAttribute('aria-label','Market Dominance board');
+  viewport.append(grid);
+  return viewport;
 }
 
 export function market({ match: m, me }, ui) {
@@ -171,15 +210,18 @@ export function market({ match: m, me }, ui) {
     if (m.stage === 'route') {
       status.textContent = 'Choose a route · Outlined lots are reachable';
       for (const steps of m.routes) {
-        const target = m.lots[(m.positions[me] + steps) % 12];
-        const cost = !target.owner ? 'Buy ' + target.price : target.owner === me ? 'Yours' : 'Rent ' + target.rent;
-        option('+' + steps + ' ' + target.name + ' · ' + cost, 'travel', { steps });
+        const target = m.lots[(m.positions[me] + steps) % m.lots.length];
+        const cost = target.owner ? target.owner === me ? 'Yours' : 'Rent ' + target.rent : target.price ? 'Buy ' + target.price : '';
+        option('+' + steps + ' ' + target.name + (cost ? ' · ' + cost : ''), 'travel', { steps });
       }
     } else if (m.stage === 'sale') {
       if (cash >= lot.price) option('Buy for ' + lot.price, 'buy', {}, true);
       option('Open auction', 'auction');
     } else {
-      if (m.stage === 'develop' && cash >= 35 && lot.level < 2) option('Upgrade for 35', 'upgrade', {}, true);
+      if (m.stage === 'develop' && cash >= 35) {
+        if (lot.kind === 'property' && lot.level < 5) option(lot.level === 4 ? 'Build hotel for 35' : 'Build house for 35', 'upgrade', {}, true);
+        if (!lot.kind && lot.level < 2) option('Upgrade for 35', 'upgrade', {}, true);
+      }
       if (m.stage === 'visit') price('offer', 'Offer takeover', lot.value);
       option('End turn', 'end');
     }

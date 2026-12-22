@@ -132,6 +132,7 @@ test('LIER collects the full pile on a wrong challenge and cycles king to ace', 
 test('Market Dominance hides sealed bids, enforces budgets and awards ties in seat order', () => {
   const r = table('market');
   const m = r.match, [a,b] = m.order;
+  m.routes = [1,2];
   act(r,'travel',{steps:m.routes[0]});
   const lot = m.lots[m.positions[a]];
   act(r,'auction');
@@ -153,8 +154,12 @@ test('Market Dominance hides sealed bids, enforces budgets and awards ties in se
 test('Market rents, takeovers, upgrades, departures and eight-round final valuations', () => {
   const r = table('market');
   const m = r.match, [a,b] = m.order;
+  assert.equal(m.lots.length,40);
+  for (const [kind,count] of [['corner',4],['property',22],['rail',4],['utility',2]]) {
+    assert.equal(m.lots.filter(lot=>lot.kind === kind).length,count);
+  }
   m.routes = [1,2];
-  m.lots[1].owner = m.lots[5].owner = b;
+  m.lots[1].owner = m.lots[4].owner = b;
   act(r,'travel',{ steps:1 });
   assert.equal(m.scores[a],185);
   act(r,'offer',{amount:80});
@@ -163,10 +168,15 @@ test('Market rents, takeovers, upgrades, departures and eight-round final valuat
   assert.equal(m.lots[1].owner,a);
   assert.equal(m.scores[a],105);
   m.routes = [1,2];
+  m.positions[b] = 3;
+  m.lots[4].level = 4;
+  const before = m.scores[b];
   act(r,'travel',{steps:1});
   act(r,'upgrade');
-  assert.equal(m.lots[5].level,1);
+  assert.equal(m.lots[4].level,5);
+  assert.equal(m.scores[b],before-35);
   m.routes = [1,2];
+  m.positions[m.actor] = 5;
   act(r,'travel',{steps:1});
   act(r,'auction');
   updateRoom(r,'p2',{type:'bid',amount:40,turn:m.turn},102);
@@ -183,10 +193,10 @@ test('Market rents, takeovers, upgrades, departures and eight-round final valuat
   assert.equal(m.round,8);
   const v = viewRoom(r,'p0',0).match;
   assert.ok(v.winners.includes(b));
-  assert.equal(v.wealth[b],m.scores[b]+m.lots[5].price+25);
+  assert.equal(v.wealth[b],m.scores[b]+m.lots[4].price+125);
 });
 
-test('Crazy Eights is one game with optional host-controlled power-ups', () => {
+test('Crazy Eights keeps standard cards and the host controls UNO Mode', () => {
   assert.equal(games.filter(g => ['relay','eights'].includes(g.id)).length,1);
   for (const powerups of [false,true]) {
     const r = table('eights');
@@ -197,24 +207,65 @@ test('Crazy Eights is one game with optional host-controlled power-ups', () => {
     const m = r.match;
     const [a,b,c] = m.order;
     assert.equal(m.powerups,powerups);
+    if (powerups) {
+      assert.equal(m.colorDeck,true);
+      const ids = [m.top,...m.cards.stock,...Object.values(m.hands).flat()];
+      assert.equal(new Set(ids).size,108);
+      assert.ok(ids.every(id => id >= 52));
+      assert.equal(m.hands[a].length,7);
+      assert.deepEqual(viewRoom(r,'p0',2).match.hand.map(c=>c.color).filter(c=>!c),[]);
+      continue;
+    }
+    assert.equal(m.colorDeck,false);
     m.hands[a]=[0,6,9,10];
     m.top=1;
     m.suit='♣';
     assert.throws(() => act(r,'draw'));
     assert.throws(() => act(r,'play',{card:6,suit:'invalid'}));
     act(r,'play',{card:0});
-    assert.equal(m.hands[b].length, powerups ? 7 : 5);
+    assert.equal(m.hands[b].length,5);
     m.actor=a;
     act(r,'play',{card:9});
-    assert.equal(m.actor,powerups?c:b);
+    assert.equal(m.actor,b);
     m.actor=a;
     act(r,'play',{card:10});
-    assert.equal(m.direction,powerups?-1:1);
+    assert.equal(m.direction,1);
     m.actor=a;
     act(r,'play',{card:6,suit:'♥'});
     assert.equal(m.suit,'♥');
     assert.deepEqual(m.winners,[a]);
   }
+});
+
+test('UNO Mode validates color and applies skip, reverse and draw penalties', () => {
+  const r = table('eights');
+  updateRoom(r,'p0',{type:'switch',selection:r.selection,game:'eights',powerups:true},1);
+  updateRoom(r,'p0',{type:'start',selection:r.selection},2);
+  const m = r.match, [a,b,c] = m.order;
+  // Stable IDs are dealt from the red group, followed by three other colors and wilds.
+  m.top = 52;
+  m.suit = 'red';
+  m.hands[a] = [71,73,75,152,156,90];
+  assert.throws(() => act(r,'play',{card:156,suit:'green'}));
+  assert.throws(() => act(r,'play',{card:152,suit:'invalid'}));
+  act(r,'play',{card:71});
+  assert.equal(m.actor,c);
+  m.actor = a;
+  act(r,'play',{card:73});
+  assert.equal(m.actor,c);
+  assert.equal(m.direction,-1);
+  m.actor = a;
+  act(r,'play',{card:75});
+  assert.equal(m.hands[c].length,9);
+  assert.equal(m.actor,b);
+  m.actor = a;
+  act(r,'play',{card:152,suit:'blue'});
+  assert.equal(m.suit,'blue');
+  m.actor = a;
+  act(r,'play',{card:156,suit:'yellow'});
+  assert.equal(m.suit,'yellow');
+  assert.equal(m.hands[c].length,13);
+  assert.equal(m.actor,b);
 });
 
 test('best five of seven handles wheel, full houses, flush kickers and playing the board', () => {

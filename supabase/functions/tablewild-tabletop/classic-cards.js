@@ -5,59 +5,92 @@ import { seated, publicTurn, finish } from './seats.js';
 
 const pack = () => deck(Array.from({ length: 52 }, (_, i) => i));
 const show = card => ({ card, ...face(card) });
+const colors = ['red', 'yellow', 'green', 'blue'];
+const ranks = ['Skip', 'Reverse', 'Draw Two'];
+function colorFace(card) {
+  const index = card - 52;
+  if (index >= 100) return { card, rank: index < 104 ? 'Wild' : 'Wild Draw Four', color: 'wild' };
+  const offset = index % 25;
+  const rank = offset === 0 ? 0 : Math.ceil(offset / 2);
+  return { card, rank: rank < 10 ? String(rank) : ranks[rank - 10], color: colors[Math.floor(index / 25)] };
+}
 const fits = (m, card) => face(card).rank === '8' || face(card).rank === face(m.top).rank || face(card).suit === m.suit;
+function colorFits(m, card, hand) {
+  const { color, rank } = colorFace(card);
+  if (rank === 'Wild Draw Four') return !hand.some(c => colorFace(c).color === m.suit);
+  return color === 'wild' || color === m.suit || rank === colorFace(m.top).rank;
+}
 const available = m => m.cards.stock.length + m.cards.discard.length;
 
 export const eights = {
   start(room) {
     const m = seated(room);
-    m.cards = pack();
+    m.colorDeck = Boolean(room.powerups);
+    m.cards = m.colorDeck ? deck(Array.from({ length: 108 }, (_, i) => i + 52)) : pack();
     m.actor = m.order[0];
     m.powerups = room.powerups;
     m.direction = 1;
     m.passes = 0;
-    const index = m.cards.stock.findIndex(c => face(c).rank !== '8');
+    const index = m.cards.stock.findIndex(c => m.colorDeck ? /^\d$/.test(colorFace(c).rank) : face(c).rank !== '8');
     [m.top] = m.cards.stock.splice(index, 1);
-    m.suit = face(m.top).suit;
-    for (const id of m.order) m.hands[id] = draw(m.cards, m.order.length === 2 ? 7 : 5);
+    m.suit = m.colorDeck ? colorFace(m.top).color : face(m.top).suit;
+    for (const id of m.order) m.hands[id] = draw(m.cards, m.colorDeck || m.order.length === 2 ? 7 : 5);
   },
   move(m, id, action) {
     const hand = m.hands[id];
+    const playable = card => m.colorDeck ? colorFits(m, card, hand) : fits(m, card);
     let steps = 1;
     const next = distance => m.order[(m.order.indexOf(id) + distance * m.direction + m.order.length) % m.order.length];
     if (action.type === 'draw') {
-      requireMove(!hand.some(c => fits(m,c)), 'Play a matching card.');
+      requireMove(!hand.some(playable), 'Play a matching card.');
       const before = hand.length;
-      while (available(m) && !hand.some(c => fits(m,c))) hand.push(...draw(m.cards));
+      while (available(m) && !hand.some(playable)) {
+        hand.push(...draw(m.cards));
+        if (m.colorDeck) break;
+      }
       const count = hand.length - before;
       m.last = { id, text: count ? 'drew ' + count : 'passed' };
-      if (hand.some(c => fits(m,c))) return;
-      if (++m.passes >= m.order.length) {
+      if (hand.some(playable)) return;
+      m.passes = m.colorDeck && count ? 0 : m.passes + 1;
+      if (m.passes >= m.order.length) {
         const fewest = Math.min(...m.order.map(p => m.hands[p].length));
         return finish(m, m.order.filter(p => m.hands[p].length === fewest));
       }
     } else {
       const { card, suit } = action;
-      requireMove(action.type === 'play' && hand.includes(card) && fits(m, card), 'Match the rank or suit.');
-      const wild = face(card).rank === '8';
-      requireMove(!wild || [...'♣♦♥♠'].includes(suit), 'Choose a suit.');
+      requireMove(action.type === 'play' && hand.includes(card) && playable(card), m.colorDeck ? 'Choose a playable color or symbol.' : 'Match the rank or suit.');
+      const { rank, color, suit: printedSuit } = m.colorDeck ? colorFace(card) : face(card);
+      const wild = m.colorDeck ? color === 'wild' : rank === '8';
+      requireMove(!wild || (m.colorDeck ? colors : [...'♣♦♥♠']).includes(suit), m.colorDeck ? 'Choose a color.' : 'Choose a suit.');
       hand.splice(hand.indexOf(card),1);
       discard(m.cards,[m.top]);
       m.top = card;
-      m.suit = wild ? suit : face(card).suit;
+      m.suit = wild ? suit : color ?? printedSuit;
       m.passes = 0;
-      m.last = { id, text: wild ? 'chose ' + suit : 'played ' + face(card).rank + m.suit };
+      m.last = { id, text: m.colorDeck ? 'played ' + rank + ' · ' + m.suit : wild ? 'chose ' + suit : 'played ' + rank + m.suit };
+      if (m.colorDeck) {
+        if (rank === 'Reverse') {
+          m.direction *= -1;
+          if (m.order.length === 2) steps = 2;
+        }
+        if (rank === 'Skip') steps = 2;
+        if (rank === 'Draw Two' || rank === 'Wild Draw Four') {
+          const count = Math.min(rank === 'Draw Two' ? 2 : 4, available(m));
+          m.hands[next(1)].push(...draw(m.cards, count));
+          steps = 2;
+        }
+      }
       if (!hand.length) return finish(m,[id]);
-      if (m.powerups) {
-        if (face(card).rank === 'Q') {
+      if (m.powerups && !m.colorDeck) {
+        if (rank === 'Q') {
           m.direction *= -1;
           m.last.text += ' · Reversed';
         }
-        if (face(card).rank === 'J') {
+        if (rank === 'J') {
           steps = 2;
           m.last.text += ' · Skip';
         }
-        if (face(card).rank === '2') {
+        if (rank === '2') {
           const count = Math.min(2, available(m));
           m.hands[next(1)].push(...draw(m.cards, count));
           m.last.text += ' · Draw ' + count;
@@ -68,8 +101,11 @@ export const eights = {
     m.round++;
   },
   view(m,id) {
-    const hand = (m.hands[id] || []).map(c => ({ ...show(c), playable: fits(m,c) }));
-    return { ...publicTurn(m), hand, top: face(m.top), suit: m.suit, last: m.last,
+    const cards = m.hands[id] || [];
+    const hand = cards.map(c => m.colorDeck
+      ? { ...colorFace(c), playable: colorFits(m, c, cards) }
+      : { ...show(c), playable: fits(m,c) });
+    return { ...publicTurn(m), hand, colorDeck: m.colorDeck, top: m.colorDeck ? colorFace(m.top) : face(m.top), suit: m.suit, last: m.last,
       winners: m.winners, available: available(m), direction: m.direction,
       counts: Object.fromEntries(m.order.map(p => [p,m.hands[p].length])) };
   },

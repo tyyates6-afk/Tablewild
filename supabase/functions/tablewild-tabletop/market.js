@@ -1,9 +1,20 @@
 import { shuffled } from './deck.js';
 import { requireMove } from './validation.js';
 
-const districts = ['Harbor', 'Gardens', 'Arts', 'Works'];
-const names = ['Ferry', 'Orchard', 'Theater', 'Foundry', 'Marina', 'Nursery',
-  'Gallery', 'Mill', 'Quay', 'Florist', 'Studio', 'Forge'];
+const track = [
+  ['Launch','corner'], ['Ferry','property','Harbor'], ['Orchard','property','Harbor'],
+  ['Dispatch','event'], ['Marina','property','Harbor'], ['West Rail','rail','Rail'],
+  ['Nursery','property','Gardens'], ['Waterworks','utility','Utility'], ['Florist','property','Gardens'], ['Arbor','property','Gardens'],
+  ['Depot','corner'], ['Gallery','property','Arts'], ['Studio','property','Arts'],
+  ['Service Fee','fee'], ['Theater','property','Arts'], ['North Rail','rail','Rail'],
+  ['Mill','property','Works'], ['Dispatch','event'], ['Forge','property','Works'], ['Foundry','property','Works'],
+  ['Town Square','corner'], ['Café','property','Commons'], ['Arcade','property','Commons'],
+  ['Grant','event'], ['Bazaar','property','Commons'], ['East Rail','rail','Rail'],
+  ['Pier','property','Waterfront'], ['Power Grid','utility','Utility'], ['Lighthouse','property','Waterfront'], ['Permit Fee','fee'],
+  ['Overlook','corner'], ['Library','property','Heights'], ['Observatory','property','Heights'],
+  ['Grant','event'], ['Lantern Walk','property','Heights'], ['South Rail','rail','Rail'],
+  ['Service Fee','fee'], ['Skybridge','property','Summit'], ['Dispatch','event'], ['Crown Tower','property','Summit'],
+];
 
 function value(lot) { return lot.price + lot.level * 25; }
 function rent(m, lot) {
@@ -17,7 +28,7 @@ function wealth(m, id) {
 function begin(m, id) {
   m.actor = id;
   m.scores[id] += 25;
-  m.routes = shuffled([1,2,3,4]).slice(0,2).sort();
+  m.routes = shuffled(m.lots.length === 40 ? [1,2,3,4,5,6] : [1,2,3,4]).slice(0,2).sort();
   m.stage = 'route';
   m.turn = crypto.randomUUID();
   m.advanceAt = null;
@@ -48,12 +59,12 @@ function start(room) {
   const m = room.match = {
     round: 1, order, phase: 'play', winners: [], last: null,
     positions: {}, hands: {}, scores: {},
-    lots: names.map((name,i) => ({
-      name, district: districts[i % 4], price: 55 + (i * 7 % 5) * 10, owner: null, level: 0,
+    lots: track.map(([name, kind, district],i) => ({
+      name, kind, district, price: district ? 55 + Math.floor(i / 5) * 10 : 0, owner: null, level: 0,
     })),
   };
   for (const [i,id] of order.entries()) {
-    m.positions[id] = Math.floor(i * names.length / order.length);
+    m.positions[id] = 0;
     m.scores[id] = 180;
     m.hands[id] = []; // Active seats, distinct from players watching until the next game.
   }
@@ -106,7 +117,18 @@ function move(m, id, action, now) {
     const index = m.positions[id] = (m.positions[id] + action.steps) % m.lots.length;
     const target = m.lots[index];
     m.last = { id, text: 'visited ' + target.name };
-    if (!target.owner) m.stage = 'sale';
+    if (target.kind && !target.district) {
+      m.stage = 'stop';
+      if (target.kind === 'event') {
+        const amount = target.name === 'Grant' ? 20 : shuffled([10, 20, 30])[0];
+        m.scores[id] += amount;
+        m.last.text += ' · collected ' + amount;
+      } else if (target.kind === 'fee') {
+        const amount = Math.min(15, m.scores[id]);
+        m.scores[id] -= amount;
+        m.last.text += ' · paid ' + amount;
+      }
+    } else if (!target.owner) m.stage = 'sale';
     else if (target.owner === id) m.stage = 'develop';
     else {
       const fee = Math.min(m.scores[id], rent(m, target));
@@ -136,7 +158,8 @@ function move(m, id, action, now) {
     lot.owner = id;
     m.scores[id] -= lot.price;
     m.last = { id, text: 'bought ' + lot.name + ' for ' + lot.price };
-  } else if (m.stage === 'develop' && type === 'upgrade' && m.scores[id] >= 35 && lot.level < 2) {
+  } else if (m.stage === 'develop' && type === 'upgrade' && m.scores[id] >= 35
+    && (lot.kind === 'property' ? lot.level < 5 : !lot.kind && lot.level < 2)) {
     lot.level++;
     m.scores[id] -= 35;
     m.last = { id, text: 'upgraded ' + lot.name };

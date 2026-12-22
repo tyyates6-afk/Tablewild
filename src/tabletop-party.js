@@ -53,6 +53,16 @@ export function mafia({match:m,me},ui) {
   if (!night && m.choices.length) $('answers').append(button(node,'Abstain',()=>request({ type:'vote',target:null })));
 }
 
+const symbols = { Skip: '⊘', Reverse: '⇄', 'Draw Two': '+2', Wild: '✦', 'Wild Draw Four': '+4' };
+
+function colorCard(node, card) {
+  const el = node('span', '', 'color-card ' + card.color);
+  const symbol = symbols[card.rank] ?? card.rank;
+  el.append(node('small', symbol), node('strong', symbol), node('small', symbol));
+  el.setAttribute('aria-hidden', 'true');
+  return el;
+}
+
 function hand(ui, cards, title, available, select) {
   const { $,node,pokerCards } = ui;
   if (!cards.length) return;
@@ -61,8 +71,8 @@ function hand(ui, cards, title, available, select) {
   for (const c of cards) {
     const el = node('button','','bluff-card');
     el.disabled = !available(c);
-    el.setAttribute('aria-label',c.rank+' '+c.suit);
-    el.append(pokerCards(node,[c],1));
+    el.setAttribute('aria-label',c.color === 'wild' ? c.rank : (c.color ?? c.suit) + ' ' + c.rank);
+    el.append(c.color ? colorCard(node,c) : pokerCards(node,[c],1));
     el.onclick = () => select(c);
     $('cards').append(el);
   }
@@ -71,19 +81,22 @@ function hand(ui, cards, title, available, select) {
 export function eights({match:m,me,powerups},ui) {
   const { $,node,button,player,request,pokerCards } = ui;
   const active = m.actor === me;
-  $('center').append(node('h2','Match '+m.suit+' or '+m.top.rank),pokerCards(node,[m.top],1),
+  const heading = m.colorDeck && m.top.color === 'wild' ? 'Match ' + m.suit : 'Match '+m.suit+' or '+m.top.rank;
+  $('center').append(node('h2',heading),m.colorDeck ? colorCard(node,m.top) : pokerCards(node,[m.top],1),
     node('p',m.direction === 1 ? '↻ Clockwise' : '↺ Counterclockwise'));
   if (m.winners) {
     $('status').textContent = m.winners.map(id=>player(id).name).join(' & ')+(m.winners.length===1?' wins!':' tie');
     return;
   }
   $('status').textContent = active ? 'Your turn' : player(m.actor).name+' is playing';
-  if (active && !m.hand.some(c=>c.playable)) $('answers').append(button(node,m.available?'Draw until playable':'Pass',()=>request({type:'draw'}),true));
-  hand(ui,m.hand,powerups?'2 draws two · J skips · Q reverses · 8 wild':'Eights are wild',c=>active && c.playable,c=>{
-    if (c.rank !== '8') return request({type:'play',card:c.card});
+  if (active && !m.hand.some(c=>c.playable)) $('answers').append(button(node,m.available ? m.colorDeck ? 'Draw a card' : 'Draw until playable' : 'Pass',()=>request({type:'draw'}),true));
+  const hint = m.colorDeck ? '⊘ Skip · ⇄ Reverse · +2 Draw Two · ✦ Wild · +4 Wild Draw Four'
+    : powerups ? '2 draws two · J skips · Q reverses · 8 wild' : 'Eights are wild';
+  hand(ui,m.hand,hint,c=>active && c.playable,c=>{
+    if (m.colorDeck ? c.color !== 'wild' : c.rank !== '8') return request({type:'play',card:c.card});
     const dialog = $('play-card');
-    dialog.replaceChildren(node('h2','Choose a suit'));
-    for (const suit of '♣♦♥♠') dialog.append(button(node,suit,()=>{
+    dialog.replaceChildren(node('h2',m.colorDeck ? 'Choose a color' : 'Choose a suit'));
+    for (const suit of m.colorDeck ? ['red','yellow','green','blue'] : '♣♦♥♠') dialog.append(button(node,suit,()=>{
       dialog.close();
       request({type:'play',card:c.card,suit});
     }));

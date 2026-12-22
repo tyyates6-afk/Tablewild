@@ -1,3 +1,5 @@
+import { atlas, connected, crossings, territories } from '../supabase/functions/tablewild-tabletop/world-map.js';
+
 const pieces = { k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟' };
 const names = { k:'king',q:'queen',r:'rook',b:'bishop',n:'knight',p:'pawn' };
 function result(m, player) {
@@ -150,11 +152,45 @@ function terrainMap(lands) {
   return 'data:image/svg+xml,'+encodeURIComponent(svg+'</svg>');
 }
 
+function worldArtwork(pick) {
+  const svg = (tag, attrs) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg',tag);
+    for (const [name,value] of Object.entries(attrs)) el.setAttribute(name,value);
+    return el;
+  };
+  const map = svg('svg',{viewBox:'0 0 1000 510','aria-hidden':'true'});
+  const defs = svg('defs',{});
+  map.append(defs);
+  for (const [i,{ coast,color }] of atlas.entries()) {
+    const clip = svg('clipPath',{id:'continent-'+i});
+    clip.append(svg('polygon',{points:coast}));
+    defs.append(clip);
+    const group = svg('g',{'clip-path':'url(#continent-'+i+')',fill:color});
+    territories.forEach((land,j) => {
+      if (land.continent !== i) return;
+      const shape = svg('polygon',{points:land.polygon.map(p=>p.join(',')).join(' '),class:'territory-outline'});
+      shape.addEventListener('click',()=>pick(j));
+      group.append(shape);
+    });
+    map.append(group,svg('polygon',{points:coast,class:'coastline'}));
+  }
+  for (const [name,neighbor] of crossings) {
+    const a = territories.find(t=>t.name===name), b = territories.find(t=>t.name===neighbor);
+    const d = name === 'Alaska' ? `M ${a.x} ${a.y} L 0 75 M 1000 75 L ${b.x} ${b.y}`
+      : `M ${a.x} ${a.y} L ${b.x} ${b.y}`;
+    map.append(svg('path',{d,class:'world-crossing'}));
+  }
+  return map;
+}
+
 export function conquest({ match:m, me }, { $, node, request, player, button }) {
-  const map = node('div','','province-map');
+  const world = m.lands.length === territories.length;
+  const map = node('div','',world ? 'conquest-atlas' : 'province-map');
   const status = $('status');
   const index = id => m.order.indexOf(id)+1;
-  const adjacent = (a,b) => Math.abs(a%6-b%6)+Math.abs(Math.floor(a/6)-Math.floor(b/6)) === 1;
+  const adjacent = (a,b) => connected(m.lands.length,a,b);
+  const viewport = node('div','','board-viewport');
+  const tokens = world ? node('div','','atlas-pieces') : map;
   let from = null;
   function pick(i) {
     if (m.reserve) return request({type:'reinforce',to:i});
@@ -163,7 +199,7 @@ export function conquest({ match:m, me }, { $, node, request, player, button }) 
     paint();
   }
   function paint() {
-    map.replaceChildren();
+    tokens.replaceChildren();
     m.lands.forEach(({owner,troops},i) => {
       const reach = from != null && adjacent(from,i);
       const cell = button(node,'',() => pick(i));
@@ -171,17 +207,41 @@ export function conquest({ match:m, me }, { $, node, request, player, button }) 
       cell.classList.toggle('selected',i === from);
       cell.classList.toggle('legal',reach);
       cell.disabled = me !== m.actor || (!reach && (owner !== me || (!m.reserve && troops < 2)));
-      cell.append(node('span',m.lands[i].name),node('small','#'+index(owner)),node('b',troops));
-      cell.setAttribute('aria-label',player(owner).name+', '+troops+' troops at '+m.lands[i].name);
-      cell.title = m.lands[i].name+' · '+m.lands[i].terrain;
-      map.append(cell);
+      if (world) {
+        const { x,y } = territories[i];
+        cell.style.left = x/10+'%';
+        cell.style.top = y/5.1+'%';
+      }
+      const fortified = m.lands[i].terrain === 'keep';
+      cell.append(node('span',(world && fortified ? '◆ ' : '')+m.lands[i].name),
+        node('small',(world ? '⚑ ' : '#')+index(owner)),node('b',troops));
+      const label = player(owner).name+', '+troops+' troops at '+m.lands[i].name;
+      cell.setAttribute('aria-label',label);
+      cell.title = label + (fortified ? ' · Fortified (+1 defense)' : '');
+      tokens.append(cell);
     });
     status.textContent = m.winners ? result(m,player) : m.actor !== me ? player(m.actor).name+' is moving'
       : m.reserve ? 'Reinforce your realms · '+m.reserve+' left'
       : (from == null ? 'Choose a realm with at least two troops' : m.lands[from].name+' · Choose a highlighted neighbor')+' · '+m.moves+' moves';
   }
-  map.style.backgroundImage = 'url("'+terrainMap(m.lands)+'")';
-  $('center').append(map,node('p','All but one troop march. Both sides roll a die. Keeps add 1 defense. Defenders win ties.'));
+  if (world) {
+    map.append(worldArtwork(i=>tokens.children[i].click()), tokens);
+    viewport.tabIndex = 0;
+    viewport.setAttribute('aria-label','Conquest world map');
+    viewport.append(map);
+    const legend = node('div','','atlas-legend');
+    for (const {name,color} of atlas) {
+      const item = node('span',name);
+      item.style.setProperty('--continent',color);
+      legend.append(item);
+    }
+    $('center').append(viewport,legend);
+  } else {
+    map.style.backgroundImage = 'url("'+terrainMap(m.lands)+'")';
+    $('center').append(map);
+  }
+  $('center').append(node('p', (world ? 'Dashed lines mark crossings. ◆ adds 1 defense. ' : 'Keeps add 1 defense. ')
+    + 'All but one troop march. Defenders win ties.'));
   if (m.actor === me) $('answers').append(button(node,'End turn',()=>request({type:'end'})));
   paint();
 }

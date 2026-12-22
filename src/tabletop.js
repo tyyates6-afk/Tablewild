@@ -1,4 +1,4 @@
-import { games, capacity } from '../supabase/functions/tablewild-tabletop/catalog.js';
+import { games, capacity, colorRules } from '../supabase/functions/tablewild-tabletop/catalog.js';
 import { send } from './tabletop-api.js';
 import { renderGame } from './tabletop-games.js';
 import { mountSeats } from './tabletop-seats.js';
@@ -68,12 +68,12 @@ function warning(id, spec) {
   $(id).textContent = spec.warning || '';
 }
 
-const powers = ' Twos draw two for the next player, jacks skip and queens reverse.';
+const rulesFor = (spec, colorMode) => spec.id === 'eights' && colorMode ? colorRules : spec.rules;
 const playerLimit = spec => spec.id === 'chess' ? '2 players · Up to 6 spectators' : spec.min + '–' + capacity + ' players';
 function describe() {
   const spec = game($('game').value);
   $('power').parentElement.hidden = spec.id !== 'eights';
-  $('rules').textContent = spec.rules + (spec.id === 'eights' && $('power').checked ? powers : '');
+  $('rules').textContent = rulesFor(spec, $('power').checked);
   warning('warning', spec);
   $('limits').textContent = playerLimit(spec) + (spec.id === 'chess' ? '' : ' · ' + spec.format);
 }
@@ -190,7 +190,8 @@ function render() {
   warning('room-warning', match ? {} : spec);
   $('room').dataset.game = room.game;
   const unit = ['holdem','blackjack'].includes(room.game) ? 'Hand ' : room.game === 'lier' ? 'Turn ' : 'Round ';
-  $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + spec.format + (room.powerups ? ' · Power-ups on' : '');
+  const format = room.powerups ? match && !match.colorDeck ? 'Power-ups on' : 'UNO Mode' : spec.format;
+  $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + format;
   $('room-code').textContent = room.code;
   $('start').hidden = !waiting || me !== host;
   $('start').disabled = missing > 0;
@@ -201,7 +202,7 @@ function render() {
   $('cards').replaceChildren();
   $('answers').replaceChildren();
   if (!match) {
-    $('center').replaceChildren(node('div', '✦', 'stack'), node('h2', 'Invite your friends'), node('p', spec.rules + (room.powerups ? powers : '')));
+    $('center').replaceChildren(node('div', '✦', 'stack'), node('h2', 'Invite your friends'), node('p', rulesFor(spec, room.powerups)));
     $('status').textContent = missing > 0 ? 'Waiting for ' + missing + ' more ' + (missing === 1 ? 'player' : 'players')
       : me === host ? 'Ready to deal' : 'Waiting for the host to start';
     return;
@@ -304,8 +305,7 @@ $('change').onchange = () => {
   const spec = game($('change').value);
   $('change-power').parentElement.hidden = spec.id !== 'eights';
   warning('change-warning',spec);
-  $('change-info').textContent = playerLimit(spec) + ' · ' + spec.rules
-    + (spec.id === 'eights' && $('change-power').checked ? powers : '');
+  $('change-info').textContent = playerLimit(spec) + ' · ' + rulesFor(spec, $('change-power').checked);
   const applying = spec.id === 'eights' && $('change-power').checked !== room.powerups;
   $('switch').textContent = room.game !== spec.id ? 'Change game' : applying ? 'Apply rules' : 'Return to lobby';
   $('switch').disabled = room.game === spec.id && !room.match && !applying;
