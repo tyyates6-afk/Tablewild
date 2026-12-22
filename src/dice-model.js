@@ -1,20 +1,3 @@
-// Camera-facing result, in the exported GLB's Y-up coordinates.
-// Each pair is the outward normal and the upright direction of the engraving.
-const faces = [
-  null,
-  [[0, 1/3, Math.sqrt(8)/3], [0, Math.sqrt(8)/3, -1/3]],
-  [[Math.sqrt(2/3), 1/3, -Math.sqrt(2)/3], [-Math.sqrt(3)/6, Math.sqrt(8)/3, 1/6]],
-  [[-Math.sqrt(2/3), 1/3, -Math.sqrt(2)/3], [Math.sqrt(3)/6, Math.sqrt(8)/3, 1/6]],
-  [[0, -1, 0], [0, 0, 1]],
-];
-
-export function faceMatrix(value, rotate) {
-  const [front, up] = faces[value];
-  const [a,b,c] = up, [x,y,z] = front;
-  const right = [b*z-c*y, c*x-a*z, a*y-b*x];
-  return front.flatMap((v, i) => rotate([right[i], up[i], v]));
-}
-
 // Only the export profile in tools/export-d4.py is supported. No scene graph,
 // textures, interleaving, compression or runtime glTF dependency.
 export function readDie(buffer) {
@@ -35,16 +18,24 @@ export function readDie(buffer) {
   }
   const parts = model.meshes[0].primitives;
   if (parts.length !== 2) throw Error('Expected body and engraving');
-  return parts.map(({ attributes, indices, material }) => {
+  // Ignore cached single-face models. Their result convention is incompatible.
+  const tips = [1, 2, 3, 4].map(value => {
+    const matrix = model.nodes[0].extras?.['tip' + value];
+    if (!Array.isArray(matrix) || matrix.length !== 9 || !matrix.every(Number.isFinite))
+      throw Error('Missing d4 tip pose');
+    return [matrix.slice(0, 3), matrix.slice(3, 6), matrix.slice(6)];
+  });
+  const geometry = parts.map(({ attributes, indices, material }) => {
     const position = data(attributes.POSITION), normal = data(attributes.NORMAL), index = data(indices, true);
     if (!index.length || index.length % 3 || position.length !== normal.length ||
         index.some(i => i >= position.length / 3)) throw Error('Invalid dice geometry');
     const color = model.materials[material].pbrMetallicRoughness.baseColorFactor.slice(0,3);
     return { position, normal, index, color };
   });
+  return { parts: geometry, tips };
 }
 
-function renderer(parts) {
+function renderer({ parts, tips }) {
   // Reuse one tiny transparent depth buffer for every d4 on the 2D board.
   const tile = document.createElement('canvas');
   tile.width = tile.height = 192;
@@ -79,7 +70,10 @@ function renderer(parts) {
       float rim = pow(1.0 - abs(v.z), 3.0);
       vec3 rgb = pigment.rgb * (0.36 + 1.15 * diffuse + 0.85 * max(v.z,0.0) + 0.32 * point.y)
                + vec3(0.11 * sheen + 0.012 * rim);
-      if (pigment.a > 0.5) rgb = pigment.rgb * (0.24 + 0.95 * abs(v.z) + 0.2 * diffuse);
+      if (pigment.a > 0.5) {
+        float highlight = smoothstep(0.12, 0.32, point.y);
+        rgb = pigment.rgb * (0.23 + 0.74 * abs(v.z) + 0.2 * diffuse + 0.69 * highlight);
+      }
       gl_FragColor = vec4(pow(rgb, vec3(1.0/2.2)), 1.0);
     }`);
   gl.linkProgram(program);
@@ -118,7 +112,7 @@ function renderer(parts) {
     const tint = color.toLowerCase() === '#bfa5ff' ? null :
       [1,3,5].map(i => 0.005 + 0.16 * (parseInt(color.slice(i,i+2),16)/255) ** 2.2);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniformMatrix3fv(pose, false, faceMatrix(value, rotate));
+    gl.uniformMatrix3fv(pose, false, tips[value - 1].flatMap(rotate));
     draws.forEach(draw => draw(tint));
     ctx.drawImage(tile, x-radius, y-radius, radius*2, radius*2);
     return true;
@@ -127,7 +121,7 @@ function renderer(parts) {
 
 let pending;
 export function loadD4() {
-  pending ??= Promise.resolve().then(() => fetch(new URL('../assets/dice/d4.glb', import.meta.url)))
+  pending ??= Promise.resolve().then(() => fetch(new URL('../assets/dice/d4.glb?tip=1', import.meta.url)))
     .then(response => response.arrayBuffer()).then(readDie).then(renderer).catch(() => null);
   return pending;
 }

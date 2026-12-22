@@ -8,6 +8,8 @@
 .dice-tray output {
   position: absolute;
   bottom: 9%;
+  width: max-content;
+  max-width: 95%;
   left: 50%;
   translate: -50% 0;
   font: 750 1.08rem system-ui;

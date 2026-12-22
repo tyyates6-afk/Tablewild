@@ -1,29 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { faceMatrix, readDie } from '../src/dice-model.js';
+import { readDie } from '../src/dice-model.js';
 import { evaluateRoll } from '../supabase/functions/tablewild-live/dice-engine.js';
 import { makeChatEntry, chatForViewer } from '../supabase/functions/tablewild-live/chat-data.js';
 
 const bytes = await readFile(new URL('../assets/dice/d4.glb', import.meta.url));
 const model = readDie(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
 
-// Engraving rim vertex counts and left bounds measured on the visually
-// verified upright faces. A new mesh or rotated glyph needs recalibration.
-for (const [value, count, left] of [[1,4,-.077], [2,89,-.176], [3,147,-.158], [4,16,-.189]]) {
-  test('d4 result ' + value + ' points the matching engraving at the viewer', () => {
+// Each group of three matching numerals has a distinct triangle count.
+// These totals come from the four visually verified tip orientations.
+for (const [value, expected] of [[1,32], [2,795], [3,1317], [4,135]]) {
+  test('d4 result ' + value + ' puts all three matching engravings at the top', () => {
     const roll = evaluateRoll('d4+5', { random: () => (value - .5) / 4 });
     assert.equal(roll.total, value + 5);
-    const matrix = faceMatrix(roll.dice[0].value, v => v);
-    const { position } = model[1];
-    const rim = [];
-    for (let i = 0; i < position.length; i += 3) {
-      const [x,y,z] = [0,1,2].map(k => matrix[k] * position[i] +
-        matrix[k+3] * position[i+1] + matrix[k+6] * position[i+2]);
-      if (z > .34) rim.push([x,y]);
-    }
-    assert.equal(rim.length, count);
-    assert.ok(Math.abs(Math.min(...rim.map(p => p[0])) - left) < .001);
+    const columns = model.tips[roll.dice[0].value - 1];
+    const { position, index } = model.parts[1];
+    // Undo the preview camera elevation to measure height above the table.
+    const height = columns.map(([,y,z]) => .90733 * y + .42041 * z);
+    const upper = index.filter(i => height.reduce((sum, h, k) =>
+      sum + h * position[3*i + k], 0) > .3);
+    assert.equal(upper.length / 3, expected);
   });
 }
 

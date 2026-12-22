@@ -13,10 +13,26 @@ for v in mesh.vertices:
     v.co = (v.co - center) / radius
 mesh.update()
 die = bpy.data.objects.new("Tablewild D4", mesh)
+# Store the four camera poses with the asset. Convert Blender Z-up to glTF
+# Y-up, then look slightly down the edge shared by two matching engravings.
+values = list(source["Corner values"])
+assert sorted(values) == [1, 2, 3, 4] and len(source.data.vertices) == 4
+tips = []
+for vertex in source.data.vertices:
+    x, y, z = (vertex.co - center).normalized()
+    tips.append(Vector((x, z, -y)))
+for i, value in enumerate(values):
+    up = tips[i]
+    adjacent = tips[(i + 1) % 4]
+    toward = (adjacent - up * adjacent.dot(up)).normalized()
+    front = (toward + up * .47 + up.cross(toward) * .17).normalized()
+    right = up.cross(front).normalized()
+    axes = (right, front.cross(right), front)
+    die[f"tip{value}"] = [axis[k] for k in range(3) for axis in axes]
 bpy.context.collection.objects.link(die)
 bpy.ops.object.select_all(action='DESELECT')
 die.select_set(True)
 bpy.context.view_layer.objects.active = die
-bpy.ops.export_scene.gltf(filepath=str(target), export_format='GLB', use_selection=True,
+bpy.ops.export_scene.gltf(filepath=str(target), export_format='GLB', use_selection=True, export_extras=True,
                           export_texcoords=False, export_tangents=False, export_animations=False,
                           export_cameras=False, export_lights=False)

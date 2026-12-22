@@ -129,7 +129,7 @@ function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled, mod
   ctx.fill();
   if (die.d4 && model && model(ctx, die.d4, transform, color, x, y-height, radius)) {
     ctx.globalAlpha = 1;
-    return;
+    return true;
   }
   const vertices = die.points.map(transform);
   const projected = vertices.map(([a, b, z]) => {
@@ -248,6 +248,7 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       if (serial !== number) return;
       const time = duration ? Math.max(0, Math.min(1, (now - started) / duration)) : 1;
       const remaining = (1 - time) ** 2;
+      let tipVisible = false;
       context.clearRect(0, 0, width, height);
       result.forEach((die, i) => {
         const row = Math.floor(i / columns);
@@ -261,21 +262,22 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
         let lift = Math.abs(Math.sin(time * Math.PI * 4)) * remaining;
         let rest = [0.19, -0.24, (i % 3 - 1) * 0.12];
         if (die.d4 && model) {
-          // Shorter parabolic hops followed by a damped rock. The 4 has its apex down.
+          // The exported pose already puts the rolled tip upright.
           const hop = Math.min(3, Math.floor((1 - Math.sqrt(1 - time)) * 4));
           const span = 7 - 2 * hop;
           const t = (time * 16 - hop * (8 - hop)) / span;
           lift = 4 * t * (1 - t) * (span / 7) ** 2;
           const rock = Math.sin(time * Math.PI * 9) * (1-time) * 0.3;
-          rest = [(die.d4 === 4 ? 0.54 : -0.54) + rock, 0, 0];
+          rest = [rock, 0, 0];
         }
         const bounce = Math.min(y-pad, radius * lift);
         const angles = rest.map((angle, axis) => angle + die.spin[axis] * remaining);
-        drawDie(context, die, { x, y, radius, height: bounce, rotation: rotation(angles), color, settled: time === 1, model });
+        const drawn = drawDie(context, die, { x, y, radius, height: bounce, rotation: rotation(angles), color, settled: time === 1, model });
+        if (drawn) tipVisible = true;
       });
       if (time < 1) request = requestAnimationFrame(frame);
       else {
-        text.value = [name, String(roll.total), hasD4 ? 'd4 · read the front face' : '', omitted ? '+' + omitted + ' more ' + (omitted === 1 ? 'die' : 'dice') : ''].filter(Boolean).join(' · ');
+        text.value = [name, String(roll.total), tipVisible ? 'd4 · top number' : '', omitted ? '+' + omitted + ' more ' + (omitted === 1 ? 'die' : 'dice') : ''].filter(Boolean).join(' · ');
         dismiss = setTimeout(() => {
           element.hidden = true;
           if (pending.length) play(...pending.shift());
