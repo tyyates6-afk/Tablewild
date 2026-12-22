@@ -83,7 +83,7 @@ function makeDie(sides, face, labels, kept) {
     points: mesh.points.map(align),
     faces: mesh.faces.map(({ ids, normal }, index) => ({ ids, normal: align(normal), label: labels[index], result: index === face })),
     kept,
-    spin: Array.from({ length: 3 }, () => (Math.random() < 0.5 ? 1 : -1) * (6 + Math.random() * 10)),
+    spinSpeed: .85 + Math.random() * .3,
   };
 }
 
@@ -175,31 +175,45 @@ function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled, mod
   ctx.globalAlpha = 1;
 }
 
-// Mirror an unbounded trajectory at the two walls. Work backwards from a
-// reserved landing spot so frame rate and wall hits cannot change the roll.
-function rebound(start, end, low, high, remaining) {
+// Launch coordinates are fractions of the viewport. Each tile crossed in
+// unfolded space is one rebound. The mirrored endpoint is the landing slot.
+export const throwPaths = [
+  { launch: [0, .24], tiles: [1, 0], spin: [9, 14, -7] },
+  { launch: [0, .70], tiles: [1, -1], spin: [-13, 8, 12] },
+  { launch: [0, .44], tiles: [2, 1], spin: [15, -12, 6] },
+  { launch: [1, .33], tiles: [-1, 0], spin: [-8, -15, 10] },
+  { launch: [1, .80], tiles: [-1, -1], spin: [14, -8, -13] },
+  { launch: [1, .55], tiles: [-2, 1], spin: [-16, 12, -8] },
+  { launch: [.29, 0], tiles: [0, 1], spin: [15, 7, 9] },
+  { launch: [.77, 0], tiles: [-1, 1], spin: [12, -10, 14] },
+  { launch: [.42, 0], tiles: [1, 2], spin: [-16, -9, 7] },
+  { launch: [.72, 1], tiles: [0, -1], spin: [-12, 8, -14] },
+  { launch: [.22, 1], tiles: [1, -1], spin: [16, 6, -9] },
+  { launch: [.56, 1], tiles: [-1, -2], spin: [-14, 11, 10] },
+];
+
+export function chooseThrowPath(previous, random = Math.random) {
+  const index = Math.floor(random() * (throwPaths.length - (previous >= 0 ? 1 : 0)));
+  return previous >= 0 && index >= previous ? index + 1 : index;
+}
+
+export function rebound(launch, target, low, high, tile, progress) {
   const span = high - low;
   if (span <= 0) return (low + high) / 2;
-  const path = 2 * high - end;
-  const distance = path + (start - path) * remaining - low;
-  return low + span - Math.abs(span - distance);
+  const fraction = Math.max(0, Math.min(1, (target - low) / span));
+  const endpoint = tile + (tile % 2 ? 1 - fraction : fraction);
+  const position = launch + (endpoint - launch) * progress;
+  const wrapped = ((position % 2) + 2) % 2;
+  return low + (1 - Math.abs(1 - wrapped)) * span;
 }
 
 export function setupDiceTray(element, board = document.querySelector('.board-shell')) {
   const pending = [];
-  function fit() {
-    const rect = board.getBoundingClientRect();
-    const x = Math.max(0, rect.left), y = Math.max(0, rect.top);
-    const w = Math.min(innerWidth, rect.right) - x, h = Math.min(innerHeight, rect.bottom) - y;
-    Object.assign(element.style, { left: x+'px', top: y+'px', width: Math.max(0,w)+'px', height: Math.max(0,h)+'px' });
-  }
-  function reposition() { if (!element.hidden) fit(); }
-  window.addEventListener('resize', reposition);
-  window.addEventListener('scroll', reposition, { passive:true });
   const canvas = element.querySelector('canvas');
   const text = element.querySelector('output');
   let request, dismiss, number = 0;
   let context;
+  let previousPath = -1;
 
   function hide() {
     pending.length = 0;
@@ -216,21 +230,35 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       if (pending.length > 10) pending.shift();
       return;
     }
-    fit();
     context ??= canvas.getContext('2d');
     if (!context) return;
     element.hidden = false;
     const serial = number;
-    const { width, height } = canvas.getBoundingClientRect();
+    let { width, height } = canvas.getBoundingClientRect();
     if (!width || !height) { hide(); return; }
-    const compact = width < 430;
+    function landingArea() {
+      const rect = board?.getBoundingClientRect();
+      const left = Math.max(0, rect?.left ?? 0);
+      const top = Math.max(0, rect?.top ?? 0);
+      const right = Math.min(width, rect?.right ?? width);
+      const bottom = Math.min(height, rect?.bottom ?? height);
+      if (right - left < 80 || bottom - top < 80) return { left: 0, top: 0, width, height };
+      return { left, top, width: right - left, height: bottom - top };
+    }
+    let landing = landingArea();
+    const compact = landing.width < 430;
     const { result, omitted } = visualDice(roll, compact ? 8 : 12);
     if (!result.length) { hide(); return; }
     const hasD4 = result.some(die => die.d4);
     const ratio = Math.min(2, window.devicePixelRatio || 1);
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
-    context.setTransform(ratio, 0, 0, ratio, 0, 0);
+    function resizeCanvas() {
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      element.style.setProperty('--dice-caption-left', landing.left + landing.width / 2 + 'px');
+      element.style.setProperty('--dice-caption-bottom', height - landing.top - landing.height * .91 + 'px');
+    }
+    resizeCanvas();
     const color = /^#[\da-f]{6}$/i.test(roll.color) ? roll.color : defaultColor;
     element.style.setProperty('--dice-roll-color', color);
     text.value = '';
@@ -242,10 +270,18 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     const started = performance.now();
     const columns = Math.min(result.length, compact ? 4 : 6);
     const rows = Math.ceil(result.length / columns);
-    const radius = Math.min(compact ? 43 : 58, width / (columns * 2.65), height / (rows * 3.2));
+    if (duration) previousPath = chooseThrowPath(previousPath);
+    const path = throwPaths[Math.max(0, previousPath)];
 
     function frame(now) {
       if (serial !== number) return;
+      if (element.clientWidth !== width || element.clientHeight !== height) {
+        width = element.clientWidth;
+        height = element.clientHeight;
+        landing = landingArea();
+        resizeCanvas();
+      }
+      const radius = Math.min(compact ? 43 : 58, landing.width / (columns * 2.65), landing.height / (rows * 3.2));
       const time = duration ? Math.max(0, Math.min(1, (now - started) / duration)) : 1;
       const remaining = (1 - time) ** 2;
       let tipVisible = false;
@@ -254,11 +290,14 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
         const row = Math.floor(i / columns);
         const column = i % columns;
         const inRow = Math.min(columns, result.length - row * columns);
-        const targetX = width / 2 + (column - (inRow - 1) / 2) * radius * 2.44;
-        const targetY = height * .47 + (row - (rows - 1) / 2) * radius * 2.32 + Math.sin(i*4)*radius*.18;
-        const pad = radius * 1.12;
-        const x = rebound(pad + i % 3 * radius*.28, targetX, pad, width-pad, remaining);
-        const y = height - rebound(pad + (i * .31 % .45) * height, height-targetY, pad, height-pad, remaining);
+        const targetX = landing.left + landing.width / 2 + (column - (inRow - 1) / 2) * radius * 2.44;
+        const targetY = landing.top + landing.height * .47 + (row - (rows - 1) / 2) * radius * 2.32 + Math.sin(i*4)*radius*.18;
+        const progress = 1 - remaining * (1 + .14 * (i % 5) * time);
+        const [launchX, launchY] = path.launch.map(value => value === 0 || value === 1 ? value :
+          value + ((i % 5) - 2) * .045);
+        const pad = radius * 1.14;
+        const x = rebound(launchX, targetX, pad, width-pad, path.tiles[0], progress);
+        const y = rebound(launchY, targetY, pad, height-pad, path.tiles[1], progress);
         let lift = Math.abs(Math.sin(time * Math.PI * 4)) * remaining;
         let rest = [0.19, -0.24, (i % 3 - 1) * 0.12];
         if (die.d4 && model) {
@@ -270,8 +309,8 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
           const rock = Math.sin(time * Math.PI * 9) * (1-time) * 0.3;
           rest = [rock, 0, 0];
         }
-        const bounce = Math.min(y-pad, radius * lift);
-        const angles = rest.map((angle, axis) => angle + die.spin[axis] * remaining);
+        const bounce = Math.max(0, Math.min(y-pad, radius * lift));
+        const angles = rest.map((angle, axis) => angle + path.spin[axis] * die.spinSpeed * remaining);
         const drawn = drawDie(context, die, { x, y, radius, height: bounce, rotation: rotation(angles), color, settled: time === 1, model });
         if (drawn) tipVisible = true;
       });
