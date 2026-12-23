@@ -1,99 +1,60 @@
 export const supplies = {
-  timber: { label: 'Timber', terrain: 'Cedar stand', icon: '♠' },
-  brine: { label: 'Brine', terrain: 'Salt pans', icon: '◆' },
-  reeds: { label: 'Reeds', terrain: 'Reed marsh', icon: '≋' },
-  stone: { label: 'Stone', terrain: 'Slate shelf', icon: '▲' },
+  timber: {label:'Lumber',terrain:'Forest',icon:'♠'},
+  brick: {label:'Brick',terrain:'Hills',icon:'▦'},
+  wool: {label:'Wool',terrain:'Pasture',icon:'♧'},
+  grain: {label:'Grain',terrain:'Fields',icon:'≋'},
+  stone: {label:'Ore',terrain:'Mountains',icon:'▲'},
+  desert: {label:'Desert',terrain:'Desert',icon:'◈'},
 };
-export const supplyKeys = Object.keys(supplies);
+export const supplyKeys = Object.keys(supplies).filter(k=>k!=='desert');
 export const costs = {
-  route: { timber: 1, reeds: 1 },
-  camp: { timber: 2, brine: 1, reeds: 1 },
-  lodge: { timber: 1, brine: 1, stone: 2 },
-  plan: { brine: 1, reeds: 1, stone: 1 },
+  route:{timber:1,brick:1}, camp:{timber:1,brick:1,wool:1,grain:1},
+  lodge:{stone:3,grain:2}, plan:{stone:1,grain:1,wool:1}
 };
 export const plans = {
-  survey: { name: 'Trail Survey', effect: 'Build one connected route for free.' },
-  stores: { name: 'Supply Cache', effect: 'Take two of one supply from the depot.' },
-  archive: { name: 'Island Archive', effect: 'Gain one permanent renown.' },
+  knight:{name:'Knight',effect:'Move the robber and steal a resource.'},
+  survey:{name:'Road Building',effect:'Build up to two legal roads for free.'},
+  stores:{name:'Year of Plenty',effect:'Take two available resources of your choice.'},
+  monopoly:{name:'Monopoly',effect:'Collect one selected resource from all opponents.'},
+  archive:{name:'Victory Point',effect:'One hidden point.'},
 };
-export const goal = 8;
-export const fogLimit = 9;
-export const tradeLimit = 4;
-export const depotRate = 3;
-export const requiredWaystones = 2;
-
-const corners = [[0,-2], [1,-1], [1,1], [0,2], [-1,1], [-1,-1]];
-const neighbors = [[1,0], [0,1], [-1,1], [-1,0], [0,-1], [1,-1]];
-const key = (x, y) => x + ',' + y;
-const adjacent = (a, b) => neighbors.some(([q,r]) => b.q === a.q + q && b.r === a.r + r);
-
-function axialIsland(shuffle) {
-  const points = [];
-  const removed = new Set(['2,-2', '2,-1', '-2,2', '-2,1']);
-  const capes = shuffle([[[3,-1], [-3,1]], [[2,1], [-2,-1]], [[0,3], [0,-3]]])[0];
-  const rotation = shuffle([0, 1, 2, 3, 4, 5])[0];
-  for (let q = -2; q <= 2; q++) {
-    for (let r = -2; r <= 2; r++) {
-      if ((q || r) && Math.abs(q + r) <= 2 && !removed.has(key(q, r))) points.push([q, r]);
-    }
-  }
-  return points.concat(capes).map(([q, r]) => {
-    for (let i = 0; i < rotation; i++) [q, r] = [-r, q + r];
-    return { q, r };
-  });
-}
-
-function spreadHighRolls(pool, placed = []) {
-  if (placed.length === 4) return placed;
-  for (let i = 0; i < pool.length; i++) {
-    const tile = pool[i];
-    const result = spreadHighRolls(pool.slice(i + 1).filter(next => !adjacent(tile, next)), [...placed, tile]);
-    if (result) return result;
+export const goal=10, fogLimit=7, tradeLimit=95, depotRate=4;
+export const pieceLimits={route:15,camp:5,lodge:4};
+export const planCounts={knight:14,survey:2,stores:2,monopoly:2,archive:5};
+const corners=[[0,-2],[1,-1],[1,1],[0,2],[-1,1],[-1,-1]];
+const neighbors=[[1,0],[0,1],[-1,1],[-1,0],[0,-1],[1,-1]];
+const key=(x,y)=>x+','+y;
+const adjacent=(a,b)=>neighbors.some(([q,r])=>b.q===a.q+q&&b.r===a.r+r);
+function safeRed(pool,placed=[]){
+  if(placed.length===4)return placed;
+  for(let i=0;i<pool.length;i++){
+    const t=pool[i],r=safeRed(pool.slice(i+1).filter(n=>!adjacent(t,n)),[...placed,t]);
+    if(r)return r;
   }
 }
-
-export function createIsland(shuffle) {
-  const spots = axialIsland(shuffle);
-  const rich = spreadHighRolls(shuffle(spots));
-  const richNumbers = shuffle([5, 6, 8, 9]);
-  const richSupplies = shuffle(supplyKeys);
-  const otherNumbers = shuffle([2, 3, 4, 4, 5, 5, 9, 9, 10, 10, 11, 12]);
-  const otherSupplies = shuffle([...supplyKeys, ...supplyKeys, ...supplyKeys]);
-  const vertices = {};
-  const edges = {};
-  const tiles = {};
-
-  spots.forEach(({ q, r }, index) => {
-    const id = 't' + (index + 1);
-    const x = q * 2 + r;
-    const y = r * 3;
-    const i = rich.indexOf(spots[index]);
-    const tile = {
-      id, q, r, x, y,
-      number: i >= 0 ? richNumbers[i] : otherNumbers.pop(),
-      supply: i >= 0 ? richSupplies[i] : otherSupplies.pop(),
-      vertices: corners.map(([dx, dy]) => key(x + dx, y + dy)),
-    };
-    tiles[id] = tile;
-    tile.vertices.forEach((a, j) => {
-      const [vx, vy] = a.split(',').map(Number);
-      (vertices[a] ??= { id: a, x: vx, y: vy, tiles: [], edges: [] }).tiles.push(id);
-      const b = tile.vertices[(j + 1) % 6];
-      const edge = [a, b].sort().join('/');
-      (edges[edge] ??= { id: edge, a, b, tiles: [] }).tiles.push(id);
+export function createIsland(shuffle){
+  const spots=[];
+  for(let q=-2;q<=2;q++)for(let r=-2;r<=2;r++)if(Math.abs(q+r)<=2)spots.push({q,r});
+  const terrain=shuffle(['timber','timber','timber','timber','wool','wool','wool','wool','grain','grain','grain','grain','brick','brick','brick','stone','stone','stone','desert']);
+  const red=safeRed(shuffle(spots.filter((_,i)=>terrain[i]!=='desert')));
+  const reds=shuffle([6,6,8,8]), nums=shuffle([2,3,3,4,4,5,5,9,9,10,10,11,11,12]);
+  const vertices={},edges={},tiles={};
+  spots.forEach(({q,r},i)=>{
+    const id='t'+(i+1),x=q*2+r,y=r*3,supply=terrain[i];
+    const tile={id,q,r,x,y,supply,number:supply==='desert'?null:red.includes(spots[i])?reds.pop():nums.pop(),vertices:corners.map(([dx,dy])=>key(x+dx,y+dy))};
+    tiles[id]=tile;tile.vertices.forEach((a,j)=>{
+      const [vx,vy]=a.split(',').map(Number);
+      (vertices[a]??={id:a,x:vx,y:vy,tiles:[],edges:[]}).tiles.push(id);
+      const b=tile.vertices[(j+1)%6],edge=[a,b].sort().join('/');
+      (edges[edge]??={id:edge,a,b,tiles:[]}).tiles.push(id);
     });
   });
-  for (const edge of Object.values(edges)) {
-    vertices[edge.a].edges.push(edge.id);
-    vertices[edge.b].edges.push(edge.id);
+  for(const edge of Object.values(edges)){vertices[edge.a].edges.push(edge.id);vertices[edge.b].edges.push(edge.id);}
+  const angle=e=>Math.atan2(vertices[e.a].y+vertices[e.b].y,(vertices[e.a].x+vertices[e.b].x)*Math.sqrt(3));
+  const coast=Object.values(edges).filter(e=>e.tiles.length===1).sort((a,b)=>angle(a)-angle(b));
+  const kinds=shuffle(['generic','generic','generic','generic',...supplyKeys]),ports={};
+  for(let i=0;i<9;i++){
+    const edge=coast[Math.floor(i*coast.length/9)];ports[edge.a]=ports[edge.b]=kinds[i];
   }
-  const waystones = [Math.PI * .25, Math.PI * .75, Math.PI * 1.25, Math.PI * 1.75].map(angle => {
-    const east = Math.cos(angle);
-    const south = Math.sin(angle);
-    return Object.values(vertices).reduce((best, v) => {
-      const projection = p => p.x * Math.sqrt(3) * east + p.y * south;
-      return projection(v) > projection(best) ? v : best;
-    }).id;
-  });
-  return { tiles, edges, vertices, waystones: [...new Set(waystones)] };
+  return {tiles,edges,vertices,ports};
 }

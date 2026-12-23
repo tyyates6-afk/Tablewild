@@ -28,7 +28,7 @@ export function seatDetails({ match: m, game }, p, item, node) {
     return item.append(node('b', m.phase === 'setup' ? hand ? 'Dealt' : 'Estimating' : hand + foot + ' cards'));
   }
   if (game === 'carpetball') return item.append(node('b', m.counts[p.id] + ' balls'));
-  if (game === 'hex-settlement') return item.append(node('b', p.score + ' renown'));
+  if (game === 'hex-settlement') return item.append(node('b', p.score + ' VP'));
   if (game === 'air-hockey') return item.append(node('b', p.score + ' goals'));
   if (game === 'pool') {
     const group = m.groups[p.id];

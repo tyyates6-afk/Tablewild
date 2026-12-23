@@ -41,7 +41,7 @@ export const games = [
   { id: 'air-hockey', title: 'Air Hockey', min: 2, max: 2, format: 'First to seven goals', fixed: true, rematchInGame: true,
     rules: 'Move your mallet in your own half and strike the puck into the opposite goal. Both players move at once. First to seven wins.' },
   { id: 'hex-settlement', title: 'Hex Settlement', min: 3, max: 4, format: 'Build and trade', fixed: true,
-    rules: 'Build camps around a changing island. Roll for supplies, trade, expand your routes, and upgrade your buildings. Reach eight renown to win.' },
+    rules: 'Build camps around a changing island. Roll for supplies, trade, expand your routes, and upgrade your buildings. Reach ten victory points to win.' },
   { id: 'hand-and-foot', title: 'Hand and Foot', min: 2, max: handAndFootCapacity, roomCapacity: handAndFootCapacity, evenSeats: true, fixed: true,
     format: 'Team rummy · 10,000 points',
     rules: 'Use at least seven decks. Meld with your team, finish your hand and foot, and collect two clean and two dirty books before going out.' },

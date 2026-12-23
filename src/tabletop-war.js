@@ -1,13 +1,11 @@
 export const warBook = {
   title: 'War',
   setup: 'Two players each receive 26 cards from a shuffled 52-card deck. Everyone can see the pile sizes. The cards and their order stay hidden until revealed. Other players watch.',
-  turn: 'Both players reveal their top card together. Ace is high and suits are equal. The higher card wins the pot and adds it to the bottom of their pile in random order. On a tie, each player stakes one card face down and reveals the next. Keep going on another tie. With only one card left, reveal it directly.',
+  turn: 'Both players reveal their top card together. Ace is high and suits are equal. The higher card wins the pot and adds it to the bottom of their pile in random order. On a tie, each player stakes three cards face down and reveals a fourth. Repeat on another tie. If you have fewer than four cards, stake as many as possible while keeping your last card to reveal.',
   controls: 'Both players tap Ready to start. Tap Reveal card to lock in your play. Both cards turn over once both players have locked in.',
-  example: 'Both players reveal an eight. They each add one hidden card and then reveal again. A queen beats a ten and takes all six cards.',
+  example: 'Both players reveal an eight. They each add three hidden cards and then reveal again. A queen beats a ten and takes all ten cards.',
   win: 'Collect all 52 cards. If a tie leaves only one player with cards to reveal, that player wins the pot and the match. If both run out on the same tie, the match is a draw and the pot goes back to its contributors.',
-  reference: 'https://lb.bicyclecards.com/how-to-play/war',
-  referenceLabel: 'Bicycle’s War rules',
-  diagram: [['8 · 8', 'Tie'], ['◆ · ◆', 'Stake a card'], ['Q > 10', 'Queen takes all']],
+  diagram: [['8 · 8', 'Tie'], ['◆◆◆ · ◆◆◆', 'Stake three cards each'], ['Q > 10', 'Queen takes all']],
 };
 
 const animatedResult = new WeakMap();
@@ -96,7 +94,7 @@ export function war(room, ui) {
   } else if (!action) {
     status.textContent = m.committed.includes(me) ? 'Card locked in. Waiting for your opponent.' : 'Waiting for both players to reveal.';
   } else if (m.stage === 'war') {
-    status.textContent = m.counts[me] > 1 ? 'War! Stake one card face down and reveal the next.' : 'War! Reveal your last card.';
+    status.textContent = m.counts[me] > 1 ? `War! Stake ${Math.min(3, m.counts[me] - 1)} face down and reveal the next.` : 'War! Reveal your last card.';
   } else {
     status.textContent = 'Reveal the top card from your pile.';
   }

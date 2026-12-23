@@ -479,3 +479,9 @@
     transition: none;
   }
 }
+
+/* Additional resource palettes */
+.hs-brick { --land: #b75a43; --land-shadow: #803c2d; --accent: #ffc5ad; }
+.hs-wool { --land: #397e45; --land-shadow: #235331; --accent: #aef5a3; }
+.hs-grain { --land: #b49238; --land-shadow: #765719; --accent: #ffe68d; }
+.hs-desert { --land: #bba37a; --land-shadow: #8e7756; --accent: #f0dbaf; }

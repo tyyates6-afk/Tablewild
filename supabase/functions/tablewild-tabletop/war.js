@@ -22,7 +22,11 @@ function awardPot(m, winner) {
 function resolve(m) {
   const cards = m.order.map(id => {
     const hand = m.hands[id];
-    if (m.stage === 'war' && hand.length > 1) m.pot.push({ id, card: hand.shift() });
+    if (m.stage === 'war') {
+  for (let i = 0; i < 3 && hand.length > 1; i++) {
+    m.pot.push({ id, card: hand.shift() });
+  }
+}
     const card = hand.shift();
     m.pot.push({ id, card });
     return card;

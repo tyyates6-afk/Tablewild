@@ -3,20 +3,12 @@ import {
 } from '../supabase/functions/tablewild-tabletop/hex-island.js';
 import { wildlingColor } from '../supabase/functions/tablewild-tabletop/wildling-data.js';
 
-export const hexSettlementBook = {
-  title: 'Hex Settlement',
-  setup: 'Three or four players settle a newly mixed island. In seat order, place a camp on a vacant corner and a route beside it. Then reverse the order for a second camp and route. Camps must have an empty corner between them along any edge. The second camp collects one supply from each district it touches.',
-  turn: 'Roll two dice. Matching districts give each adjacent camp one supply and each lodge two. If you collect nothing on a production roll, you get one reed from the depot. On a 7 everyone holding more than nine supplies privately chooses what to return down to nine. Then move the fog to another district. That district produces nothing until the fog moves again.',
-  controls: 'After rolling, choose a build or trade action. A new camp must connect to your route, and a new route can extend from your camp, lodge or an existing route. Rival buildings block extensions through their corners. The depot exchanges three of one supply for one of another. Player offers require acceptance and then confirmation. Buy private plans and use one per turn, starting on your next turn. Use the zoom buttons, pinch or scroll to zoom. Drag or use the arrow keys on the focused board to pan.',
-  example: 'When the dice show 8, a camp touching an uncovered 8 Salt Pans gains one brine. A lodge touching the same district gains two. A player can offer those supplies for timber, wait for the recipient to accept, then confirm the exchange.',
-  win: 'Reach eight renown. A camp is worth one, and a lodge is worth two. Connecting any two coastal waystones earns two permanent renown. Confirmed trades with two different players earn one permanent renown. Each Island Archive plan you play adds one more. Players who reach eight in the same action share the win.',
-  diagram: [['✦ ─ ✦', 'Link waystones'], ['◇ ⟷ ◇', 'Earn a trade charter'], ['8', 'Reach eight renown']],
-};
+
 
 const state = {};
 const colors = ['#ffc278', '#65e6d4', '#ed90b0', '#c0acff'];
-const names = { camp: 'Camp', route: 'Route', lodge: 'Lodge', fog: 'Fog', survey: 'Survey route' };
-const season = { 'setup-camp': 'Place a camp', 'setup-route': 'Place a route', roll: 'Roll for production', return: 'Return supplies', fog: 'Move the fog', action: 'Build and barter', finished: 'Voyage complete' };
+const names = { camp: 'Camp', route: 'Route', lodge: 'Lodge', fog: 'Robber', freeRoute: 'Free road' };
+const season = { 'setup-camp': 'Place a camp', 'setup-route': 'Place a route', roll: 'Roll for production', return: 'Discard resources', fog: 'Move the robber', steal:'Choose opponent to rob', 'free-roads':'Build free roads', action: 'Build and barter', finished: 'Voyage complete' };
 const xUnit = 43.3;
 const yUnit = 25;
 const mapPoint = ({ x, y }) => ({ x: x * xUnit, y: y * yUnit });
@@ -113,7 +105,7 @@ function camera(view, plane, readout, tiles) {
 
 function createMap(m, ui, run, selectedPlan, seatColors) {
   const { node, button } = ui;
-  const { tiles, vertices, edges, waystones } = m.island;
+  const { tiles, vertices, edges, ports } = m.island;
   const map = node('div', '', 'hs-map');
   const viewport = node('div', '', 'hs-viewport');
   const plane = node('div', '', 'hs-plane');
@@ -141,19 +133,19 @@ function createMap(m, ui, run, selectedPlan, seatColors) {
     const land = node('div', '', 'hs-tile hs-' + tile.supply);
     const ground = node('span', '', 'hs-ground');
     const icon = node('span', supplies[tile.supply].icon, 'hs-land-icon');
-    const badge = node('strong', String(tile.number), 'hs-roll-token');
+    const badge = node('strong', tile.number==null?'':String(tile.number), 'hs-roll-token');
     if ([6, 8].includes(tile.number)) badge.classList.add('frequent');
-    const probability = node('span', '•'.repeat(6 - Math.abs(7 - tile.number)), 'hs-probability');
+    const probability = node('span', tile.number==null?'':'•'.repeat(6 - Math.abs(7 - tile.number)), 'hs-probability');
     probability.setAttribute('aria-hidden', 'true');
     land.append(ground, icon, badge, probability);
     land.title = tileLabel;
     land.setAttribute('role', 'img');
-    land.setAttribute('aria-label', tileLabel + (m.fog === tile.id ? ', covered in fog' : ''));
+    land.setAttribute('aria-label', tileLabel + (m.fog === tile.id ? ', blocked by robber' : ''));
     if (m.fog === tile.id) land.classList.add('fogged');
-    if (m.lastRoll === tile.number && m.fog !== tile.id) land.classList.add('yielding');
+    if (tile.number != null && m.lastRoll === tile.number && m.fog !== tile.id) land.classList.add('yielding');
     const target = button(node, '', () => run({ type: 'fog', tile: tile.id }));
     target.className = 'hs-tile-button';
-    target.setAttribute('aria-label', 'Move fog to ' + tileLabel + ' district ' + tile.id.slice(1));
+    target.setAttribute('aria-label', 'Move robber to ' + tileLabel + ' district ' + tile.id.slice(1));
     land.append(target);
     tileButtons.set(tile.id, target);
     mark(land, mapPoint(tile));
@@ -173,8 +165,8 @@ function createMap(m, ui, run, selectedPlan, seatColors) {
       link.style.setProperty('--stripe', (4 + m.order.indexOf(owner) * 2) + 'px');
       link.title = ui.player(owner)?.name + ' route';
     }
-    const target = button(node, '', () => run(state.mode === 'survey'
-      ? { type: 'play-plan', plan: selectedPlan(), edge: edge.id } : { type: 'route', edge: edge.id }));
+    const target = button(node, '', () => run(state.mode === 'freeRoute'
+      ? { type: 'free-route', edge: edge.id } : { type: 'route', edge: edge.id }));
     target.className = 'hs-edge-button';
     target.setAttribute('aria-label', 'Build route beside ' + edge.tiles.map(id => supplies[tiles[id].supply].terrain).join(' and ')
       + ' at coordinates ' + edge.a + ' to ' + edge.b);
@@ -187,9 +179,10 @@ function createMap(m, ui, run, selectedPlan, seatColors) {
     const corner = node('div', '', 'hs-corner');
     mark(corner, mapPoint(vertex));
     const building = m.buildings[vertex.id];
-    if (waystones.includes(vertex.id)) {
-      const flag = node('span', '✦', 'hs-waystone');
-      flag.title = 'Coastal waystone. Link two with your routes for two renown.';
+    if (ports[vertex.id]) {
+      const port = ports[vertex.id];
+      const flag = node('span', port==='generic'?'3:1':'2:1 '+supplies[port].icon, 'hs-waystone');
+      flag.title=port==='generic'?'Generic 3:1 harbour':supplies[port].label+' 2:1 harbour';
       corner.append(flag);
     }
     if (building) {
@@ -214,12 +207,12 @@ function createMap(m, ui, run, selectedPlan, seatColors) {
     const mode = state.mode;
     const accepted = new Set(m.legal[mode] ?? []);
     for (const [id, target] of tileButtons) target.hidden = !(mode === 'fog' && accepted.has(id));
-    for (const [id, target] of edgeButtons) target.hidden = !(['route', 'survey'].includes(mode) && accepted.has(id));
+    for (const [id, target] of edgeButtons) target.hidden = !(['route', 'freeRoute'].includes(mode) && accepted.has(id));
     for (const [id, { target, label }] of cornerButtons) {
       target.hidden = !(['camp', 'lodge'].includes(mode) && accepted.has(id));
       target.setAttribute('aria-label', (mode === 'lodge' ? 'Upgrade camp at ' : 'Build camp at ') + label + ', corner ' + id);
     }
-    hint.textContent = mode ? names[mode] + ' · Choose a highlighted location' : '✦ Coastal waystone';
+    hint.textContent = mode ? names[mode] + ' · Choose a highlighted location' : 'Coastal harbours · 3:1 or 2:1';
   }
 
   let mounted;
@@ -315,18 +308,17 @@ function tradeTools(m, me, ui, run) {
   const trade = node('details', '', 'hs-trade');
   const headline = node('summary', 'Trading post');
   const bank = node('section', '', 'hs-trade-lane');
-  const give = selectField(node, 'Give ' + depotRate, supplyKeys.filter(key => m.stock[key] >= depotRate)
-    .map(key => [key, supplies[key].label]));
+  const give=selectField(node,'Give',supplyKeys.filter(key=>m.stock[key]>=m.rates[key]).map(key=>[key,m.rates[key]+' '+supplies[key].label]));
   const want = selectField(node, 'Take 1', supplyKeys.map(key => [key, supplies[key].label]));
   const exchange = button(node, 'Exchange with depot', () => run({
     type: 'depot', give: give.control.value, want: want.control.value,
   }));
   function depotOptions() {
-    for (const option of want.control.options) option.disabled = option.value === give.control.value;
-    if (want.control.value === give.control.value) {
-      want.control.value = supplyKeys.find(key => key !== give.control.value);
+    for (const option of want.control.options) option.disabled=option.value===give.control.value||m.bank[option.value]===0;
+    if(want.control.value===give.control.value||m.bank[want.control.value]===0){
+      want.control.value=supplyKeys.find(key=>key!==give.control.value&&m.bank[key]>0)||'';
     }
-    exchange.disabled = !give.control.value;
+    exchange.disabled=!give.control.value||!want.control.value||m.bank[want.control.value]===0;
   }
   give.control.onchange = depotOptions;
   depotOptions();
@@ -367,9 +359,9 @@ function activity(m, ui) {
       camp: 'built a camp',
       route: 'laid a route',
       lodge: 'upgraded a lodge',
-      weather: 'rolled 7 and brought in the fog',
-      production: 'rolled ' + event.number + (event.stipend ? ' and took a reed from the depot' : ''),
-      fog: 'moved the fog' + (event.tile ? ' to ' + supplies[m.island.tiles[event.tile].supply].terrain : ''),
+      weather: 'rolled 7', steal:'stole a resource from '+target,
+      production: 'rolled ' + event.number + (event.stipend ? '' : ''),
+      fog: 'moved the robber' + (event.tile ? ' to ' + supplies[m.island.tiles[event.tile].supply].terrain : ''),
       offer: 'offered a trade to ' + target,
       cancel: 'closed a trade offer',
       trade: 'completed a trade with ' + target,
@@ -390,7 +382,7 @@ export function hexSettlement({ match: m, me, selection }, ui) {
   });
   if (state.turn !== m.turn) {
     state.turn = m.turn;
-    state.mode = m.actor === me ? { 'setup-camp': 'camp', 'setup-route': 'route', fog: 'fog' }[m.stage] : null;
+    state.mode = m.actor === me ? { 'setup-camp': 'camp', 'setup-route': 'route', fog: 'fog', 'free-roads':'freeRoute' }[m.stage] : null;
     state.selectedPlan = null;
     state.returnDraft = {};
   }
@@ -426,8 +418,7 @@ export function hexSettlement({ match: m, me, selection }, ui) {
     row.classList.toggle('acting', id === m.actor);
     const info = m.players[id];
     row.append(caption, node('small', info.supplies + ' supplies · ' + info.plans + ' plans'));
-    const bonus = [m.network[id] && 'Waystones +2', info.partners >= 2 && 'Trade charter +1',
-      m.archive[id] > 0 && 'Archive +' + m.archive[id]].filter(Boolean);
+    const bonus=[m.longest===id&&'Longest Road +2',m.largest===id&&'Largest Army +2','Road length '+m.lengths[id],'Knights '+m.knights[id]].filter(Boolean);
     if (bonus.length) row.append(node('small', bonus.join(' · '), 'hs-bonus'));
     ledger.append(row);
   });
@@ -444,6 +435,7 @@ export function hexSettlement({ match: m, me, selection }, ui) {
     map.refresh();
   }
 
+  if(m.legal.steal?.length){for(const target of m.legal.steal)actions.append(button(node,'Rob '+(player(target)?.name??'Player'),()=>run({type:'steal',target})));}
   if (m.legal.roll) actions.append(button(node, 'Roll dice', () => run({ type: 'roll' }), true));
   if (m.legal.end) {
     for (const name of ['route', 'camp', 'lodge']) {
@@ -479,14 +471,19 @@ export function hexSettlement({ match: m, me, selection }, ui) {
       const entry = node('div', '', 'hs-plan');
       entry.append(node('strong', plans[plan.kind].name), node('span', plans[plan.kind].effect));
       const legal = m.legal.usePlans?.includes(plan.id);
-      if (legal && plan.kind === 'survey') entry.append(button(node, 'Choose route', () => choose('survey', plan.id)));
-      else if (legal && plan.kind === 'stores') {
-        const supply = selectField(node, 'Take two', supplyKeys.map(key => [key, supplies[key].label]));
-        entry.append(supply.field, button(node, 'Open cache', () => run({
-          type: 'play-plan', plan: plan.id, supply: supply.control.value,
-        })));
-      } else if (legal) entry.append(button(node, 'Play archive', () => run({ type: 'play-plan', plan: plan.id })));
-      else if (plan.bought === m.turnNumber) entry.append(node('small', 'Ready on your next turn'));
+      if(legal&&plan.kind==='stores'){
+        const options=supplyKeys.filter(k=>m.bank[k]>0).map(k=>[k,supplies[k].label]);
+        const a=selectField(node,'First resource',options),b=selectField(node,'Second resource',options);
+        const needed=Math.min(2,Object.values(m.bank).reduce((x,y)=>x+y,0));
+        entry.append(a.field);if(needed===2)entry.append(b.field);
+        entry.append(button(node,'Take resources',()=>run({type:'play-plan',plan:plan.id,supplies:needed===1?[a.control.value]:[a.control.value,b.control.value]})));
+      }else if(legal&&plan.kind==='monopoly'){
+        const supply=selectField(node,'Choose resource',supplyKeys.map(k=>[k,supplies[k].label]));
+        entry.append(supply.field,button(node,'Play Monopoly',()=>run({type:'play-plan',plan:plan.id,supply:supply.control.value})));
+      }else if(legal)entry.append(button(node,'Play '+plans[plan.kind].name,()=>run({type:'play-plan',plan:plan.id})));
+      else if(plan.kind==='archive')entry.append(node('small','Hidden victory point'));
+      else if(plan.bought===m.turnNumber)entry.append(node('small','Ready on your next turn'));
+
       plansPanel.append(entry);
     }
     controls.append(plansPanel);

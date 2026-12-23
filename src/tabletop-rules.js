@@ -3,7 +3,15 @@ import { chickenFootBook } from './tabletop-chicken-foot.js';
 import { purrgatoryBook } from './tabletop-purrgatory.js';
 import { handAndFootBook } from './tabletop-hand-and-foot.js';
 import { carpetballBook } from './tabletop-carpetball.js';
-import { hexSettlementBook } from './tabletop-hex-settlement.js';
+const hexSettlementBook = {
+  title:'Hex Settlement',
+  setup:'Three or four players settle a 19-hex island. Place a settlement and adjoining road clockwise, then repeat in reverse order. Buildings must be separated by at least two edges. Collect one resource from each productive hex beside your second settlement. The desert produces nothing.',
+  turn:'Roll two dice. All matching hexes produce one resource per adjacent settlement and two per city, except the robber’s hex. If a scarce bank resource is owed to multiple players but cannot satisfy them all, none receive it; a sole recipient gets what remains. On 7, players holding more than seven resource cards discard half, rounded down. The active player moves the robber and steals a random resource from one eligible opponent.',
+  controls:'Trade and build during your turn. Roads cost lumber and brick; settlements cost lumber, brick, wool and grain; cities cost three ore and two grain; development cards cost ore, wool and grain. New settlements connect to your own roads and obey the distance rule. You have 15 roads, five settlements and four cities. Bank exchange is 4:1, generic harbours 3:1, and matching resource harbours 2:1. Non-victory development cards are playable once per turn, beginning after the turn of purchase, including before rolling. Knight moves the robber; Road Building places up to two roads; Year of Plenty takes two available resources; Monopoly takes one resource type from opponents.',
+  example:'After an 8 roll, a settlement bordering an 8 hill receives one brick and a city receives two, unless the robber blocks that hill. Spend brick and lumber to build a connected road. Use zoom, pinch, scroll or arrow keys to inspect the board.',
+  win:'Reach 10 victory points on your turn. Settlements score one and cities two total. Each hidden victory-point card scores one. Longest Road (at least five connected roads) gives two points; Largest Army (at least three played Knights) gives two points. A rival must exceed the current holder to take a bonus; interrupted road networks may lose it.',
+  diagram:[['1','Settlement'],['2','City or bonus'],['10','Victory']],
+};
 import { poolBook } from './tabletop-pool.js';
 import { airHockeyBook } from './tabletop-air-hockey.js';
 
