@@ -1,5 +1,5 @@
 import { BALL_STEP, simulateBalls } from './ball-physics.js';
-import { finish, publicTurn, seated } from './seats.js';
+import { agreeDraw, finish, publicTurn, seated } from './seats.js';
 import { requireMove } from './validation.js';
 
 const width = 1000;
@@ -51,7 +51,7 @@ function layout(m, amount, starter) {
 
 function start(room) {
   const m = seated(room, room.players.slice(0, 2));
-  Object.assign(m, { queues: [[], []], departed: [], result: null, matchNumber: 1, extension: false });
+  Object.assign(m, { queues: [[], []], departed: [], result: null, matchNumber: 1 });
   layout(m, 7, m.order[0]);
 }
 
@@ -83,18 +83,7 @@ function win(m, winner, type = 'win') {
 
 function tie(m) {
   m.result = { type: 'tie', amount: m.amount };
-  if (!m.extension && m.round === 1) {
-    m.round++;
-    layout(m, 3, opponent(m, m.starter));
-    return;
-  }
-  const amount = m.amount + 2;
-  if (amount > capacity || (!m.extension && m.amount === 7)) {
-    Object.assign(m, {
-      stage: 'extension', actor: null, reply: null, replay: null, advanceAt: null,
-    });
-    return;
-  }
+  const amount = m.round === 1 ? 3 : Math.min(7, m.amount + 2);
   m.round++;
   layout(m, amount, opponent(m, m.starter));
 }
@@ -193,7 +182,7 @@ function nextMatch(m, players) {
   }
   Object.assign(m, {
     order, hands: Object.fromEntries(order.map(id => [id, []])),
-    departed: [], matchNumber: m.matchNumber + 1, round: 1, result: null, lastThrow: null, extension: false,
+    departed: [], matchNumber: m.matchNumber + 1, round: 1, result: null, lastThrow: null,
   });
   layout(m, 7, winner === order[0] ? order[1] : order[0]);
   rotateTurn(m);
@@ -223,15 +212,23 @@ function move(m, id, action, now, { host, players = m.order } = {}) {
     return nextMatch(m, players);
   }
   if (action.type === 'carpet-extension') {
-    requireMove(id === host && m.stage === 'extension' && m.phase === 'play', 'Only the host can start the provisional extension.');
-    requireMove(m.amount + 2 <= capacity, 'The next round would exceed this table’s capacity.');
-    m.extension = true;
+    requireMove(id === host && m.stage === 'extension' && m.phase === 'play', 'Only the host can resume the paused match.');
     m.round++;
-    layout(m, m.amount + 2, opponent(m, m.starter));
+    layout(m, 7, opponent(m, m.starter));
     rotateTurn(m);
     return;
   }
   requireMove(onTable(m, id) && m.phase === 'play', 'Only the two seated players can play this match.');
+  if (['draw-offer', 'draw-accept', 'draw-decline'].includes(action.type)) {
+    requireMove(m.stage !== 'settling', 'Wait until the table settles.');
+    if (agreeDraw(m, id, action)) {
+      m.result = { type: 'draw', amount: m.amount };
+      m.stage = 'result';
+      finish(m, []);
+      rotateTurn(m);
+    }
+    return;
+  }
   if (m.stage === 'setup') {
     if (action.type === 'carpet-place') return place(m, id, action);
     if (action.type === 'carpet-unready') {
@@ -272,7 +269,7 @@ function view(m, id) {
     ...publicTurn(m), table, stage: m.stage, amount: m.amount, ready: m.ready, reply: m.reply,
     balls: m.balls, throws: m.throws, counts: m.scores, result: m.result, winners: m.winners,
     replay: m.replay, lastThrow: m.lastThrow, legalActions, queues: m.queues, departed: m.departed,
-    extension: m.extension, matchNumber: m.matchNumber,
+    drawOffer: m.drawOffer, matchNumber: m.matchNumber,
   };
 }
 

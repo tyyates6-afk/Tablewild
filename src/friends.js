@@ -177,9 +177,13 @@ export function setupFriends({ dialog, openButton, api, beforeDiscordRedirect, o
           const row = element(doc, 'li', 'friends-row');
           const detail = element(doc, 'div', 'friends-handle');
           detail.append(element(doc, 'strong', '', name),
-            element(doc, 'div', 'friends-empty', `From @${inviter} · Join as ${playerName}`));
+            element(doc, 'div', 'friends-empty', `From @${inviter}` + (playerName ? ` · Join as ${playerName}` : '')));
           const join = element(doc, 'a', 'button compact primary', 'Join room');
           join.href = roomInvites.link(id);
+          if (roomInvites.newTab) {
+            join.target = '_blank';
+            join.rel = 'noopener noreferrer';
+          }
           join.addEventListener('click', () => dialog.close());
           row.append(detail, join);
           return row;
@@ -253,7 +257,11 @@ export function setupFriends({ dialog, openButton, api, beforeDiscordRedirect, o
         } else if (friend.status === 'pending') row.append(button('Cancel', () => void action(() => api.respondFriend(friend.id, 'remove'), 'Request canceled.')));
         else {
           if (roomInvites?.room()) {
-            row.append(button('Invite to room', () => openRoomInvite(row, friend), 'button compact friends-room-open'));
+            row.append(button('Invite to room', () => {
+              if (!roomInvites.direct) return openRoomInvite(row, friend);
+              const room = roomInvites.room();
+              if (room) void action(() => roomInvites.send(room.id, friend.id), `Room invite sent to @${friend.handle}.`);
+            }, 'button compact friends-room-open'));
           }
           row.append(button('Remove', () => void action(() => api.respondFriend(friend.id, 'remove'), 'Friend removed.')));
         }

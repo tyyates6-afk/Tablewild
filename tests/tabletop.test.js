@@ -30,6 +30,26 @@ test('table chat is shared with spectators and retains a bounded backlog on reco
   assert.equal(reconnected.match.turn, turn);
 });
 
+test('Chess draw offers require the opponent and resignation remains unilateral', () => {
+  const room = createRoom('white', { game: 'chess', name: 'White' }, 0);
+  updateRoom(room, 'black', { type: 'join', name: 'Black' }, 0);
+  const start = () => updateRoom(room, 'white', { type: 'start', selection: room.selection }, 0);
+  const move = (id, type, offer) => updateRoom(room, id, { type, offer, turn: room.match.turn }, 0);
+  start();
+  move('white', 'draw-offer');
+  assert.throws(() => move('white', 'draw-accept', room.match.drawOffer.id), /offer/);
+  move('black', 'draw-decline', room.match.drawOffer.id);
+  assert.equal(room.match.phase, 'play');
+  move('black', 'draw-offer');
+  move('white', 'draw-accept', room.match.drawOffer.id);
+  assert.equal(room.match.reason, 'Draw by agreement');
+  assert.deepEqual(room.match.winners, []);
+  start();
+  move('black', 'resign');
+  assert.equal(room.match.reason, 'Resignation');
+  assert.deepEqual(room.match.winners, [room.players[0].id]);
+});
+
 test('draw and recycle only discarded cards', () => {
   const pile = deck([1, 2, 3]);
   const [held, played] = draw(pile, 2);
@@ -137,7 +157,18 @@ test('HTTP handler isolates account and guest seats, merges racing submissions a
       row = state.players.length ? { code, state, revision: revision + 1 } : null;
       return true;
     },
-  }, async bearer => bearer === 'Bearer signed' ? { id: 'verified-user' } : null);
+    friend(sender, friendshipId) {
+      if (sender === 'verified-user' && friendshipId === '33333333-3333-4333-8333-333333333333') {
+        return { recipient: 'other-account', inviter: 'Host' };
+      }
+      return null;
+    },
+    invitations(recipient) {
+      const invites = row.state.friendInvites;
+      return invites?.some(invite => invite.recipient === recipient)
+        ? [{ code: row.code, game: row.state.game, invites }] : [];
+    },
+  }, async bearer => ({ 'Bearer signed': { id: 'verified-user' }, 'Bearer friend': { id: 'other-account' } })[bearer]);
   async function call(key, type, data = {}, expected = 200) {
     const headers = key.length === 1 ? { 'X-Tablewild-Key': key.repeat(64) } : { Authorization: 'Bearer ' + key };
     const response = await api(new Request('http://localhost', {
@@ -152,7 +183,24 @@ test('HTTP handler isolates account and guest seats, merges racing submissions a
   await call('invalid', 'sync', {}, 401);
   await call('b', 'sync', {}, 403);
   await call('b', 'join', { name: 'B' });
-  await call('c', 'join', { name: 'C' });
+  const blankName = await call('c', 'join');
+  assert.equal(blankName.players.find(player => player.id === blankName.me).name, 'Guest 1');
+  const friendId = '33333333-3333-4333-8333-333333333333';
+  await call('b', 'invite-friend', { friendId }, 401);
+  await call('friend', 'invite-friend', { friendId }, 403);
+  await call('signed', 'invite-friend', { friendId: crypto.randomUUID() }, 404);
+  await call('signed', 'invite-friend', { friendId });
+  const { invitations } = await call('friend', 'friend-invitations');
+  assert.equal(invitations[0].id, host.code);
+  assert.equal(invitations[0].inviter, 'Host');
+  assert.deepEqual((await call('signed', 'friend-invitations')).invitations, []);
+  assert.equal((await call('b', 'sync')).friendInvites, undefined);
+  await call('b', 'discord-voice', { url: 'https://discord.gg/Tablewild' }, 403);
+  await call('signed', 'discord-voice', { url: 'https://example.com' }, 400);
+  await call('signed', 'discord-voice', { url: 'https://discord.gg/Tablewild?tracking=1' });
+  assert.equal((await call('c', 'sync')).discordVoiceUrl, 'https://discord.gg/Tablewild');
+  await call('signed', 'discord-voice', { url: null });
+  assert.equal((await call('c', 'sync')).discordVoiceUrl, null);
   const state = await call('signed', 'start', { selection: host.selection });
   const guests = await Promise.all(['b', 'c'].map(key => call(key, 'sync')));
   assert.equal(new Set([state, ...guests].flatMap(p => p.match.hand.map(c => c.card))).size, 30);

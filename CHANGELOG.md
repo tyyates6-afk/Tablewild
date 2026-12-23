@@ -11,7 +11,7 @@ The early releases below are reconstructed from Git history. The versioning base
 - Play Eight-Ball Pool with called shots, solids and stripes, ball in hand, and break options and fouls based on WPA rules.
 - Play Air Hockey to seven with simultaneous mallet controls, server-validated goals, connection status, and a pause if either player disconnects.
 - Play Hex Settlement with a generated island, snake-order founding draft, shared production dice, private supplies and plans, and confirmed player trades.
-- Play family Hand and Foot with player-scaled deals of at least seven decks, private hands and feet, team melds and books, stack-estimation bonuses, and optional negative cumulative scores.
+- Play family Hand and Foot with up to 20 seats, player-scaled deals of at least seven decks, private hands and feet, team melds and books, stack-estimation bonuses, and optional negative cumulative scores.
 - Send messages in Tabletop room chat. Run isolated two-client games against the opt-in local room server.
 
 ## v1.3.0 Beta — previous development milestone

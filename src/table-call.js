@@ -22,7 +22,7 @@ async function localDescription(connection) {
   return connection.localDescription?.toJSON();
 }
 
-export function setupTableCall(panel, { saveDiscordVoice } = {}) {
+export function setupTableCall(panel, { api = liveApi, saveDiscordVoice } = {}) {
   const join = panel.querySelector('#call-join');
   const discordJoin = panel.querySelector('#call-discord-join');
   const discordSettings = panel.querySelector('#call-discord-settings');
@@ -37,7 +37,7 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
   const people = panel.querySelector('#call-participants');
   const preview = panel.querySelector('#call-preview');
   const tab = document.getElementById('call-tab');
-  const supported = typeof RTCPeerConnection === 'function';
+  const supported = typeof RTCPeerConnection === 'function' && typeof crypto.randomUUID === 'function';
   let room = null;
   let canJoin = false;
   let current = null;
@@ -59,13 +59,19 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
     camera.textContent = videoOn ? 'Turn off camera' : 'Turn on camera';
     microphone.setAttribute('aria-pressed', String(audioOn));
     camera.setAttribute('aria-pressed', String(videoOn));
-    tab.dataset.callActive = String(joined);
-    tab.title = joined ? 'Call (connected)' : 'Call';
-    tab.setAttribute('aria-label', tab.title);
-    const text = message || (joined ? 'In the table call.' : current ? 'Joining the table call…'
+    if (tab) {
+      tab.dataset.callActive = String(joined);
+      if (tab.tagName !== 'SUMMARY') {
+        tab.title = joined ? 'Table call and face cams (connected)' : 'Table call and face cams';
+        tab.setAttribute('aria-label', tab.title);
+      }
+    }
+    const text = message || (joined ? (navigator.mediaDevices?.getUserMedia ? 'In the table call.'
+      : 'Camera and microphone require HTTPS and browser media access.') : current ? 'Joining the table call…'
       : !room ? 'Start or join a live room to use the built-in call.'
         : !canJoin ? 'The built-in call requires a named player invite.'
-          : !supported ? 'This browser does not support table calls.' : 'Your mic and camera start off in the built-in call.');
+          : !globalThis.isSecureContext ? 'Table calls require HTTPS or localhost.'
+            : !supported ? 'This browser does not support table calls.' : 'Your mic and camera start off in the built-in call.');
     if (status.textContent !== text) status.textContent = text;
   }
 
@@ -75,6 +81,7 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
     session.peers.delete(id);
     peer.connection.close();
     peer.video.srcObject = null;
+    peer.audio.srcObject = null;
     peer.item.remove();
   }
 
@@ -85,7 +92,7 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
       clearTimeout(session.timer);
       for (const id of session.peers.keys()) closePeer(session, id);
       for (const track of Object.values(session.tracks)) track?.stop();
-      if (notify && session.ready) void liveApi.updateCall(session.room, session.id, { kind: 'leave' }).catch(() => {});
+      if (notify && session.ready) void api.updateCall(session.room, session.id, { kind: 'leave' }).catch(() => {});
     }
     preview.srcObject = null;
     preview.hidden = true;
@@ -104,7 +111,7 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
     if (!description || current !== session || session.peers.get(peer.id) !== peer) return;
     const send = session.outgoing.then(async () => {
       if (current !== session || session.peers.get(peer.id) !== peer) return;
-      await liveApi.updateCall(session.room, session.id, { kind: 'description', to: peer.id, description });
+      await api.updateCall(session.room, session.id, { kind: 'description', to: peer.id, description });
     });
     session.outgoing = send.catch(() => {});
     await send;
@@ -117,33 +124,40 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
     render();
   }
 
-  function createPeer(session, { id, name }) {
+  function createPeer(session, { id, name, video: cameraOn }) {
     const connection = new RTCPeerConnection({ iceServers });
-    const stream = new MediaStream();
     const item = document.createElement('li');
     const caption = document.createElement('strong');
     const state = document.createElement('span');
     const video = document.createElement('video');
+    const audio = document.createElement('audio');
     caption.textContent = name;
     state.textContent = 'Connecting…';
     video.autoplay = true;
     video.playsInline = true;
+    video.muted = true;
+    audio.autoplay = true;
     video.hidden = true;
     video.setAttribute('aria-label', name + ' video');
-    video.srcObject = stream;
-    item.append(caption, state, video);
+    item.append(caption, state, video, audio);
     people.append(item);
-    const peer = { id, connection, item, video, state, received: false };
+    const peer = { id, connection, item, audio, video, state, cameraOn, received: false };
+    peer.showVideo = () => {
+      video.hidden = peer.cameraOn === false || video.srcObject?.getVideoTracks()[0]?.muted !== false;
+    };
     session.peers.set(id, peer);
     connection.ontrack = ({ track }) => {
-      stream.addTrack(track);
-      const showVideo = () => { if (track.kind === 'video') video.hidden = track.muted; };
-      track.addEventListener('unmute', () => {
-        showVideo();
-        void video.play().catch(() => { if (current === session && session.peers.has(id)) play.hidden = false; });
-      });
-      track.addEventListener('mute', showVideo);
-      showVideo();
+      const media = track.kind === 'video' ? video : audio;
+      media.srcObject = new MediaStream([track]);
+      const show = () => {
+        peer.showVideo();
+        if (!track.muted) void media.play().catch(() => {
+          if (media === audio && current === session && session.peers.get(id) === peer) play.hidden = false;
+        });
+      };
+      track.addEventListener('unmute', show);
+      track.addEventListener('mute', peer.showVideo);
+      show();
     };
     connection.onconnectionstatechange = () => {
       if (session.peers.get(id) !== peer) return;
@@ -165,7 +179,10 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
     const ids = new Set(participants.map(({ id }) => id));
     for (const id of session.peers.keys()) if (!ids.has(id)) closePeer(session, id);
     for (const participant of participants) {
-      if (participant.id !== session.id && !session.peers.has(participant.id)) createPeer(session, participant);
+      if (participant.id === session.id) continue;
+      const peer = session.peers.get(participant.id) ?? createPeer(session, participant);
+      peer.cameraOn = participant.video;
+      peer.showVideo();
     }
     for (const { from, description } of descriptions) {
       const peer = session.peers.get(from);
@@ -183,14 +200,18 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
 
   async function poll(session) {
     if (current !== session) return;
-    const heartbeat = Date.now() - session.lastHeartbeat >= heartbeatInterval;
+    const video = Boolean(session.tracks.video);
+    const heartbeat = video !== session.lastVideo || Date.now() - session.lastHeartbeat >= heartbeatInterval;
     try {
       const data = heartbeat
-        ? await liveApi.updateCall(session.room, session.id, { kind: 'heartbeat' })
-        : await liveApi.call(session.room, session.id);
+        ? await api.updateCall(session.room, session.id, { kind: 'heartbeat', video })
+        : await api.call(session.room, session.id);
       if (current !== session) return;
       session.lastContact = Date.now();
-      if (heartbeat) session.lastHeartbeat = session.lastContact;
+      if (heartbeat) {
+        session.lastHeartbeat = session.lastContact;
+        session.lastVideo = video;
+      }
       if (message === 'Call signaling interrupted. Reconnecting…') {
         message = '';
         render();
@@ -213,16 +234,16 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
     if (current || !room || !canJoin || !supported) return;
     const session = {
       room, id: crypto.randomUUID(), ready: false, peers: new Map(), pending: new Set(),
-      tracks: { audio: null, video: null },
+      tracks: { audio: null, video: null }, lastVideo: false,
       outgoing: Promise.resolve(),
     };
     current = session;
     message = '';
     render();
     try {
-      const data = await liveApi.updateCall(session.room, session.id, { kind: 'join' });
+      const data = await api.updateCall(session.room, session.id, { kind: 'join', video: false });
       if (current !== session) {
-        void liveApi.updateCall(session.room, session.id, { kind: 'leave' }).catch(() => {});
+        void api.updateCall(session.room, session.id, { kind: 'leave' }).catch(() => {});
         return;
       }
       session.ready = true;
@@ -231,7 +252,7 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
       render();
       session.timer = setTimeout(() => poll(session), pollInterval);
     } catch (error) {
-      if (current === session) closeCall(error.status === 404 ? 'Table calls require the updated live room function.' : error.message);
+      if (current === session) closeCall(error.message);
     }
   });
 
@@ -259,8 +280,9 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
       if (session.tracks[kind]) await setTrack(session, kind, null);
       else {
         const stream = await navigator.mediaDevices.getUserMedia({ [kind]: true });
-        const [track] = stream.getTracks();
-        if (current !== session) { track?.stop(); return; }
+        const track = stream.getTracks().find(device => device.kind === kind && device.readyState === 'live');
+        for (const device of stream.getTracks()) if (current !== session || device !== track) device.stop();
+        if (current !== session) return;
         if (!track) throw new Error('No device track is available.');
         track.addEventListener('ended', () => {
           if (current === session && session.tracks[kind] === track) void setTrack(session, kind, null).finally(render);
@@ -280,8 +302,8 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
   camera.addEventListener('click', () => void toggleTrack('video'));
   play.addEventListener('click', async () => {
     if (!current) return;
-    const streams = [...current.peers.values()].filter(({ video }) => video.srcObject?.getTracks().some((track) => !track.muted));
-    const results = await Promise.allSettled(streams.map(({ video }) => video.play()));
+    const streams = [...current.peers.values()].filter(({ audio }) => audio.srcObject?.getTracks().some((track) => !track.muted));
+    const results = await Promise.allSettled(streams.map(({ audio }) => audio.play()));
     play.hidden = !current || results.every(({ status }) => status === 'fulfilled');
   });
   discordSettings.addEventListener('submit', async (event) => {
@@ -309,6 +331,7 @@ export function setupTableCall(panel, { saveDiscordVoice } = {}) {
   window.addEventListener('pagehide', () => { if (current) closeCall(); });
   render();
   return {
+    disconnect: () => closeCall(),
     setRoom(nextRoom, allowed) {
       if (room === nextRoom && canJoin === allowed) return;
       room = nextRoom;

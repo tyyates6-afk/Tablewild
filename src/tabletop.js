@@ -3,6 +3,9 @@ import { mountRulebook } from './tabletop-rules.js';
 import { capturePlay } from './tabletop-party.js';
 import { games, capacity, colorRules } from '../supabase/functions/tablewild-tabletop/catalog.js';
 import { send } from './tabletop-api.js';
+import { setupTableCall } from './table-call.js';
+import { setupFriends } from './friends.js';
+import { accountApi } from './account-api.js';
 import { renderGame } from './tabletop-games.js';
 import { mountSeats } from './tabletop-seats.js';
 import { guestAppearance, mountWildlingEditor } from './wildling-editor.js';
@@ -33,7 +36,34 @@ function node(tag, text, className = '') {
 const dice = setupDiceTray($('dice-tray'), document.querySelector('#table-stage .felt'));
 let closeBook;
 const seating = mountSeats($('table-stage'), $('players'), node);
+const tableCall = setupTableCall($('call-panel'), {
+  api: {
+    call: (code, session) => send({ type: 'call-read', code, session }),
+    updateCall: (code, session, action) => send({ type: 'call-update', code, session, ...action }),
+  },
+  async saveDiscordVoice(url) {
+    const code = room?.code;
+    if (!code) throw new Error('Join the table to edit its Discord link.');
+    await send({ type: 'discord-voice', code, url });
+    if (room?.code === code) {
+      tableCall.setDiscordVoice(url, room.me === room.host);
+      sync();
+    }
+  },
+});
 mountWildlingEditor({ getSeat: () => room && player(room.me), refresh: () => sync() });
+setupFriends({
+  dialog: $('friends-dialog'), openButton: $('friends-open'), api: accountApi,
+  onSessionChange: () => { if (room) sync(); },
+  roomInvites: {
+    direct: true,
+    newTab: true,
+    list: () => send({ type: 'friend-invitations' }),
+    link: code => locationBase + '#table=' + encodeURIComponent(code),
+    room: () => room && room.host === room.me ? { id: room.code } : null,
+    send: (code, friendId) => send({ type: 'invite-friend', code, friendId }),
+  },
+});
 
 const previewLooks = [
   { body:'honey', hat:'none', clothing:'scarf', clothingColor:'wine', hair:'swept', glasses:'goggles', accessory:'satchel' },
@@ -53,8 +83,9 @@ for (const [emote, label] of Object.entries(emotes)) {
   $('emote-buttons').append(button);
 }
 
-function gameplayView({ players, gestures, chat, ...data }) {
-  return { ...data, players: players.map(({ appearance, ...seat }) => seat) };
+function gameplayView({ players, gestures, chat, discordVoiceUrl, ...data }) {
+  return { ...data, players: players.map(({ appearance, ...seat }) =>
+    data.game === 'carpetball' ? { ...seat, color: wildlingColor({ ...seat, appearance }) } : seat) };
 }
 
 function drawChat(messages = []) {
@@ -82,6 +113,8 @@ function mode(join) {
   $('enter').textContent = join ? 'Join room' : 'Create room';
   $('code-label').hidden = !join;
   $('code').required = join;
+  $('name').required = !join;
+  $('name').placeholder = join ? 'Optional display name' : 'Your name at the table';
   $('game-fields').hidden = join;
   notice();
 }
@@ -128,6 +161,9 @@ function lobby() {
   closeBook?.();
   dice.hide();
   room = null;
+  tableCall.setRoom(null, false);
+  tableCall.setDiscordVoice(null, false);
+  $('call-panel').open = false;
   seating.clear();
   $('emote-status').textContent = '';
   selected = [];
@@ -194,6 +230,8 @@ async function request(action, poll = false) {
     // A seated observer can receive the start and first throw in one poll.
     const lastRoll = !room ? Infinity : fresh ? 0 : room.match?.rolls?.at(-1)?.id ?? 0;
     room = data;
+    tableCall.setRoom(room.code, true);
+    tableCall.setDiscordVoice(room.discordVoiceUrl ?? null, room.me === room.host);
     drawChat(room.chat);
     if (action.type === 'table-chat' && $('table-message').value.trim() === action.text) $('table-message').value = '';
     seating.draw(room);
@@ -402,7 +440,10 @@ $('start').onclick = () => {
 };
 $('claim').onclick = () => request({ type: 'claim' });
 $('leave').onclick = () => {
-  if (confirm('Leave this table? An active round may be redealt.')) request({ type: 'leave' });
+  if (confirm('Leave this table? An active round may be redealt.')) {
+    tableCall.disconnect();
+    request({ type: 'leave' });
+  }
 };
 $('copy').onclick = async () => {
   try {

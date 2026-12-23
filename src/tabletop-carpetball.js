@@ -1,4 +1,5 @@
 import { wildling } from './wildling.js';
+import { wildlingColor } from '../supabase/functions/tablewild-tabletop/wildling-data.js';
 
 export const carpetballBook = {
   title: 'Carpetball',
@@ -6,14 +7,14 @@ export const carpetballBook = {
   turn: 'Players alternate cue throws from the launch line just beyond their own edge. After setup, colored balls can roll anywhere on the felt and bounce off the long rails. A ball that falls into either trough or out through a corner gap is eliminated. The cue is removed between throws. Use Forfeit own ball only if you intend to remove it.',
   controls: 'Select a ball and tap a spot to place it. You can also type its coordinates. Set the cue position, aim and strength with the sliders, or drag toward your target on the felt to aim and set strength. Press Throw cue to release. Spectators can queue for one side. The winner stays and the losing side’s next spectator takes a seat. If a queued player disconnects and does not return, the host can remove their room seat.',
   example: 'If you clear the other side after taking one more throw, your opponent gets a final reply to clear your remaining balls. The turn waits for all balls to settle.',
-  win: 'Clear the opposing side while keeping at least one of your own balls after equal throws. A tie resets the sides with three balls each, then five, then seven on further ties. A tie in the seven-ball tiebreak pauses for the host to opt in to a provisional extension of two additional balls per side per round, up to table capacity.',
+  win: 'Clear the opposing side while keeping at least one of your own balls after equal throws. Tiebreak racks use three, five, then seven balls per side. Seven repeats on further ties. Both players can agree to a handshake draw.',
   reference: 'https://www.carpetball.org/rules.html',
   referenceLabel: 'National Carpetball Association rules',
   diagram: [['● ● ●', 'Arrange your side'], ['○ → ●', 'Roll the cue'], ['○ ⇄ ○', 'Equal throws']],
 };
 
 const drafts = new WeakMap();
-const endNames = ['Copper', 'Teal'];
+const endNames = ['Left', 'Right'];
 const nameOf = (ui, id) => ui.player(id)?.name ?? 'Player who left';
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
@@ -47,7 +48,12 @@ function boardView(m, node) {
 
 function drawBalls(m, ui, surface) {
   const entries = m.replay?.balls ?? m.balls;
-  const elements = entries.map(item => addBall(ui.node, m.table, item, item.id === 'cue'));
+  const elements = entries.map(item => {
+    const ball = addBall(ui.node, m.table, item, item.id === 'cue');
+    const seat = ui.player(item.owner);
+    if (seat) ball.style.setProperty('--ball-color', wildlingColor(seat));
+    return ball;
+  });
   surface.append(...elements);
   if (!m.replay) {
     m.balls.forEach(({ x, y }, i) => position(elements[i], x, y, m.table));
@@ -258,6 +264,7 @@ function queues(room, ui, send) {
 function statusText(room, ui) {
   const { match: m, me } = room;
   if (m.phase === 'finished') {
+    if (m.result?.type === 'draw') return 'Handshake draw.';
     if (m.result?.type === 'departure') return `${nameOf(ui, m.result.winner)} wins after their opponent left.`;
     if (m.result?.winner) return `${nameOf(ui, m.result.winner)} wins the match.`;
     return 'The match ended when the players left.';
@@ -268,9 +275,7 @@ function statusText(room, ui) {
       : m.order.includes(me) ? 'Arrange your balls inside your shaded end and confirm Ready.' : 'Both players are arranging their balls.');
   }
   if (m.stage === 'settling') return `${nameOf(ui, m.replay.thrower)} threw the cue. Waiting for the balls to settle.`;
-  if (m.stage === 'extension') return m.amount + 2 > m.table.capacity
-    ? `The last round tied. ${m.amount + 2} balls per side exceed table capacity, so the match stays paused.`
-    : 'The seven-ball tiebreak tied. The match is paused for host approval of a provisional extension.';
+  if (m.stage === 'extension') return 'The last round tied. The host can resume with seven balls per side.';
   if (m.stage === 'reply') return m.actor === me
     ? 'Final reply. Clear the other side to tie the round.'
     : `${nameOf(ui, m.actor)} has the final reply.`;
@@ -281,6 +286,8 @@ function score(room, ui, id, index) {
   const { match: m, me } = room;
   const side = ui.node('div', '', 'cb-end');
   side.dataset.side = index;
+  const seat = ui.player(id);
+  if (seat) side.style.setProperty('--seat-color', wildlingColor(seat));
   const name = m.departed.includes(id) ? 'Seat open' : nameOf(ui, id) + (me === id ? ' (you)' : '');
   const balls = m.counts[id];
   const throws = m.throws[id];
@@ -303,7 +310,7 @@ export function carpetball(room, ui) {
   const send = (type, data) => ui.request({ type, turn: m.turn, ...data });
   const wrap = node('section', '', 'carpetball');
   const header = node('div', '', 'cb-header');
-  header.append(score(room, ui, m.order[0], 0), node('span', m.extension ? 'Provisional extension' : `${m.amount} balls per side`, 'cb-format'),
+  header.append(score(room, ui, m.order[0], 0), node('span', `${m.amount} balls per side`, 'cb-format'),
     score(room, ui, m.order[1], 1));
   const { frame, surface } = boardView(m, node);
   const elements = drawBalls(m, ui, surface);
@@ -321,8 +328,8 @@ export function carpetball(room, ui) {
   const controls = node('div', '', 'cb-controls');
   if (m.legalActions.includes('carpet-place')) placement(room, ui, surface, elements, controls, send, draft);
   if (m.legalActions.includes('carpet-throw')) shotControls(room, ui, surface, controls, send, draft);
-  if (m.stage === 'extension' && m.amount + 2 <= m.table.capacity && me === host) {
-    controls.append(control(ui, 'Start provisional 9-ball round', () => send('carpet-extension'), 'cb-primary'));
+  if (m.stage === 'extension' && me === host) {
+    controls.append(control(ui, 'Start seven-ball tiebreak', () => send('carpet-extension'), 'cb-primary'));
   }
   if (m.phase === 'finished' && me === host) {
     const winner = m.winners[0];

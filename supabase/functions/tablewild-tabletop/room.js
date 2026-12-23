@@ -2,6 +2,7 @@ import { games, capacity } from './catalog.js';
 import { start, nextRound, move, viewMatch, handleDeparture, handleRoomDeparture } from './games.js';
 import { requireMove } from './validation.js';
 import { emotes, normalizeWildling, publicGesture, seatWildling } from './wildling-data.js';
+import { parseDiscordVoiceUrl, removeCallParticipant } from '../tablewild-live/call-data.js';
 
 function selectGame(room, game, powerups = room.powerups, conquestMode = room.conquestMode) {
   const spec = games.find(g => g.id === game);
@@ -14,8 +15,14 @@ function selectGame(room, game, powerups = room.powerups, conquestMode = room.co
   room.selection = crypto.randomUUID();
 }
 
-function join(room, identity, name, appearance) {
+function join(room, identity, name, appearance, optional = false) {
   name = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
+  if (!name && optional) {
+    const used = new Set(room.players.map(player => player.name.toLowerCase()));
+    let number = 1;
+    while (used.has('guest ' + number)) number++;
+    name = 'Guest ' + number;
+  }
   requireMove(name && name.length <= 24, 'Enter a name up to 24 characters.');
   requireMove(!room.players.some(p => p.name.toLowerCase() === name.toLowerCase()), 'That name is taken.');
   const spec = games.find(g => g.id === room.game);
@@ -35,6 +42,7 @@ function removePlayer(room, id, now) {
   const index = room.players.findIndex(p => p.id === id);
   requireMove(index >= 0, 'That player has left.');
   room.players.splice(index, 1);
+  if (room.tableCall) room.tableCall = removeCallParticipant(room.tableCall, id, now);
   if (!index) room.hostSeen = now;
   const match = room.match;
   if (!match) return;
@@ -52,7 +60,7 @@ function removePlayer(room, id, now) {
 export function updateRoom(room, identity, action, now) {
   const me = room.players.find(p => p.identity === identity);
   if (action.type === 'join' && !me) {
-    join(room, identity, action.name, action.appearance);
+    join(room, identity, action.name, action.appearance, true);
     return true;
   }
   if (!me) throw Object.assign(new Error('Your seat is no longer active.'), { status: 403 });
@@ -77,6 +85,13 @@ export function updateRoom(room, identity, action, now) {
     case 'join':
     case 'sync':
     case 'appearance': return changed;
+    case 'discord-voice': {
+      if (!host) throw Object.assign(new Error('Only the host can change the Discord link.'), { status: 403 });
+      const url = parseDiscordVoiceUrl(action.url);
+      requireMove(action.url === null || url, 'Enter a Discord voice channel or invite link.');
+      room.discordVoiceUrl = url;
+      break;
+    }
     case 'table-chat': {
       const text = typeof action.text === 'string' ? action.text.trim().replace(/\s+/g, ' ') : '';
       requireMove(text && text.length <= 240, 'Enter a message up to 240 characters.');
@@ -138,6 +153,7 @@ export function viewRoom(room, identity, now) {
     me: me.id, host: room.players[0].id, game: room.game, selection: room.selection,
     canClaim: now - room.hostSeen > 120000, powerups: !!room.powerups,
     conquestMode: room.conquestMode ?? 'classic',
+    discordVoiceUrl: room.discordVoiceUrl ?? null,
     chat: room.chat ?? [],
     gestures: (room.gestures ?? []).filter(event => now - event.at < 8000),
     players: room.players.map(({ id, name, appearance }) => ({

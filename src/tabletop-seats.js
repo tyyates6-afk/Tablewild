@@ -26,6 +26,8 @@ export function mountSeats(stage, list, node) {
       tableCode = room.code;
     }
     stage.dataset.seatCount = room.players.length;
+    const largeHandFoot = room.game === 'hand-and-foot' && room.players.length > 10;
+    stage.classList.toggle('hand-foot-large', largeHandFoot);
     const front = Math.ceil(room.players.length / 2);
     const back = room.players.length - front;
     const local = room.players.findIndex(seat => seat.id === room.me);
@@ -73,6 +75,16 @@ export function mountSeats(stage, list, node) {
       el.style.gridColumn = (start + 1) + ' / span ' + (end - start);
       el.style.gridRow = upper ? 1 : 3;
       el.style.setProperty('--seat-offset', Math.abs(slot - (count - 1) / 2) * 13 + 'px');
+      if (largeHandFoot) {
+        const firstRow = Math.ceil(count / 2);
+        const row = slot < firstRow ? 0 : 1;
+        const rowCount = row ? count - firstRow : firstRow;
+        const column = row ? slot - firstRow : slot;
+        const from = Math.round(column * 24 / rowCount);
+        const to = Math.round((column + 1) * 24 / rowCount);
+        el.style.setProperty('--hf-mobile-column', (from + 1) + ' / span ' + (to - from));
+        el.style.setProperty('--hf-mobile-row', (upper ? 1 : 4) + row);
+      }
       el.classList.toggle('seat-far', upper);
       el.classList.toggle('seat-near', !upper);
       el.classList.toggle('local-seat', player.id === room.me);

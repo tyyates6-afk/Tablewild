@@ -1,0 +1,28 @@
+.table-call {
+  margin-block: 8px;
+  padding: 6px 12px;
+  border: 1px solid #ffffff26;
+  border-radius: 10px;
+}
+.table-call > summary { cursor: pointer; font-weight: 650; }
+.table-call > summary[data-call-active="true"] { color: #a4e3bd; }
+.table-call > p { margin: 6px 0; }
+.table-call .call-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.table-call .call-actions a { display: inline-flex; align-items: center; padding: 8px 12px; border-radius: 10px; font-weight: 650; }
+.table-call #call-discord-settings { display: grid; gap: 6px; max-width: 420px; margin-top: 10px; }
+.table-call #call-discord-settings button { justify-self: start; }
+.table-call #call-discord-status:empty { display: none; }
+.table-call button[aria-pressed="true"] { border-color: #639d81; }
+.table-call #call-participants {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(135px, 100%), 1fr));
+  gap: 6px;
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.table-call #call-participants:empty { display: none; }
+.table-call #call-participants li { padding: 4px; min-width: 0; overflow-wrap: anywhere; }
+.table-call #call-participants li > span { display: block; font-size: .75rem; }
+.table-call video { display: block; width: 100%; max-width: 150px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; }
+.table-call #call-preview { margin-top: 8px; transform: scaleX(-1); }

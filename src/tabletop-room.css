@@ -609,6 +609,17 @@ header #edit-wildling:hover { border-color: var(--accent) }
 .hf-meld { border: 1px solid #f0ddff55; border-radius: .5rem; padding: .3rem .5rem; }
 .hf-teams { margin-bottom: .25rem; }
 .hf-team { flex: 1 1 13rem; }
+.table-stage.hand-foot-large { --seat-size: clamp(62px, 8vw, 92px); }
+.hand-foot-large .table-seat:is(.seat-near,.seat-far) { transform: none; }
+.hand-foot-large .seat-caption { padding-inline: 4px; }
+.hand-foot-large .seat-caption strong { font-size: clamp(.70rem, 1.25vw, .9rem); }
+@media (max-width: 760px) {
+  .table-stage.hand-foot-large { --seat-size: clamp(48px, 14vw, 76px); row-gap: 4px; }
+  .hand-foot-large .table-shell { grid-row: 3; }
+  .hand-foot-large .table-seat { grid-column: var(--hf-mobile-column) !important; grid-row: var(--hf-mobile-row) !important; }
+  .hand-foot-large .table-seat.local-seat { margin-top: 0; }
+  .hand-foot-large .seat-caption { margin-bottom: 0; }
+}
 .table-seat.ghost-seat .seat-figure {
   opacity: .66;
   filter: grayscale(.75) drop-shadow(0 0 10px #b7a6ff);

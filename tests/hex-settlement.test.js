@@ -160,17 +160,13 @@ test('routes connect through own junctions, building costs apply only to valid a
   assert.throws(() => play(m, 'route', { edge: disconnected }), /connected/);
   assert.equal(m.resources.a.timber, 10);
   const corner = Object.keys(m.buildings).find(key => m.buildings[key].owner === 'a');
-  const branch = legalRoutes.find(edge => {
-    const { a,b } = m.island.edges[edge];
-    return !m.buildings[a] && !m.buildings[b] &&
-      [a,b].some(key => m.island.vertices[key].edges.some(link => m.routes[link] === 'a'));
-  });
-  if (branch) {
-    const blocked = [m.island.edges[branch].a, m.island.edges[branch].b].find(key =>
-      m.island.vertices[key].edges.some(link => m.routes[link] === 'a'));
-    m.buildings[blocked] = { owner: 'b', level: 1 };
-    assert.ok(!view(m).legal.route.includes(branch));
-  }
+  // Isolate a single approach so the far end cannot independently connect.
+  const junction = Object.values(m.island.vertices).find(vertex => vertex.edges.length >= 2);
+  const [approach, branch] = junction.edges;
+  const network = { ...m, routes: { [approach]: 'a' }, buildings: {} };
+  assert.ok(view(network).legal.route.includes(branch));
+  network.buildings[junction.id] = { owner: 'b', level: 1 };
+  assert.ok(!view(network).legal.route.includes(branch));
   const edge = view(m).legal.route[0];
   play(m, 'route', { edge });
   assert.equal(m.routes[edge], 'a');

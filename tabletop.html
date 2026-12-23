@@ -9,6 +9,8 @@
   <link rel="icon" href="./assets/tablewild-180.png">
   <link rel="stylesheet" href="./src/tabletop.css">
   <link rel="stylesheet" href="./src/tabletop-room.css">
+  <link rel="stylesheet" href="./src/table-call.css">
+  <link rel="stylesheet" href="./src/friends.css">
   <link rel="stylesheet" href="./src/dice-board.css">
   <link rel="stylesheet" href="./src/version.css">
   <link rel="stylesheet" href="./src/tabletop-rules.css">
@@ -28,6 +30,7 @@
     <a href="./" id="home">Main menu</a>
     <small class="release-label"><span data-release-version></span><span data-backend-revision="Tabletop" hidden></span></small>
     <button type="button" id="edit-wildling" aria-haspopup="dialog">Wildling</button>
+    <button type="button" id="friends-open" aria-haspopup="dialog">Friends</button>
     <div class="actions" id="tools" hidden>
       <button id="manage">Manage table</button>
       <button id="leave">Leave</button>
@@ -67,6 +70,27 @@
         <div class="invite"><strong id="room-code"></strong><button id="copy">Copy invite</button></div>
       </div>
       <p id="room-warning" class="timing" hidden></p>
+      <details class="table-call" id="call-panel">
+        <summary id="call-tab">Table call and face cams</summary>
+        <p id="call-status" role="status"></p>
+        <div class="call-actions">
+          <a id="call-discord-join" class="primary" target="_blank" rel="noopener noreferrer" hidden>Join Discord Voice</a>
+          <button id="call-join" class="primary" type="button">Join Tablewild Call</button>
+          <button id="call-microphone" type="button" aria-pressed="false" hidden>Unmute mic</button>
+          <button id="call-camera" type="button" aria-pressed="false" hidden>Turn on camera</button>
+          <button id="call-leave" type="button" hidden>Leave call</button>
+          <button id="call-play" type="button" hidden>Play table audio</button>
+        </div>
+        <video id="call-preview" autoplay playsinline muted aria-label="Your camera preview" hidden></video>
+        <ul id="call-participants" aria-label="Call participants"></ul>
+        <form id="call-discord-settings" hidden>
+          <label for="call-discord-url">Discord voice channel or invite link</label>
+          <input id="call-discord-url" type="url" maxlength="500" autocomplete="off" placeholder="https://discord.com/channels/…" aria-describedby="call-discord-help">
+          <small id="call-discord-help">Leave blank to remove the saved link.</small>
+          <button id="call-discord-save" type="submit">Save Discord link</button>
+          <p id="call-discord-status" role="status"></p>
+        </form>
+      </details>
       <div id="table-stage" class="table-stage">
         <ul id="players" role="list" aria-label="Players and scores"></ul>
         <div class="table-shell">
@@ -104,6 +128,7 @@
   </main>
   <div id="dice-tray" class="dice-tray" hidden><canvas aria-hidden="true"></canvas><output></output></div>
   <dialog id="play-card" aria-label="Choose an option"></dialog>
+  <dialog id="friends-dialog" class="friends-dialog"></dialog>
   <dialog id="wildling-editor" aria-labelledby="wildling-title">
     <div class="room-bar"><h2 id="wildling-title">Your Wildling</h2><button type="button" id="wildling-close">Close</button></div>
     <form id="wildling-form">

@@ -69,7 +69,11 @@ const PORTRAIT_LIMIT = 8 * 1024 * 1024;
 const DEFAULT_COLORS = ['#77d7be', '#bfa5ff', '#f7ad83', '#88b7f3', '#ed91ac'];
 
 const defaultGrid = () => ({ size: 64, offsetX: 0, offsetY: 0, visible: true, snap: true, opacity: 0.32, hiddenCells: [] });
-const discordReturn = accountApi.completeDiscord();
+const bootPath = location.pathname;
+const discordReturn = accountApi.completeDiscord().then((result) => {
+  if (result && location.pathname !== bootPath && location.pathname.endsWith('/tabletop.html')) location.reload();
+  return result;
+});
 const route = new URLSearchParams(window.location.search);
 const requestedCampaignId = route.get('campaign');
 const role = route.get('mode');

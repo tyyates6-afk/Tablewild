@@ -32,7 +32,7 @@ export function callView(value, actor, session, now = Date.now()) {
   const { people, descriptions } = activeCall(value, now);
   if (!people.some(({ id, owner }) => id === session && owner === actor.id)) return null;
   return {
-    participants: people.map(({ id, name }) => ({ id, name })),
+    participants: people.map(({ id, name, video }) => ({ id, name, video })),
     descriptions: descriptions.filter(({ to }) => to === session).map(({ from, description }) => ({ from, description })),
   };
 }
@@ -53,7 +53,8 @@ export function changeCall(value, actor, input, now = Date.now()) {
       return { error: 'That call session is already in use.', status: 409 };
     }
     if (current?.id === session) current.seen = now;
-    else call.people.push({ id: session, owner: actor.id, name: actor.name, seen: now });
+    else call.people.push({ id: session, owner: actor.id, name: actor.name, seen: now,
+      video: typeof input.video === 'boolean' ? input.video : undefined });
     return { call };
   }
 
@@ -67,6 +68,7 @@ export function changeCall(value, actor, input, now = Date.now()) {
   }
   if (kind === 'heartbeat') {
     current.seen = now;
+    if (typeof input.video === 'boolean') current.video = input.video;
     return { call };
   }
   if (kind !== 'description') return { error: 'Invalid call action.', status: 400 };
@@ -85,4 +87,11 @@ export function changeCall(value, actor, input, now = Date.now()) {
   call.descriptions = call.descriptions.filter(({ from, to: target }) => from !== session || target !== to);
   call.descriptions.push({ from: session, to, description: { type: expectedType, sdp: description.sdp } });
   return { call };
+}
+
+export function removeCallParticipant(value, owner, now) {
+  if (!value) return value;
+  const call = activeCall(value, now);
+  const participant = call.people.find(person => person.owner === owner);
+  return participant ? changeCall(call, { id: owner }, { session: participant.id, kind: 'leave' }, now).call : call;
 }

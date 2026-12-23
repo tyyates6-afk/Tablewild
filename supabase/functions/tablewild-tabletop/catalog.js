@@ -1,5 +1,5 @@
 export const goal = 5;
-export const handAndFootCapacity = 10;
+export const handAndFootCapacity = 20;
 export const colorRules = 'Match the color, number or symbol. If stuck, draw one card. Wilds set the next color. Wild Draw Four requires no card of the current color. First empty hand wins.';
 export const games = [
   { id: 'blanks', title: 'Cards Against People', min: 3, hand: 10, format: 'First to ' + goal + ' points',
@@ -35,7 +35,7 @@ export const games = [
   { id: 'purrgatory', title: 'Purrgatory', min: 2, max: 5, format: 'Fantasy cat cards', fixed: true,
     rules: 'Play cards, then draw. Blacklace Rifts can turn you into a ghost. Wards, Grave Tolls and Moonwake can save or revive cats. The last living cat wins.' },
   { id: 'carpetball', title: 'Carpetball', min: 2, max: 2, format: 'Equal throws', fixed: true, rematchInGame: true,
-    rules: 'Arrange seven balls inside your end zone. Alternate cue rolls to clear your opponent’s side, with an equal number of throws. Ties lead to a smaller rack, then escalate.' },
+    rules: 'Arrange seven balls inside your end zone. Alternate cue rolls to clear your opponent’s side with equal throws. Tiebreaks use three, five, then seven balls per player, repeating seven on further ties.' },
   { id: 'pool', title: 'Eight-Ball Pool', min: 2, max: 2, format: 'Solids and stripes', fixed: true,
     rules: 'Break the rack, claim solids or stripes with a legal called shot, then clear your group. Call the pocket for the eight and sink it legally to win.' },
   { id: 'air-hockey', title: 'Air Hockey', min: 2, max: 2, format: 'First to seven goals', fixed: true, rematchInGame: true,

@@ -57,7 +57,7 @@ test('Hand and Foot validates equal teams and scales decks by seat count', () =>
     [teams[0], ['spectator', ...teams[1].slice(1)]],
   ];
   for (const invalid of badTeams) assert.throws(() => handAndFoot.start(room, invalid, settings), /assign/i);
-  for (const playerCount of [0, 1, 3, 9, 11, 12]) {
+  for (const playerCount of [0, 1, 3, 9, 11, 19, 21, 22]) {
     const { room, teams } = table(playerCount);
     assert.throws(() => handAndFoot.start(room, teams, settings), /even number/);
   }
@@ -66,7 +66,7 @@ test('Hand and Foot validates equal teams and scales decks by seat count', () =>
   const m = handAndFoot.start(room, teams, settings);
   assert.equal(m.deckCount, 11);
   assert.equal(handAndFoot.view(m, m.actor).jokersPerDeck, 2);
-  for (const [playerCount, packs] of [[2, 7], [4, 7], [6, 7], [8, 9], [10, 11]]) {
+  for (const [playerCount, packs] of [[2, 7], [4, 7], [6, 7], [8, 9], [10, 11], [14, 15], [20, 21]]) {
     const { room, teams } = table(playerCount);
     const match = handAndFoot.start(room, teams, settings);
     assert.equal(match.order.length, playerCount);
@@ -102,7 +102,6 @@ test('ten-seat room defaults to private estimation, awards a cut once and deals 
   const start = { type: 'start', selection: room.selection, settings: { deckCount: 7, jokersPerDeck: 2 } };
   assert.throws(() => updateRoom(room, 'guest0', start, 1), /even number/);
   join(9);
-  assert.throws(() => join(10), /full/);
   assert.throws(() => updateRoom(room, 'guest0', { type: 'switch', selection: room.selection, game: 'war' }, 1), /extra seats/);
   updateRoom(room, 'guest0', start, 1);
   const m = room.match;
@@ -143,6 +142,40 @@ test('ten-seat room defaults to private estimation, awards a cut once and deals 
   assert.equal(m.stocks.flat().length, 374);
   assert.equal(new Set(cardIds(m)).size, 594);
   assert.ok(m.order.every(id => m.hands[id].length === 11 && m.feet[id].length === 11));
+});
+
+test('only Hand and Foot admits twenty seats and large games hand off through the entire roster', () => {
+  const war = createRoom('p0', { game: 'war', name: 'Seat 0' }, 0);
+  for (let i = 1; i < 8; i++) updateRoom(war, 'p' + i, { type: 'join', name: 'Seat ' + i }, 0);
+  assert.throws(() => updateRoom(war, 'p8', { type: 'join', name: 'Seat 8' }, 0), /full/);
+
+  for (const size of [14, 20]) {
+    const room = createRoom('p0', { game: 'hand-and-foot', name: 'Seat 0' }, 0);
+    const join = i => updateRoom(room, 'p' + i, { type: 'join', name: 'Seat ' + i }, 0);
+    for (let i = 1; i < size; i++) join(i);
+    if (size === 20) assert.throws(() => join(20), /full/);
+    const start = { type: 'start', selection: room.selection, settings: { estimate: false } };
+    updateRoom(room, 'p0', start, 0);
+    assert.deepEqual(room.match.teams.map(team => team.length), [size / 2, size / 2]);
+    assert.equal(cardIds(room.match).length, (size + 1) * 54);
+    for (let i = 0; i < size; i++) {
+      const identity = 'p' + i;
+      const viewer = viewRoom(room, identity, i);
+      const other = viewRoom(room, 'p' + ((i + 1) % size), i);
+      assert.equal(viewer.match.actor, viewer.me);
+      assert.equal(other.match.actor, viewer.me);
+      assert.equal(viewer.match.hand.length, 11);
+      const draw = { type: 'hand-foot-stock', stock: i % 2, turn: viewer.match.turn };
+      assert.throws(() => updateRoom(room, 'p' + ((i + 1) % size), draw, i), /wait/i);
+      updateRoom(room, identity, draw, i);
+      assert.throws(() => updateRoom(room, identity, draw, i), /ended/);
+      const active = viewRoom(room, identity, i).match;
+      assert.equal(active.hand.length, 13);
+      updateRoom(room, identity, { type: 'hand-foot-discard', turn: active.turn, card: active.hand[0].id }, i);
+    }
+    assert.equal(viewRoom(room, 'p0', size).match.actor, room.players[0].id);
+    assert.equal(new Set(cardIds(room.match)).size, (size + 1) * 54);
+  }
 });
 
 test('card values and wild classification cover every rank and both three colors', () => {

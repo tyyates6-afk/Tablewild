@@ -26,8 +26,8 @@
 .cb-end[data-side="1"] { justify-items: end; text-align: right; }
 .cb-end strong { overflow-wrap: anywhere; font-size: clamp(.85rem, 2vw, 1.1rem); }
 .cb-end small, .cb-format { color: #e2c9a8; font-size: clamp(.7rem, 1.5vw, .87rem); }
-.cb-end-color { color: var(--cb-copper); font-size: .74rem; font-weight: 700; }
-.cb-end[data-side="1"] .cb-end-color { color: var(--cb-teal); }
+.cb-end-color { color: var(--seat-color, var(--cb-copper)); font-size: .74rem; font-weight: 700; }
+.cb-end[data-side="1"] .cb-end-color { color: var(--seat-color, var(--cb-teal)); }
 .cb-format { padding: .35rem .48rem; border: 1px solid #a4845559; border-radius: .4rem; }
 
 .cb-frame {
@@ -119,8 +119,13 @@
 }
 
 .cb-ball[hidden] { display: none; }
-.cb-ball[data-side="1"] { background: radial-gradient(circle at 33% 28%, #ddfff8, #70d1cf 43%, #347a86 78%); }
-.cb-ball[data-side="cue"] { background: radial-gradient(circle at 33% 28%, #fff, #f6e5bb 45%, #aa9677 80%); }
+.cb-ball[data-side="1"] { --default-ball-color: #70d1cf; }
+.cb-ball:not([data-side="cue"]) {
+  --base-ball-color: var(--ball-color, var(--default-ball-color, #e69556));
+  background: radial-gradient(circle at 33% 28%, color-mix(in srgb, var(--base-ball-color), white 60%),
+    var(--base-ball-color) 43%, color-mix(in srgb, var(--base-ball-color), black 36%) 78%);
+}
+.cb-ball[data-side="cue"] { background: radial-gradient(circle at 33% 28%, #fff, #f6f6f6 45%, #bfbfbf 80%); }
 .cb-ball.cb-selected { outline: 2px solid #fff2ad; z-index: 3; }
 
 .cb-aim-guide {

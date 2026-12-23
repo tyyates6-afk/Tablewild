@@ -155,6 +155,16 @@ export function renderGame(room, ui) {
   const persistent = room.game === 'sketch' || room.game === 'air-hockey';
   if (!persistent) $('center').replaceChildren();
   renderers[room.game](room, { ...ui, pokerCards, button });
+  const { match, me, game } = room;
+  if (['chess', 'carpetball'].includes(game) && match.phase === 'play' && match.order.includes(me) && match.stage !== 'settling') {
+    const offer = match.drawOffer;
+    const submit = type => ui.request({ type, offer: offer?.id });
+    if (!offer) $('answers').append(button(node, game === 'carpetball' ? 'Offer handshake draw' : 'Offer draw', () => submit('draw-offer')));
+    else if (offer.by === me) $('answers').append(node('span', 'Draw offered. Waiting for your opponent.'));
+    else $('answers').append(node('span', player(offer.by).name + ' offered a draw.'),
+      button(node, 'Accept draw', () => submit('draw-accept')),
+      button(node, 'Decline draw', () => submit('draw-decline')));
+  }
   if (last && room.game !== 'conquest') $('center').append(node('p', player(last.id).name + ' ' + last.text, 'last'));
   if (player(room.me).waiting && !persistent) {
     const out = player(room.me).out;

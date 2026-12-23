@@ -36,9 +36,10 @@ test('publishes campaign voice when going live and keeps it independent of scene
   assert.equal(removeLink.apply(live).discordVoiceUrl, null);
 });
 
-test('only the GM can update the link and guests can read it with a room key alone', async (t) => {
+test('campaign voice settings and face cam signaling use the existing room permissions', async (t) => {
   const gmKey = 'a'.repeat(64);
   const guestKey = 'b'.repeat(64);
+  const playerKey = 'c'.repeat(64);
   const hash = (key) => createHash('sha256').update(key).digest('hex');
   let state = toLiveState(table, dimensions);
   let revision = 1;
@@ -58,7 +59,8 @@ test('only the GM can update the link and guests can read it with a room key alo
     }
     if (params.get('select') === 'state,revision') return Response.json([{ state, revision }]);
     return Response.json([{
-      id: roomId, name: 'Campaign', revision, owner_hash: hash(gmKey), invite_hash: hash(guestKey), player_invites: [],
+      id: roomId, name: 'Campaign', revision, owner_hash: hash(gmKey), invite_hash: hash(guestKey),
+      player_invites: [{ id: sceneId, name: 'Player', hash: hash(playerKey) }],
     }]);
   });
   await import('../supabase/functions/tablewild-live/index.ts');
@@ -78,4 +80,25 @@ test('only the GM can update the link and guests can read it with a room key alo
   assert.equal(await read(), channel);
   assert.equal((await call('write', gmKey, { ...state, discordVoiceUrl: null })).status, 200);
   assert.equal(await read(), null);
+
+  const gmSession = '22222222-2222-4222-8222-222222222222';
+  const playerSession = '44444444-4444-4444-8444-444444444444';
+  const signal = (key, session, input) => handler(new Request(
+    `http://localhost/?action=call&room=${roomId}&session=${session}`, {
+      headers: { 'X-Tablewild-Key': key },
+      ...(input && { method: 'POST', body: JSON.stringify(input) }),
+    },
+  ));
+  assert.equal((await signal(guestKey, playerSession, { kind: 'join' })).status, 403);
+  assert.equal((await signal(gmKey, gmSession, { kind: 'join', video: false })).status, 200);
+  assert.equal((await signal(playerKey, playerSession, { kind: 'join', video: false })).status, 200);
+  assert.equal((await signal(gmKey, gmSession, { kind: 'heartbeat', video: true })).status, 200);
+  const description = { type: 'offer', sdp: 'v=0\r\n' };
+  assert.equal((await signal(gmKey, gmSession, { kind: 'description', to: playerSession, description })).status, 200);
+  const playerView = await (await signal(playerKey, playerSession)).json();
+  assert.deepEqual(playerView.participants.map(({ video }) => video), [true, false]);
+  assert.deepEqual(playerView.descriptions, [{ from: gmSession, description }]);
+  assert.equal((await signal(playerKey, gmSession)).status, 410);
+  assert.equal((await signal(gmKey, gmSession, { kind: 'leave' })).status, 200);
+  assert.deepEqual((await (await signal(playerKey, playerSession)).json()).descriptions, []);
 });

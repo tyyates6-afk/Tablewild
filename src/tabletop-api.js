@@ -24,6 +24,7 @@ export async function send(action) {
   const response = await fetch(local ? '/local-tabletop' : endpoint, {
     method: 'POST', headers, body: JSON.stringify(action),
     cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000),
+    keepalive: action.type === 'call-update' && action.kind === 'leave',
   });
   recordBackendRevision('Tabletop', response);
   const data = await response.json();

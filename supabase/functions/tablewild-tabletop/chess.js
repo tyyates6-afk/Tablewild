@@ -1,5 +1,5 @@
 import { Chess } from './chess-lib.js';
-import { seated, publicTurn, finish } from './seats.js';
+import { agreeDraw, seated, publicTurn, finish } from './seats.js';
 import { requireMove } from './validation.js';
 
 const position = fen => fen.split(' ').slice(0,4).join(' ');
@@ -16,6 +16,13 @@ function start(room) {
 
 function move(m,id,a) {
   requireMove(m.phase === 'play' && m.order.includes(id), 'Only the two players can move.');
+  if (['draw-offer', 'draw-accept', 'draw-decline'].includes(a.type)) {
+    if (agreeDraw(m, id, a)) {
+      m.reason = 'Draw by agreement';
+      finish(m, []);
+    }
+    return;
+  }
   if (a.type === 'resign') {
     m.reason = 'Resignation';
     return finish(m, m.order.filter(p => p !== id));
@@ -26,6 +33,7 @@ function move(m,id,a) {
     && (!v.promotion || a.promotion === v.promotion));
   requireMove(chosen, 'Choose a legal move.');
   const result = board.move(chosen);
+  if (m.drawOffer && m.drawOffer.by !== id) delete m.drawOffer;
   m.history.push(result.san);
   m.previous = [result.from,result.to];
   m.fen = board.fen();
@@ -47,7 +55,7 @@ function move(m,id,a) {
 
 function view(m,id) {
   const board = new Chess(m.fen);
-  return { ...publicTurn(m), reason: m.reason, winners: m.winners, history: m.history.slice(-10),
+  return { ...publicTurn(m), reason: m.reason, winners: m.winners, drawOffer: m.drawOffer, history: m.history.slice(-10),
     previous: m.previous, check: board.inCheck(),
     pieces: board.board().flat().filter(Boolean).map(p => [p.square,p.color+p.type]),
     moves: m.actor === id ? board.moves({verbose:true}).map(v => [v.from,v.to,v.promotion]) : [],

@@ -110,26 +110,37 @@ test('knocks a colored ball out of a corner gap and waits for both sides to thro
   assert.equal(m.stage, 'reply');
 });
 
-test('ties follow seven, three, five, seven and pause for explicit provisional opt-in', () => {
+test('ties follow seven, three, five, then repeat seven', () => {
   const { match: m } = room();
-  for (const amount of [7, 3, 5, 7]) {
+  for (const amount of [7, 3, 5, 7, 7, 7]) {
     assert.equal(m.amount, amount);
     tieRound(m);
     assert.equal(m.result.amount, amount);
   }
-  assert.equal(m.stage, 'extension');
+  assert.equal(m.stage, 'setup');
   assert.equal(m.phase, 'play');
   assert.equal(m.amount, 7);
-  assert.throws(() => action(m, 'right', 'extension'), /host/);
-  const newHost = { ...context, host: 'one' };
-  action(m, 'one', 'extension', {}, newHost);
-  assert.equal(m.amount, 9);
-  assert.equal(m.extension, true);
-  while (m.stage === 'setup') tieRound(m);
-  assert.equal(m.amount, 29);
-  assert.equal(m.stage, 'extension');
   assert.deepEqual(m.winners, []);
-  assert.throws(() => action(m, 'one', 'extension', {}, newHost), /capacity/);
+});
+
+test('a Carpetball handshake requires the opponent to accept the current offer', () => {
+  const { match: m } = room();
+  const draw = (id, type, offer) => carpetball.move(m, id, { type, offer, turn: m.turn }, 1000, context);
+  draw('left', 'draw-offer');
+  const offer = m.drawOffer.id;
+  assert.throws(() => draw('left', 'draw-accept', offer), /offer/);
+  assert.throws(() => draw('one', 'draw-accept', offer), /seated/);
+  draw('right', 'draw-decline', offer);
+  assert.equal(m.stage, 'setup');
+  draw('right', 'draw-offer');
+  assert.throws(() => draw('left', 'draw-accept', offer), /offer/);
+  draw('left', 'draw-accept', m.drawOffer.id);
+  assert.deepEqual(m.winners, []);
+  assert.equal(m.result.type, 'draw');
+  assert.equal(m.phase, 'finished');
+  action(m, 'left', 'next-match');
+  assert.equal(m.balls.length, 14);
+  assert.equal(m.drawOffer, undefined);
 });
 
 test('post-setup edits cannot move or remove a ball and forfeits must name one of your own', () => {
