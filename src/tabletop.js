@@ -185,9 +185,8 @@ async function request(action, poll = false) {
         if (focused) replacement.focus({ preventScroll: true });
       }
     }
-    if (showTable && $('center').getBoundingClientRect().top < 0) {
-      $('center').scrollIntoView({ block: 'start' });
-    }
+    const turnPanel = room.game === 'conquest' && room.match ? $('status') : $('center');
+    if (showTable && turnPanel.getBoundingClientRect().top < 0) turnPanel.scrollIntoView({ block: 'start' });
     fly?.();
     for (const event of room.match?.rolls ?? []) {
       if (event.id <= lastRoll) continue;
