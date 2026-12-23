@@ -5,6 +5,7 @@ import { bestHand, compare, settle } from '../supabase/functions/tablewild-table
 import { holdem } from '../supabase/functions/tablewild-tabletop/holdem.js';
 import { games } from '../supabase/functions/tablewild-tabletop/catalog.js';
 import { value } from '../supabase/functions/tablewild-tabletop/blackjack.js';
+import { wildlingColor } from '../supabase/functions/tablewild-tabletop/wildling-data.js';
 
 function table(game, n = 3) {
   const room = createRoom('p0', { game, name: 'Player 0' }, 0);
@@ -375,7 +376,8 @@ test('Market uses both authoritative dice, wraps and rejects stale or early deci
   act(r,'travel',{steps:1,dice:[6,6]});
   assert.equal(m.positions[a],2);
   const view=key=>viewRoom(r,key,102).match;
-  assert.deepEqual(view('p0').rolls,[{id:1,player:a,dice:[1,6]}]);
+  const seat = r.players.find(player => player.id === a);
+  assert.deepEqual(view('p0').rolls, [{ id: 1, player: a, dice: [1, 6], color: wildlingColor(seat), name: seat.name }]);
   assert.deepEqual(view('p1').rolls,view('p0').rolls);
   assert.ok(!('routes' in view('p1')));
   assert.throws(()=>updateRoom(r,'p0',{type:'travel',turn},103));

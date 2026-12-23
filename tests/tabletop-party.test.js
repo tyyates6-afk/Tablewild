@@ -123,38 +123,3 @@ test('Ink Sprint hides the word, validates drawing rights, rotates artists and s
   assert.equal(m.scores[b],6);
   assert.equal(m.phase,'finished');
 });
-
-test('Conquest enforces borders and troop limits and keeps playing at 22 and wins at 32',()=>{
-  const {m,play,ids:[a,b]}=setup('conquest',2);
-  assert.equal(m.lands.length,42);
-  assert.equal(atlas.length,6);
-  const rim = territories.findIndex(t=>t.name==='Pacific Rim');
-  assert.ok(connected(42,0,rim));
-  m.lands.forEach((l,i)=>{l.owner=i<21?a:b;l.troops=2;});
-  m.lands[0].troops=1;
-  assert.throws(()=>play(a,'reinforce',{to:rim}));
-  while(m.reserve) play(a,'reinforce',{to:6});
-  assert.throws(()=>play(a,'march',{from:0,to:rim}));
-  m.lands[0].troops=14;
-  assert.throws(()=>play(a,'march',{from:0,to:20}));
-  play(a,'march',{from:0,to:rim});
-  assert.equal(m.lands[0].troops,1);
-  assert.equal(m.lands[rim].owner,a);
-  assert.equal(m.scores[a],22);
-  assert.equal(m.phase,'play');
-  m.lands.filter((_,i)=>i!==rim).forEach((l,i)=>l.owner=i<31?a:b);
-  m.lands[rim].owner=b;
-  m.lands[0].troops=20;
-  play(a,'march',{from:0,to:rim});
-  assert.deepEqual(m.winners,[a]);
-});
-import { atlas, connected, territories } from '../supabase/functions/tablewild-tabletop/world-map.js';
-
-for (const n of [2,3,4,6,8]) test('Conquest round limit with '+n+' players',()=>{
-  const {m,play}=setup('conquest',n);
-  const best = Math.max(...Object.values(m.scores));
-  assert.equal(best,Math.ceil(42/n));
-  for(let i=0;i<10*n;i++) play(m.actor,'end');
-  assert.equal(m.round,10);
-  assert.deepEqual(m.winners,m.order.filter(id=>m.scores[id]===best));
-});

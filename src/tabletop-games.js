@@ -19,7 +19,9 @@ export function seatDetails({ match: m, game }, p, item, node) {
   if (game === 'conquest') {
     const n = m.order.indexOf(p.id)+1;
     item.classList.add('faction-'+n);
-    return item.append(node('b', '#' + n + ' · ' + p.score + ' lands'));
+    return item.append(node('b', '#' + n + ' · ' + p.score + ' lands'
+      + (m.setupReserves?.[p.id] && ['draft', 'setup'].includes(m.stage) ? ' · ' + m.setupReserves[p.id] + ' in reserve'
+        : !p.score && ['reinforce', 'attack', 'defend', 'capture', 'fortify'].includes(m.stage) ? ' · Out' : '')));
   }
   if (game === 'spoons') return item.append(node('b', !m.active.includes(p.id) ? 'Out' : m.grabbed.includes(p.id) ? 'Safe' : 'Playing'));
   if (game === 'eights') return item.append(node('b', m.counts[p.id] + ' left'));
@@ -127,7 +129,7 @@ export function renderGame(room, ui) {
   const { last } = room.match;
   if (room.game !== 'sketch') $('center').replaceChildren();
   renderers[room.game](room, { ...ui, pokerCards, button });
-  if (last) $('center').append(node('p', player(last.id).name + ' ' + last.text, 'last'));
+  if (last && room.game !== 'conquest') $('center').append(node('p', player(last.id).name + ' ' + last.text, 'last'));
   if (player(room.me).waiting && room.game !== 'sketch') {
     const out = player(room.me).out;
     $('center').append(node('p', out ? 'Out of chips · Watching'

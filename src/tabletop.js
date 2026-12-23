@@ -7,7 +7,7 @@ import { renderGame } from './tabletop-games.js';
 import { mountSeats } from './tabletop-seats.js';
 import { guestAppearance, mountWildlingEditor } from './wildling-editor.js';
 import { wildling } from './wildling.js';
-import { emotes } from '../supabase/functions/tablewild-tabletop/wildling-data.js';
+import { emotes, wildlingColor } from '../supabase/functions/tablewild-tabletop/wildling-data.js';
 
 const $ = id => document.getElementById(id);
 const game = id => games.find(g => g.id === id);
@@ -78,6 +78,7 @@ const playerLimit = spec => spec.id === 'chess' ? '2 players · Up to 6 spectato
 function describe() {
   const spec = game($('game').value);
   $('power').parentElement.hidden = spec.id !== 'eights';
+  $('conquest-format-label').hidden = spec.id !== 'conquest';
   $('rules').textContent = rulesFor(spec, $('power').checked);
   warning('warning', spec);
   $('limits').textContent = playerLimit(spec) + (spec.id === 'chess' ? '' : ' · ' + spec.format);
@@ -95,6 +96,7 @@ $('lobby').onsubmit = event => {
   event.preventDefault();
   request({
     name: $('name').value, game: $('game').value, powerups: $('power').checked,
+    conquestMode: $('conquest-format').value,
     type: joining ? 'join' : 'create', code: $('code').value.toUpperCase().replace(/[\s-]/g, ''),
   });
 };
@@ -152,6 +154,7 @@ async function request(action, poll = false) {
     if (!room || room.game !== data.game || room.powerups !== data.powerups) {
       closeBook?.();
       closeBook = mountRulebook({ gameId: data.game, anchor: $('title').parentElement, powerups: data.powerups });
+      if (['conquest', 'market'].includes(data.game)) dice.warm();
     }
     if (fresh) dice.hide();
     // A seated observer can receive the start and first throw in one poll.
@@ -162,6 +165,7 @@ async function request(action, poll = false) {
     $('table-stage').classList.toggle('holding-private', !!room.match?.hand?.length
       && ['blanks', 'eights', 'holdem', 'lier', 'spoons', 'blackjack'].includes(room.game));
     if (room.match && ['sketch','spoons'].includes(room.game)) delay = room.game === 'sketch' ? 850 : 600;
+    if (room.match?.phase === 'play' && room.game === 'conquest') delay = 1000;
     if (changed) {
       // Keep a bid in progress when another bidder submits.
       const price = !newTurn && $('answers').querySelector('input');
@@ -187,11 +191,22 @@ async function request(action, poll = false) {
     fly?.();
     for (const event of room.match?.rolls ?? []) {
       if (event.id <= lastRoll) continue;
-      const [a,b] = event.dice;
-      dice.play({
-        dice: event.dice.map(value => ({ sides: 6, value })),
-        total: room.game === 'market' ? a + ' + ' + b + ' = ' + (a+b) : a + ' vs ' + b,
-      }, player(event.player)?.name);
+      if (event.attack) {
+        for (const [role, side] of [['Attack', event.attack], ['Defense', event.defense]]) {
+          dice.play({
+            dice: side.dice.map(value => ({ sides: 6, value })),
+            color: side.color, total: side.dice.join(', '),
+          }, role + ' · ' + side.name);
+        }
+      } else {
+        const seat = player(event.player);
+        const [a,b] = event.dice;
+        dice.play({
+          dice: event.dice.map(value => ({ sides: 6, value })),
+          color: event.color ?? (seat && wildlingColor(seat)),
+          total: room.game === 'market' ? a + ' + ' + b + ' = ' + (a+b) : a + ' vs ' + b,
+        }, event.name ?? seat?.name);
+      }
     }
     if ($('notice').textContent.startsWith('Reconnecting')) notice();
   } catch (error) {
@@ -223,7 +238,9 @@ function render() {
   warning('room-warning', match ? {} : spec);
   $('room').dataset.game = room.game;
   const unit = ['holdem','blackjack'].includes(room.game) ? 'Hand ' : room.game === 'lier' ? 'Turn ' : 'Round ';
-  const format = room.powerups ? match && !match.colorDeck ? 'Power-ups on' : 'Color Clash' : spec.format;
+  const format = room.game === 'conquest'
+    ? ((match?.mode ?? room.conquestMode) === 'quick' ? 'Quick Conquest' : 'Classic Conquest')
+    : room.powerups ? match && !match.colorDeck ? 'Power-ups on' : 'Color Clash' : spec.format;
   $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + format;
   $('room-code').textContent = room.code;
   $('start').hidden = !waiting || me !== host;
@@ -234,6 +251,13 @@ function render() {
   $('submit').hidden = true;
   $('cards').replaceChildren();
   $('answers').replaceChildren();
+  const isConquest = room.game === 'conquest' && Boolean(match);
+  $('answers').classList.toggle('conquest-controls', isConquest);
+  if (isConquest && $('center').previousElementSibling !== $('answers')) {
+    $('center').before($('status'), $('answers'));
+  } else if (!isConquest && $('center').nextElementSibling !== $('status')) {
+    $('center').after($('status'), $('answers'));
+  }
   if (!match) {
     $('center').replaceChildren(node('div', '✦', 'stack'), node('h2', 'Invite your friends'), node('p', rulesFor(spec, room.powerups)));
     $('status').textContent = missing > 0 ? 'Waiting for ' + missing + ' more ' + (missing === 1 ? 'player' : 'players')
@@ -318,6 +342,7 @@ $('copy').onclick = async () => {
 $('manage').onclick = () => {
   $('change').value = room.game;
   $('change-power').checked = room.powerups;
+  $('change-conquest-format').value = room.conquestMode ?? 'classic';
   $('change').onchange();
   $('seats').replaceChildren(...room.players.filter(p => p.id !== room.me).map(p => {
     const row = node('div', p.name);
@@ -337,17 +362,21 @@ $('close').onclick = () => $('settings').close();
 $('change').onchange = () => {
   const spec = game($('change').value);
   $('change-power').parentElement.hidden = spec.id !== 'eights';
+  $('change-conquest-format-label').hidden = spec.id !== 'conquest';
   warning('change-warning',spec);
   $('change-info').textContent = playerLimit(spec) + ' · ' + rulesFor(spec, $('change-power').checked);
-  const applying = spec.id === 'eights' && $('change-power').checked !== room.powerups;
+  const applying = (spec.id === 'eights' && $('change-power').checked !== room.powerups)
+    || (spec.id === 'conquest' && $('change-conquest-format').value !== (room.conquestMode ?? 'classic'));
   $('switch').textContent = room.game !== spec.id ? 'Change game' : applying ? 'Apply rules' : 'Return to lobby';
   $('switch').disabled = room.game === spec.id && !room.match && !applying;
 };
 $('change-power').onchange = () => $('change').onchange();
+$('change-conquest-format').onchange = () => $('change').onchange();
 $('switch').onclick = () => {
   if (!room.match || confirm('End this game and clear scores for everyone?')) {
     $('settings').close();
-    request({ type: 'switch', game: $('change').value, powerups: $('change-power').checked });
+    request({ type: 'switch', game: $('change').value, powerups: $('change-power').checked,
+      conquestMode: $('change-conquest-format').value });
   }
 };
 

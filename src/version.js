@@ -28,7 +28,7 @@ async function showRelease() {
   if (version) {
     const revision = /^[a-f0-9]{7,40}$/i.test(build.frontendRevision ?? '') ? build.frontendRevision.slice(0, 7) : '';
     const releaseLabel = `v${version[1]}${version[2] ? ' Beta' : ''}`;
-    const buildLabel = revision ? ` · ${build.local ? 'Local' : 'Web'} ${revision}` : '';
+    const buildLabel = revision ? ` · ${build.local ? 'Local' : 'Web'} ${revision}${build.local && build.dirty ? ' (modified)' : ''}` : '';
     for (const label of document.querySelectorAll('[data-release-version]')) {
       label.textContent = releaseLabel + buildLabel;
     }

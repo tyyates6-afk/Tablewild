@@ -2,7 +2,14 @@
 
 The early releases below are reconstructed from Git history. The versioning baseline was **v1.1.11 Beta** at `3f9fd70`. Published test and fix checkpoints count as patch releases. Substantial feature milestones advance the minor version and reset the patch to zero, as with the completed dice set in v1.2.0. The current version lives in `package.json`.
 
-## v1.2.0 Beta — next release
+## v1.3.0 Beta — next release
+
+- Choose a quick-roll quantity up to 100. Each click creates a separate roll, and dice from one click share a result.
+- Render dice directly on the overhead WebGL overlay, with scattered landings and a smooth transition from pending previews to confirmed faces. Tabletop rolls use the originating Wildling’s color.
+- Draft territories and place starting troops before playing Classic or Quick Conquest. Separate reinforcement, attack, occupation and fortification. Both sides choose their dice, and every seat sees the same faces, casualties and captures.
+- Show when a local build includes changes to the checked-out commit.
+
+## v1.2.0 Beta
 
 - Completed the engraved 3D dice set with d6, d8, d10, d12, d20, and matching tens and ones dice for percentile rolls. Each die lands in its authoritative result pose under the overhead camera and supports player colors and procedural fallback.
 

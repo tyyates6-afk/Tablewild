@@ -1,4 +1,4 @@
-import { diceModelNames, loadDiceModel } from './dice-model.js';
+import { createDiceRenderer, diceModelNames, loadDiceModel } from './dice-model.js';
 import { confineDie, resolveDiceContacts } from './dice-collisions.js';
 
 const defaultColor = '#bfa5ff';
@@ -141,12 +141,12 @@ function rotation(angles) {
   };
 }
 
-function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled, model }) {
+function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled, model, ratio, reveal }) {
   const transform = rotation;
   ctx.globalAlpha = die.kept === false && settled ? 0.48 : 1;
-  if (model?.(ctx, die.label, transform, color, x, y, radius, height)) {
+  if (model?.(ctx, die.label, transform, color, x, y, radius, height, ratio, reveal)) {
     ctx.globalAlpha = 1;
-    return die.asset === 'd4' && die.label !== null;
+    return;
   }
   ctx.beginPath();
   ctx.ellipse(x + 4, y + radius * 0.72, radius * (0.86 - height / 450), radius * 0.3, 0, 0, Math.PI * 2);
@@ -239,9 +239,13 @@ export function landingCenter(path, width, height, radius, columns, rows) {
 
 export function setupDiceTray(element, board = document.querySelector('.board-shell')) {
   const canvas = element.querySelector('canvas');
+  const surface = element.ownerDocument.createElement('canvas');
+  surface.className = 'dice-model-surface';
+  surface.setAttribute('aria-hidden', 'true');
+  canvas.after(surface);
   const output = element.querySelector('output');
   const active = new Set();
-  let context, width, height, ratio, request, cleanup, lastFrame;
+  let context, renderer, width, height, ratio, request, cleanup, lastFrame;
   const models = new Map();
   const loading = new Map();
   let warmScheduled = false;
@@ -273,10 +277,9 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     width = nextWidth;
     height = nextHeight;
     ratio = nextRatio;
-    canvas.width = Math.round(width * ratio);
-    canvas.height = Math.round(height * ratio);
+    canvas.width = surface.width = Math.round(width * ratio);
+    canvas.height = surface.height = Math.round(height * ratio);
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    for (const animation of active) animation.sprite = null;
   }
 
   function positionCaption() {
@@ -293,12 +296,11 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
   function prepareModel(asset) {
     if (!asset) return Promise.resolve();
     if (!loading.has(asset)) {
-      loading.set(asset, loadDiceModel(asset).then(loaded => {
-        if (!loaded) return;
-        models.set(asset, loaded);
-        for (const animation of active) {
-          if (animation.assets.has(asset)) animation.sprite = null;
-        }
+      if (renderer === undefined) renderer = createDiceRenderer(surface);
+      if (!renderer) return Promise.resolve();
+      loading.set(asset, loadDiceModel(asset).then(geometry => {
+        const loaded = geometry && renderer.prepare(geometry);
+        if (loaded) models.set(asset, loaded);
         scheduleFrame();
       }));
     }
@@ -328,15 +330,15 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     animation.omitted = omitted;
     animation.total = roll.total;
     animation.color = /^#[\da-f]{6}$/i.test(roll.color) ? roll.color : defaultColor;
-    animation.assets = new Set(result.map(die => die.asset).filter(Boolean));
     animation.columns = Math.min(result.length, animation.compact ? 4 : 6);
     animation.rows = Math.ceil(result.length / animation.columns);
     animation.poses = result.map((die, i) => {
       if (oldDice[i]) die.spinSpeed = oldDice[i].spinSpeed;
-      return animation.poses?.[i] ?? { offsetX: 0, offsetY: 0, kickX: 0, kickY: 0,
+      const scatter = Math.random() - .5;
+      return animation.poses?.[i] ?? { scatter, offsetX: 0, offsetY: 0, kickX: 0, kickY: 0,
         tumbleX: 0, tumbleY: 0, rockX: 0, rockY: 0 };
     });
-    for (const asset of animation.assets) prepareModel(asset);
+    for (const asset of new Set(result.map(die => die.asset))) prepareModel(asset);
     return result.length > 0;
   }
 
@@ -345,7 +347,8 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     context ??= canvas.getContext('2d');
     if (!context) return;
     const compact = (width || window.innerWidth) < 430;
-    const animation = { compact, name, pending };
+    const pairTilt = (.38 + Math.random() * .2) * (Math.random() < .5 ? -1 : 1);
+    const animation = { compact, name, pending, previewed: pending, pairTilt };
     if (!setDice(animation, roll)) return;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     animation.duration = reduced || document.hidden ? 0 : 1310;
@@ -380,7 +383,6 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       animation.started = now - elapsed;
       animation.caption?.remove();
       animation.caption = undefined;
-      animation.sprite = null;
       if (!setDice(animation, roll)) cancel();
       else scheduleFrame();
       return true;
@@ -400,8 +402,10 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       const row = Math.floor(i / columns);
       const column = i % columns;
       const inRow = Math.min(columns, result.length - row * columns);
-      const targetX = landingX + (column - (inRow - 1) / 2) * radius * 2.44;
-      const targetY = landingY + (row - (rows - 1) / 2) * radius * 2.32 + Math.sin(i*4)*radius*.18;
+      const pose = animation.poses[i];
+      const scatterY = result.length === 2 ? (i ? 1 : -1) * animation.pairTilt : pose.scatter * 1.5;
+      const targetX = landingX + (column - (inRow - 1) / 2) * radius * 2.44 + pose.scatter * radius * .58;
+      const targetY = landingY + (row - (rows - 1) / 2) * radius * 2.32 + scatterY * radius;
       const progress = 1 - remaining * (1 + .14 * (i % 5) * time);
       const spread = ((i % 5) - 2) * .045;
       const [startX, startY] = path.launch;
@@ -410,13 +414,14 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       const pad = radius * 1.14;
       const x = rebound(launchX, targetX, pad, width-pad, path.tiles[0], progress);
       const y = rebound(launchY, targetY, pad, height-pad, path.tiles[1], progress);
-      const pose = animation.poses[i];
       const oldX = pose.x ?? x, oldY = pose.y ?? y;
       if (!fixed && step) {
-        pose.offsetX = (pose.offsetX + pose.kickX * step) * damping;
-        pose.offsetY = (pose.offsetY + pose.kickY * step) * damping;
-        pose.kickX *= damping;
-        pose.kickY *= damping;
+        const returnToPath = Math.exp(-step * Math.max(0, .82 - time) / 52);
+        pose.offsetX = (pose.offsetX + pose.kickX * step) * returnToPath;
+        pose.offsetY = (pose.offsetY + pose.kickY * step) * returnToPath;
+        const brake = time > .85 ? Math.exp(-step / 38) : damping;
+        pose.kickX *= brake;
+        pose.kickY *= brake;
         pose.rockX = (pose.rockX + pose.tumbleX * step) * damping;
         pose.rockY = (pose.rockY + pose.tumbleY * step) * damping;
         pose.tumbleX *= damping;
@@ -446,46 +451,26 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     const t = (time * 16 - hop * (8 - hop)) / span;
     const d4Lift = 4 * t * (1 - t) * (span / 7) ** 2;
     const d4Rock = Math.sin(time * Math.PI * 9) * (1 - time) * .3;
-    let tipVisible = false;
+    const progress = animation.previewed ? Math.max(0, (time - pendingLimit) / (1 - pendingLimit)) : 1;
+    const reveal = progress * progress * (3 - 2 * progress);
     result.forEach((die, index) => {
       const pose = poses[index];
       const model = models.get(die.asset);
       const custom = Boolean(model);
-      const rest = custom ? [d4Rock, 0, 0] : [.19, -.24, (index % 3 - 1) * .12];
+      const rest = custom ? [d4Rock, (die.asset === 'd4' ? .45 : .22) * pose.scatter, 0]
+        : [.19, -.24, pose.scatter * .6];
       const angles = rest.map((angle, axis) => angle + path.spin[axis] * die.spinSpeed * remaining);
       angles[0] += Math.max(-2, Math.min(2, pose.rockX)) * rockFade;
       angles[1] += Math.max(-2, Math.min(2, pose.rockY)) * rockFade;
       const height = Math.max(0, Math.min(pose.y - pose.minY, radius * (custom ? d4Lift : ordinaryLift)));
-      if (drawDie(ctx, die, { x: pose.x, y: pose.y, radius, height,
-        rotation: rotation(angles), color, settled, model })) tipVisible = true;
+      drawDie(ctx, die, { x: pose.x, y: pose.y, radius, height,
+        rotation: rotation(angles), color, settled, model, ratio, reveal });
     });
-    return tipVisible;
-  }
-
-  function paintSettled(animation) {
-    if (!animation.sprite) {
-      // Cache the resting dice so they need no WebGL work during other throws.
-      const { poses, radius } = animation;
-      const left = Math.max(0, Math.floor(Math.min(...poses.map(pose => pose.x)) - radius * 1.25));
-      const top = Math.max(0, Math.floor(Math.min(...poses.map(pose => pose.y)) - radius * 1.25));
-      const right = Math.min(width, Math.ceil(Math.max(...poses.map(pose => pose.x)) + radius * 1.25));
-      const bottom = Math.min(height, Math.ceil(Math.max(...poses.map(pose => pose.y)) + radius * 1.25));
-      const layer = element.ownerDocument.createElement('canvas');
-      layer.width = Math.max(1, Math.ceil((right - left) * ratio));
-      layer.height = Math.max(1, Math.ceil((bottom - top) * ratio));
-      const ctx = layer.getContext('2d');
-      if (!ctx) return paintRoll(context, animation, true);
-      ctx.setTransform(ratio, 0, 0, ratio, -left * ratio, -top * ratio);
-      const tipVisible = paintRoll(ctx, animation, true);
-      animation.sprite = { layer, left, top, tipVisible };
-    }
-    const { layer, left, top, tipVisible } = animation.sprite;
-    context.drawImage(layer, left, top, layer.width / ratio, layer.height / ratio);
-    return tipVisible;
   }
 
   function frame(now) {
     request = undefined;
+    const resized = layoutDirty;
     if (layoutDirty) {
       fitCanvas();
       layoutDirty = false;
@@ -495,6 +480,7 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       captionDirty = false;
     }
     context.clearRect(0, 0, width, height);
+    renderer?.begin();
     for (const animation of active) {
       if (now >= animation.expiresAt) {
         animation.caption?.remove();
@@ -522,7 +508,7 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       const dice = [];
       for (const animation of active) {
         if (sample < animation.started && i < steps) continue;
-        if (!animation.sprite) positionRoll(animation, sample, step);
+        if (animation.expiresAt === undefined || resized) positionRoll(animation, sample, step);
         dice.push(...animation.poses);
       }
       resolveDiceContacts(dice, sample);
@@ -550,14 +536,14 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
         continue;
       }
 
-      const tipVisible = paintSettled(animation);
+      paintRoll(context, animation, true);
       if (!animation.caption) {
         for (const pose of animation.poses) pose.fixed = true;
         animation.expiresAt = now + 1450;
         animation.caption = element.ownerDocument.createElement('span');
         output.append(animation.caption);
       }
-      const label = [name, String(total), tipVisible ? 'd4 · read the center' : '',
+      const label = [name, String(total),
         omitted ? '+' + omitted + ' more ' + (omitted === 1 ? 'die' : 'dice') : ''].filter(Boolean).join(' · ');
       if (animation.caption.textContent !== label) animation.caption.textContent = label;
       nextCleanup = Math.min(nextCleanup, animation.expiresAt);

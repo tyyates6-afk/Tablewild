@@ -1,5 +1,7 @@
 import { atlas, connected, crossings, territories } from '../supabase/functions/tablewild-tabletop/world-map.js';
 
+import { continentBonuses, NEUTRAL, ownedRoute } from '../supabase/functions/tablewild-tabletop/conquest-rules.js';
+
 const pieces = { k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟' };
 const names = { k:'king',q:'queen',r:'rook',b:'bishop',n:'knight',p:'pawn' };
 function result(m, player) {
@@ -288,68 +290,185 @@ function atlasCamera(viewport, map, selection, node, button) {
   return () => { previousWidth = null; draw(); };
 }
 
-export function conquest({ match:m, me, selection }, { $, node, request, player, button }) {
+export function conquest({ match: m, me, selection }, { $, node, request, player, button }) {
   const world = m.lands.length === territories.length;
-  const map = node('div','',world ? 'conquest-atlas' : 'province-map');
-  const status = $('status');
-  const index = id => m.order.indexOf(id)+1;
-  const adjacent = (a,b) => connected(m.lands.length,a,b);
-  const viewport = node('div','','board-viewport');
-  const tokens = world ? node('div','','atlas-pieces') : map;
-  let refreshCamera;
+  const map = node('div', '', world ? 'conquest-atlas' : 'province-map');
+  const viewport = node('div', '', 'board-viewport');
+  const tokens = world ? node('div', '', 'atlas-pieces') : map;
+  const controls = $('answers');
+  const mine = m.phase === 'play' && m.actor === me;
+  const stage = m.stage;
+  const actor = player(m.actor)?.name;
+  const names = { draft: 'Territory draft', setup: 'Starting placement', reinforce: 'Reinforcement',
+    attack: 'Attack', defend: 'Defense', capture: 'Occupation', fortify: 'Fortification' };
+  const ownerName = id => id === NEUTRAL ? 'Neutral garrison' : player(id)?.name ?? 'Unclaimed';
+  const movesFrom = new Set(['attack', 'fortify']);
   let from = null;
+  let to = null;
+
+  function destination(i) {
+    if (from === null || i === from) return false;
+    return stage === 'attack' ? m.lands[i].owner !== me && connected(m.lands.length, from, i)
+      : stage === 'fortify' && ownedRoute(m.lands, me, from, i);
+  }
+
   function pick(i) {
-    if (m.reserve) return request({type:'reinforce',to:i});
-    if (from != null && adjacent(from,i)) return request({type:'march',from,to:i});
-    from = from === i ? null : i;
+    if (stage === 'draft') return request({ type: 'draft', to: i });
+    if (movesFrom.has(stage)) {
+      if (destination(i)) to = i;
+      else {
+        from = from === i ? null : i;
+        to = null;
+      }
+    } else to = i;
     paint();
   }
-  function paint() {
-    tokens.replaceChildren();
-    m.lands.forEach(({owner,troops},i) => {
-      const reach = from != null && adjacent(from,i);
-      const cell = button(node,'',() => pick(i));
-      cell.className = 'province faction-'+index(owner);
-      cell.classList.toggle('selected',i === from);
-      cell.classList.toggle('legal',reach);
-      cell.disabled = me !== m.actor || (!reach && (owner !== me || (!m.reserve && troops < 2)));
-      if (world) {
-        const { x,y } = territories[i];
-        cell.style.left = x/10+'%';
-        cell.style.top = y/5.1+'%';
-      }
-      const fortified = m.lands[i].terrain === 'keep';
-      cell.append(node('span',(world && fortified ? '◆ ' : '')+m.lands[i].name),
-        node('small',(world ? '⚑ ' : '#')+index(owner)),node('b',troops));
-      const label = player(owner).name+', '+troops+' troops at '+m.lands[i].name;
-      cell.setAttribute('aria-label',label);
-      cell.title = label + (fortified ? ' · Fortified (+1 defense)' : '');
-      tokens.append(cell);
-    });
-    refreshCamera?.();
-    status.textContent = m.winners ? result(m,player) : m.actor !== me ? player(m.actor).name+' is moving'
-      : m.reserve ? 'Reinforce your realms · '+m.reserve+' left'
-      : (from == null ? 'Choose a realm with at least two troops' : m.lands[from].name+' · Choose a highlighted neighbor')+' · '+m.moves+' moves';
-  }
-  if (world) {
-    map.append(worldArtwork(i=>tokens.children[i].click()), tokens);
-    viewport.tabIndex = 0;
-    viewport.setAttribute('aria-label','Conquest world map');
-    viewport.append(map);
-    const legend = node('div','','atlas-legend');
-    for (const {name,color} of atlas) {
-      const item = node('span',name);
-      item.style.setProperty('--continent',color);
-      legend.append(item);
+
+  const cells = m.lands.map(({ owner, troops, name }, i) => {
+    const cell = button(node, '', () => pick(i));
+    const faction = m.order.indexOf(owner) + 1;
+    cell.className = 'province faction-' + faction;
+    if (world) {
+      cell.style.left = territories[i].x / 10 + '%';
+      cell.style.top = territories[i].y / 5.1 + '%';
     }
-    $('center').append(viewport,legend);
-    refreshCamera = atlasCamera(viewport,map,selection,node,button);
+    cell.append(node('span', name), node('small', faction ? '⚑ ' + faction : owner === NEUTRAL ? 'N' : '–'),
+      node('b', troops));
+    cell.title = ownerName(owner) + ', ' + troops + ' troops at ' + name;
+    cell.setAttribute('aria-label', cell.title);
+    return cell;
+  });
+  tokens.append(...cells);
+  if (world) {
+    map.append(worldArtwork(i => cells[i].click()), tokens);
+    viewport.tabIndex = 0;
+    viewport.setAttribute('aria-label', 'Conquest world map');
+    viewport.append(map);
+    const legend = node('div', '', 'atlas-legend');
+    atlas.forEach(({ name, color }, i) => {
+      const item = node('span', name + ' +' + continentBonuses[i]);
+      item.style.setProperty('--continent', color);
+      legend.append(item);
+    });
+    $('center').append(viewport, legend);
+    atlasCamera(viewport, map, selection, node, button);
   } else {
-    map.style.backgroundImage = 'url("'+terrainMap(m.lands)+'")';
+    map.style.backgroundImage = 'url("' + terrainMap(m.lands) + '")';
     $('center').append(map);
   }
-  $('center').append(node('p', (world ? 'Zoom in for names. Dashed lines mark crossings. ◆ adds 1 defense. ' : 'Keeps add 1 defense. ')
-    + 'All but one troop march. Defenders win ties.'));
-  if (m.actor === me) $('answers').append(button(node,'End turn',()=>request({type:'end'})));
+
+  const battle = m.battle;
+  const latest = m.rolls.at(-1);
+  if (latest?.attack) {
+    const report = node('section', '', 'conquest-report');
+    report.setAttribute('aria-label', 'Last battle');
+    report.append(node('strong', m.lands[latest.from].name + ' → ' + m.lands[latest.to].name));
+    for (const [role, side, losses] of [
+      ['Attacker', latest.attack, latest.losses.attacker], ['Defender', latest.defense, latest.losses.defender],
+    ]) {
+      const row = node('div', '', 'conquest-battle-side');
+      row.append(node('span', role + ' · ' + (side.name ?? ownerName(side.player))));
+      const dice = node('span', '', 'conquest-battle-dice');
+      dice.setAttribute('aria-label', 'Dice ' + side.dice.join(', '));
+      for (const value of [...side.dice].sort((a, b) => b - a)) {
+        const die = node('b', value);
+        die.style.setProperty('--battle-die', side.color ?? '#9da5b1');
+        dice.append(die);
+      }
+      row.append(dice, node('span', losses ? '−' + losses + (losses === 1 ? ' troop' : ' troops') : 'No losses'));
+      report.append(row);
+    }
+    report.append(node('p', latest.occupied ? latest.attack.name + ' took ' + m.lands[latest.to].name
+      + ' and moved in ' + latest.occupied + (latest.occupied === 1 ? ' troop.' : ' troops.')
+      : latest.captured ? 'Garrison defeated. The attacker must move troops in.' : 'The defender holds the territory.'));
+    $('center').append(report);
+  }
+  if (m.last?.troops) {
+    const { player: id, from: source, to: target, troops } = m.last;
+    $('center').append(node('p', ownerName(id) + ' fortified ' + m.lands[target].name + ' with ' + troops
+      + (troops === 1 ? ' troop' : ' troops') + ' from ' + m.lands[source].name + '.', 'last'));
+  }
+
+  function amountControl(label, title, min, max, initial, action) {
+    const form = node('form', '', 'conquest-amount');
+    const field = node('label', label);
+    const input = node('input', '');
+    input.type = 'number';
+    input.inputMode = 'numeric';
+    input.min = min;
+    input.max = max;
+    input.step = 1;
+    input.value = initial;
+    input.required = true;
+    field.append(input);
+    const submit = node('button', title, 'primary');
+    submit.type = 'submit';
+    form.append(field, submit);
+    form.onsubmit = event => {
+      event.preventDefault();
+      request({ ...action, amount: input.valueAsNumber });
+    };
+    controls.append(form);
+  }
+
+  function paint() {
+    for (const [i, cell] of cells.entries()) {
+      const { owner, troops } = m.lands[i];
+      const isDestination = destination(i);
+      const source = movesFrom.has(stage) && owner === me && troops > 1;
+      const place = (stage === 'setup' || stage === 'reinforce') && owner === me;
+      cell.disabled = !mine || !(source || isDestination || place || (stage === 'draft' && owner === null));
+      const selected = [from, to, battle?.from, battle?.to].includes(i);
+      cell.classList.toggle('selected', selected);
+      cell.classList.toggle('legal', mine && isDestination);
+      cell.setAttribute('aria-pressed', String(selected));
+    }
+    controls.replaceChildren();
+    const title = names[stage];
+    if (m.winners) {
+      $('status').textContent = result(m, player);
+      return;
+    }
+    $('status').textContent = title + ' · ' + (mine ? 'Your turn' : actor + ' to act');
+    const instructions = {
+      draft: (mine ? 'Select an unclaimed territory to place your first troop. ' : '') + m.drafted + '/' + m.draftLimit + ' picks made.',
+      setup: (mine ? 'Choose your territory and place up to ' + m.placement + ' this turn. ' : '')
+        + m.setupReserves?.[m.actor] + ' starting troops in reserve.',
+      reinforce: m.reserve + ' troops in reserve. ' + m.income?.base + ' for territories'
+        + (m.income?.continents ?? []).map(({ index, bonus }) => ' + ' + bonus + ' for ' + atlas[index].name).join('')
+        + '. Place them all on owned territories to start attacking.',
+      attack: mine ? 'Choose a source with at least two troops and a neighboring enemy. Borders and dashed crossings count as neighbors.'
+        : 'The attacker may choose a neighboring enemy or move on to fortification.',
+      defend: battle ? ownerName(battle.attacker) + ' attacks ' + m.lands[battle.to].name + ' from ' + m.lands[battle.from].name
+        + ' with ' + battle.count + (battle.count === 1 ? ' die. ' : ' dice. ')
+        + (battle.defender === NEUTRAL ? actor + ' rolls for the neutral garrison.' : 'The defender chooses how many dice to roll.') : '',
+      capture: battle ? 'Move at least ' + battle.count + ' troops into ' + m.lands[battle.to].name + ' and leave at least one behind.' : '',
+      fortify: 'Move troops between two territories linked by your own land or crossings, or skip to end the turn.',
+    };
+    controls.append(node('p', instructions[stage]));
+    if (!mine) return;
+    if ((stage === 'setup' || stage === 'reinforce') && to !== null) {
+      const max = stage === 'setup' ? m.placement : m.reserve;
+      amountControl('Troops', 'Place in ' + m.lands[to].name, 1, max, max, { type: 'reinforce', to });
+    } else if (stage === 'attack') {
+      if (to !== null) {
+        const max = Math.min(3, m.lands[from].troops - 1);
+        amountControl('Attack dice', 'Attack ' + m.lands[to].name, 1, max, max, { type: 'attack', from, to });
+      }
+      controls.append(button(node, 'End attacks · Fortify', () => request({ type: 'fortify-phase' })));
+    } else if (stage === 'defend') {
+      const max = Math.min(2, m.lands[battle.to].troops);
+      amountControl('Defense dice', 'Roll battle dice', 1, max, max, { type: 'defend' });
+    } else if (stage === 'capture') {
+      amountControl('Troops', 'Occupy ' + m.lands[battle.to].name, battle.count, m.lands[battle.from].troops - 1,
+        battle.count, { type: 'capture' });
+    } else if (stage === 'fortify') {
+      if (to !== null) {
+        amountControl('Troops', 'Fortify ' + m.lands[to].name + ' and end turn', 1, m.lands[from].troops - 1,
+          1, { type: 'fortify', from, to });
+      }
+      controls.append(button(node, 'Skip fortification · End turn', () => request({ type: 'end' })));
+    }
+  }
   paint();
 }

@@ -11,6 +11,7 @@ import { sketch } from './sketch.js';
 import { conquest } from './conquest.js';
 import { chess } from './chess.js';
 import { requireMove } from './validation.js';
+import { wildlingColor } from './wildling-data.js';
 
 const engines = { blanks, holdem, blackjack, lier, market, mafia, fleet, spoons, eights, sketch, conquest, chess };
 
@@ -30,13 +31,22 @@ export function nextRound({ match, players, game }, now) {
   engines[game].next(match, players, now);
 }
 
-export function move({ match, game }, id, action, now) {
+export function move({ match, game, players }, id, action, now) {
   requireMove(match && action.turn === match.turn, 'That round has ended.');
   const engine = engines[game];
   if (!engine.simultaneous) {
     requireMove(match.phase === 'play' && match.actor === id, 'Wait for your turn.');
   }
+  const previousRoll = match.rolls?.at(-1);
   engine.move(match, id, action, now);
+  const roll = match.rolls?.at(-1);
+  if (roll && roll !== previousRoll) {
+    for (const side of roll.attack ? [roll.attack, roll.defense] : [roll]) {
+      const seat = players.find(player => player.id === side.player);
+      side.color = seat ? wildlingColor(seat) : '#9da5b1';
+      side.name = seat?.name ?? 'Neutral garrison';
+    }
+  }
   // Concurrent submissions share one round token. Sequential moves consume their token.
   if (!engine.simultaneous) match.turn = crypto.randomUUID();
 }

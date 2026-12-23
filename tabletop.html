@@ -44,6 +44,9 @@
         <div id="game-fields">
           <label>Game<select id="game"></select></label>
           <label class="power" hidden><input type="checkbox" role="switch" id="power">Color Clash</label>
+          <label id="conquest-format-label" hidden>Conquest format
+            <select id="conquest-format"><option value="classic">Classic Conquest</option><option value="quick">Quick Conquest</option></select>
+          </label>
           <p id="rules"></p>
           <p id="warning" class="timing" hidden></p>
           <small id="limits"></small>
@@ -105,6 +108,9 @@
     <div class="room-bar"><h2>Manage table</h2><button id="close">Close</button></div>
     <label>Game<select id="change"></select></label>
     <label class="power" hidden><input type="checkbox" role="switch" id="change-power">Color Clash</label>
+    <label id="change-conquest-format-label" hidden>Conquest format
+      <select id="change-conquest-format"><option value="classic">Classic Conquest</option><option value="quick">Quick Conquest</option></select>
+    </label>
     <p id="change-info"></p>
     <p id="change-warning" class="timing" hidden></p>
     <p>Changing games clears hands and scores. Everyone stays in the room.</p>

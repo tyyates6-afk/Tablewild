@@ -1,4 +1,4 @@
-const DICE_LIMIT = 100;
+export const DICE_LIMIT = 100;
 const SIDE_LIMIT = 1000;
 const MODIFIER_LIMIT = 100000;
 const EXPRESSION_LIMIT = 140;

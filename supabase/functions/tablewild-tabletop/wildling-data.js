@@ -38,6 +38,10 @@ export function seatWildling(id) {
   return normalizeWildling(presets[seed % presets.length]);
 }
 
+export function wildlingColor(player) {
+  return cosmetics.body.options[player.appearance?.body] ?? cosmetics.body.options[seatWildling(player.id).body];
+}
+
 export const emotes = {
   wave:'Wave', laugh:'Laugh', clap:'Clap', facepalm:'Facepalm', celebrate:'Celebrate', slam:'Table slam',
 };
@@ -46,8 +50,8 @@ const cardGames = new Set(['blackjack', 'holdem', 'eights', 'lier', 'spoons']);
 export function publicGesture(game, action) {
   // Private or anonymous actions must never identify the actor through an animation.
   if (cardGames.has(game) && ['hit','stand','double','split','call','fold','raise','play','claim-rank','draw'].includes(action)) return 'card';
-  if (game === 'conquest' && action === 'march') return 'dice';
+  if (game === 'conquest' && action === 'defend') return 'dice';
   if ((game === 'chess' && action === 'move') || (game === 'market' && action === 'travel')
-    || (game === 'conquest' && action === 'reinforce')) return 'piece';
+    || (game === 'conquest' && ['draft', 'reinforce', 'capture', 'fortify'].includes(action))) return 'piece';
   return null;
 }

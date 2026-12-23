@@ -399,6 +399,14 @@
           <button type="button" class="die-button" data-die="20">D20</button>
           <button type="button" class="die-button" data-die="100">D100</button>
         </div>
+        <div class="dice-quantity">
+          <label for="dice-quantity">Dice quantity</label>
+          <div class="dice-quantity-stepper">
+            <button type="button" class="button compact" data-quantity-step="-1" aria-label="Decrease dice quantity" title="Decrease by one (Shift-click for ten)">↓</button>
+            <input id="dice-quantity" type="number" inputmode="numeric" min="1" max="100" step="1" value="1">
+            <button type="button" class="button compact" data-quantity-step="1" aria-label="Increase dice quantity" title="Increase by one (Shift-click for ten)">↑</button>
+          </div>
+        </div>
         <form id="dice-form" class="dice-form" novalidate>
           <label for="dice-expression">Custom roll</label>
           <div class="input-action">

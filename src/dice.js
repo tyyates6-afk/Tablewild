@@ -1,4 +1,4 @@
-import { evaluateRoll, normalizePlayerColor, previewDice } from '../supabase/functions/tablewild-live/dice-engine.js';
+import { DICE_LIMIT, evaluateRoll, normalizePlayerColor, previewDice } from '../supabase/functions/tablewild-live/dice-engine.js';
 import { setupDiceTray } from './dice-tray.js';
 export { evaluateRoll };
 
@@ -6,6 +6,7 @@ const HISTORY_LIMIT = 40;
 export function setupDice({ panel, onChange, onRoll, onPlayerColor, initialHistory = [] }) {
   const form = panel.querySelector("#dice-form");
   const input = panel.querySelector("#dice-expression");
+  const quantity = panel.querySelector('#dice-quantity');
   const error = panel.querySelector("#dice-error");
   const historyList = panel.querySelector("#dice-history");
   const shared = panel.querySelector('#dice-shared');
@@ -152,11 +153,25 @@ export function setupDice({ panel, onChange, onRoll, onPlayerColor, initialHisto
   });
   input.addEventListener("input", () => showError());
 
+  quantity.max = DICE_LIMIT;
+  function setQuantity(value) {
+    const count = Math.max(1, Math.min(DICE_LIMIT, Math.trunc(value) || 1));
+    quantity.value = count;
+    return count;
+  }
+  quantity.addEventListener('change', () => setQuantity(quantity.valueAsNumber));
+  for (const step of panel.querySelectorAll('[data-quantity-step]')) {
+    step.addEventListener('click', event => {
+      const count = setQuantity(quantity.valueAsNumber);
+      setQuantity(count + Number(step.dataset.quantityStep) * (event.shiftKey ? 10 : 1));
+    });
+  }
+
   for (const button of panel.querySelectorAll("[data-die]")) {
     button.addEventListener("click", event => {
       event.preventDefault();
-      const die = button.dataset.die;
-      roll(die.toLowerCase().startsWith("d") ? die : `d${die}`);
+      const count = setQuantity(quantity.valueAsNumber);
+      roll(`${count === 1 ? '' : count}d${button.dataset.die}`);
     });
   }
 

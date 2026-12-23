@@ -28,7 +28,7 @@ Open **Wildling** in the Tabletop header to customize your avatar. The preview u
 
 **Ink Sprint** seats 2–8. Everyone draws twice. The artist has 75 seconds per word. The first correct guess earns two points and the artist earns one. Strokes are shared when you lift your finger or mouse. Slow connections can delay strokes and guesses.
 
-**Conquest** seats 2–8. Reinforce your fantasy realms and make up to three marches per turn. All but one troop move to an adjacent realm. In battle each side adds a die roll to its army strength. Keeps grant one extra defense, and defenders win ties. Capture thirteen realms or lead at the end of round ten.
+**Conquest** seats 2–8. Draft territories, place your starting reserve, then reinforce, attack, and fortify across a six-continent map. Attack with up to three dice and defend with up to two. Classic ends when one player remains, while Quick also ends at 32 territories or at the end of round ten.
 
 **Texas Hold’em** seats 2–8 with 1,000 play chips each and 5/10 blinds. Bet amounts are street totals. Short stacks can go all-in for less than a full raise. The table handles side pots, ties and automatic showdowns. Folded cards stay private. The last stack wins. If an active player leaves, the interrupted hand is canceled and the remaining players get their bets back.
 

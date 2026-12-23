@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { diceModelNames, readDie } from '../src/dice-model.js';
+import { diceModelNames, interpolateDiePose, poseQuaternion, readDie } from '../src/dice-model.js';
 import { visualDice } from '../src/dice-tray.js';
 
 const faceModels = diceModelNames.filter(name => name !== 'd4');
@@ -51,4 +51,19 @@ test('all 100 percentile results map to the proper tens and ones assets', () => 
   }
   const { result } = visualDice({ dice: [{ sides: 10, value: 10 }, { sides: 7, value: 7 }] }, 12);
   assert.deepEqual(result.map(die => [die.asset, die.label]), [['d10', '10'], [null, '7']]);
+});
+
+test('preview transitions reach each authoritative model pose without changing its handedness', async () => {
+  for (const name of diceModelNames) {
+    const bytes = await readFile(new URL(`../assets/dice/${name}.glb`, import.meta.url));
+    const { faces } = readDie(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), name);
+    const start = poseQuaternion(faces.values().next().value);
+    for (const [label, pose] of faces) {
+      const result = poseQuaternion(pose);
+      const midpoint = interpolateDiePose(start, result, .5);
+      for (const column of midpoint) assert.ok(Math.abs(Math.hypot(...column) - 1) < 1e-6);
+      const end = interpolateDiePose(start, result, 1).flat();
+      assert.ok(pose.flat().every((value, i) => Math.abs(value - end[i]) < 1e-6), name + ' ' + label);
+    }
+  }
 });

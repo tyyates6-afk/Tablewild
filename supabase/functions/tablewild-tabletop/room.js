@@ -3,10 +3,11 @@ import { start, nextRound, move, viewMatch, handleDeparture } from './games.js';
 import { requireMove } from './validation.js';
 import { emotes, normalizeWildling, publicGesture, seatWildling } from './wildling-data.js';
 
-function selectGame(room, game, powerups = room.powerups) {
+function selectGame(room, game, powerups = room.powerups, conquestMode = room.conquestMode) {
   requireMove(games.some(g => g.id === game), 'Select a game.');
   room.game = game;
   room.powerups = game === 'eights' && powerups === true;
+  room.conquestMode = game === 'conquest' && conquestMode === 'quick' ? 'quick' : 'classic';
   room.match = null;
   room.selection = crypto.randomUUID();
 }
@@ -20,9 +21,9 @@ function join(room, identity, name, appearance) {
     ...(appearance && { appearance: normalizeWildling(appearance) }) });
 }
 
-export function createRoom(identity, { game, name, powerups, appearance }, now) {
+export function createRoom(identity, { game, name, powerups, conquestMode, appearance }, now) {
   const room = { players: [], hostSeen: now };
-  selectGame(room, game, powerups);
+  selectGame(room, game, powerups, conquestMode);
   join(room, identity, name, appearance);
   return room;
 }
@@ -92,7 +93,7 @@ export function updateRoom(room, identity, action, now) {
       if (action.type === 'remove') {
         requireMove(action.id !== me.id, 'Use Leave to give up your seat.');
         removePlayer(room, action.id, now);
-      } else if (action.type === 'switch') selectGame(room, action.game, action.powerups);
+      } else if (action.type === 'switch') selectGame(room, action.game, action.powerups, action.conquestMode);
       else {
         requireMove(!room.match || room.match.phase === 'finished', 'A game is already running.');
         start(room, 1, null, now);
@@ -119,6 +120,7 @@ export function viewRoom(room, identity, now) {
   return {
     me: me.id, host: room.players[0].id, game: room.game, selection: room.selection,
     canClaim: now - room.hostSeen > 120000, powerups: !!room.powerups,
+    conquestMode: room.conquestMode ?? 'classic',
     gestures: (room.gestures ?? []).filter(event => now - event.at < 8000),
     players: room.players.map(({ id, name, appearance }) => ({
       id, name, appearance: appearance ?? seatWildling(id),

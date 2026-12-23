@@ -92,15 +92,19 @@ export const books = {
   },
   "conquest": {
     "title": "Conquest",
-    "setup": "Players receive territories and three troops in each territory. The map shows your faction and available reinforcements.",
-    "turn": "Spend your reserve, then make up to three marches. Move all but one troop to a connected neighbor. In battle, each side adds one die to its troops. Keeps add one defense. Defenders win ties.",
-    "controls": "Use the wheel, pinch or + and − to zoom. Drag to pan and Fit map to reset. Tap your lands to reinforce, then tap a source and a highlighted neighbor to march. End turn skips remaining actions.",
-    "example": "With five troops in a province, four march to a connected neighbor while one remains behind.",
-    "win": "Control 32 of 42 territories (75% rounded up). After round ten, the most territories wins. Tied leaders share victory.",
+    "setup": "The table draws a seat order. Pick one open territory at a time for one troop. The order reverses after each pass, so the last picker gets the first pick on the next pass. With two players, each drafts 14 territories. The other 14 get two neutral troops each. After the draft, take turns placing up to two starting troops in your own territories until every reserve is empty. Classic starting pools for two through eight players are 40, 35, 30, 25, 20, 18 and 16. In Quick, each pool covers the largest possible draft share plus four.",
+    "turn": "Your reserve is the troops available for placement. At the start of each turn, earn one troop for every three territories (round down, minimum three), plus bonuses for full continents. North America +5, South America +2, Europe +5, Africa +3, Asia +7 and Oceania +2. Place the entire reserve on your own territories. Conquest uses territory and continent income.",
+    "attack": "Select a territory with at least two troops and a rival across a shared border or dashed crossing. Choose 1–3 dice and keep one troop at home. The defender chooses 1–2 dice, limited by troops at the target. In a duel, your opponent rolls for neutral garrisons. Neutral troops stay in place and have no turns. Compare the highest dice, then the second-highest if both sides have one. The lower die loses a troop, the attacker loses ties, and unpaired dice are ignored. You can attack again as often as you have troops and legal targets.",
+    "capture": "When the last defender falls, choose how many troops to move in. Move at least as many troops as the attack dice you used and leave at least one troop at the source.",
+    "fortify": "End attacks to fortify. You may make one move between two territories linked by a continuous route of your own territories. Choose a troop count and leave a guard at the source. The move ends your turn. You may skip it.",
+    "controls": "Zoom with the wheel, pinch, or + and −. Drag to pan and use Fit map to reset. Select a map territory to claim or place troops. To attack or fortify, select your source, then a highlighted target. Choose the quantity and confirm above the map.",
+    "example": "Attack 6, 4, 2 against defense 5, 4. The 6 defeats the 5, costing the defender one troop. The 4s tie, costing the attacker one troop. The 2 is unused.",
+    "win": "Classic ends when one player eliminates all other players. In a duel, neutral territory may remain. Quick also ends on occupying 32 of 42 territories or at the end of round ten, when the most territories wins and tied leaders share victory.",
+    "reference": "https://instructions.hasbro.com/en-us/instruction/risk-board-game",
     "diagram": [
-      ["⚑ 5", "Source"],
-      ["➜ 4", "March"],
-      ["⚑ 1", "Guard stays"]
+      ["6 4 2", "Attack"],
+      ["5 4", "Defense"],
+      ["1 each", "Troops lost"]
     ]
   },
   "holdem": {
@@ -210,13 +214,24 @@ export function mountRulebook({ gameId, powerups, anchor }) {
   close.onclick = () => dialog.close();
   head.append(h,close);
   dialog.append(head);
-  for (const [key,title] of Object.entries({setup:'Setup',turn:'On your turn',controls:'Controls',example:'Example',win:'How to win'})) {
+  for (const [key,title] of Object.entries({ setup:'Setup', turn:book.attack ? 'Reinforcement' : 'On your turn',
+    attack:'Attack and defense', capture:'Occupation', fortify:'Fortification', controls:'Controls',
+    example:'Example', win:'How to win' })) {
+    if (!book[key]) continue;
     if (key === 'example') dialog.append(illustrate(book.diagram));
     const p = document.createElement('p');
     const b = document.createElement('strong');
     b.textContent = title;
     p.append(b,document.createTextNode(book[key]));
     dialog.append(p);
+  }
+  if (book.reference) {
+    const reference = document.createElement('a');
+    reference.href = book.reference;
+    reference.target = '_blank';
+    reference.rel = 'noopener noreferrer';
+    reference.textContent = 'Hasbro’s Risk rules reference';
+    dialog.append(reference);
   }
   document.body.append(dialog);
   button.onclick = () => dialog.showModal();

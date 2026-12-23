@@ -5,12 +5,16 @@ import { serveCampaignInbox } from './campaign-inbox.js';
 
 const host = '127.0.0.1';
 const port = Number(process.env.PORT || 4173);
-let frontendRevision;
-try {
-  frontendRevision = execFileSync('git', ['rev-parse', 'HEAD'], {
-    cwd: new URL('.', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-  }).trim();
-} catch { /* Source archives can be served without a Git checkout. */ }
+function localBuildInfo() {
+  const options = { cwd: new URL('.', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+  try {
+    const frontendRevision = execFileSync('git', ['rev-parse', 'HEAD'], options).trim();
+    const dirty = Boolean(execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], options).trim());
+    return { frontendRevision, local: true, dirty };
+  } catch {
+    return { local: true };
+  }
+}
 const files = {
   '/package.json': ['package.json', 'application/json'],
   '/src/version.js': ['src/version.js', 'text/javascript; charset=utf-8'],
@@ -36,6 +40,7 @@ const files = {
   '/src/tabletop-api.js': ['src/tabletop-api.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-tabletop/catalog.js': ['supabase/functions/tablewild-tabletop/catalog.js', 'text/javascript; charset=utf-8'],
   '/supabase/functions/tablewild-tabletop/world-map.js': ['supabase/functions/tablewild-tabletop/world-map.js', 'text/javascript; charset=utf-8'],
+  '/supabase/functions/tablewild-tabletop/conquest-rules.js': ['supabase/functions/tablewild-tabletop/conquest-rules.js', 'text/javascript; charset=utf-8'],
   '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'],
   '/terms.html': ['terms.html', 'text/html; charset=utf-8'],
   '/privacy.html': ['privacy.html', 'text/html; charset=utf-8'],
@@ -128,7 +133,7 @@ const server = createServer(async (request, response) => {
   const route = request.url.split('?', 1)[0];
   if (route === '/build-info.json') {
     response.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-    response.end(request.method === 'HEAD' ? undefined : JSON.stringify({ frontendRevision, local: true }));
+    response.end(request.method === 'HEAD' ? undefined : JSON.stringify(localBuildInfo()));
     return;
   }
   if (!Object.hasOwn(files, route)) {

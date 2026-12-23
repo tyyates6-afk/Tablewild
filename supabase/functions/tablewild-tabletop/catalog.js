@@ -18,7 +18,7 @@ export const games = [
     warning: 'Drawing delay · Other players see each stroke after you lift your finger or mouse. Slow connections can delay guesses.',
     rules: 'Draw your secret word without writing letters. Everyone else guesses for 75 seconds. The first correct guess earns two points and the artist earns one. Everyone draws twice.' },
   { id: 'conquest', title: 'Conquest', min: 2, format: 'World conquest', fixed: true,
-    rules: 'March your armies across 42 territories on six continents. Reinforce, invade connected neighbors and hold fortified territories for +1 defense. Control 32 of 42 territories or lead after ten rounds.' },
+    rules: 'Draft territories on six continents, reinforce your borders, and choose your battles. Classic runs until one army remains. Quick ends at 32 territories or after ten rounds.' },
   { id: 'holdem', title: 'Texas Hold’em', min: 2, hand: 2, format: 'No limit · Play chips',
     rules: 'Start with 1,000 chips. Blinds are 5 and 10. Make the best five-card hand using your two private cards and the board, or get everyone else to fold. Last stack standing wins.' },
   { id: 'blackjack', title: '21', min: 1, format: 'Blackjack · 10 hands',
