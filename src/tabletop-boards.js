@@ -322,6 +322,7 @@ export function conquest({ match: m, me, selection }, { $, node, request, player
       }
     } else to = i;
     paint();
+    if (to !== null) controls.querySelector('form')?.scrollIntoView({ block: 'nearest' });
   }
 
   const cells = m.lands.map(({ owner, troops, name }, i) => {
