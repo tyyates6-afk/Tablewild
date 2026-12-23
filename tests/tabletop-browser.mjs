@@ -285,7 +285,7 @@ try {
     await Promise.all([rpg.close(), rpgMobile.close()]);
     globalThis.fetch = nativeFetch;
     delete globalThis.Deno;
-  } else if (!process.argv.includes('--air-only')) {
+  } else if (!process.argv.includes('--air-only') && !process.argv.includes('--hex-only')) {
     const [host, guest] = await startGame('war');
     await Promise.all([action(host, 'Ready'), action(guest, 'Ready')]);
     await action(host, 'Reveal card');
@@ -389,6 +389,9 @@ try {
     console.log('Eight-Ball Pool passed the rack, break, shared replay, reconnect, and 390px layout.');
     await Promise.all(pool.map(client => client.close()));
 
+  }
+
+  if (!process.argv.includes('--call-only') && !process.argv.includes('--air-only')) {
     const hex = await startGame('hex-settlement', ['Bob', 'Casey']);
     for (const client of hex) await until(client, "document.querySelectorAll('.hs-score').length === 3");
     await checkMobile(hex[1]);
@@ -413,7 +416,7 @@ try {
     await Promise.all(hex.map(client => client.close()));
   }
 
-  if (!process.argv.includes('--call-only')) {
+  if (!process.argv.includes('--call-only') && !process.argv.includes('--hex-only')) {
     const hockey = await startGame('air-hockey');
     const live = "document.querySelector('#status')?.textContent.includes('Play live')";
     for (const client of hockey) await until(client, live);
@@ -453,7 +456,11 @@ try {
     await hockey[1].call('Network.emulateNetworkConditions', network(true, 0));
     await until(hockey[0], "document.querySelector('.ah-overlay')?.textContent === 'Play paused'");
     await hockey[1].call('Network.emulateNetworkConditions', network(false, 0));
+    await hockey[1].call('Network.setBlockedURLs', { urls: ['*/local-tabletop'] });
     await hockey[1].call('Page.reload');
+    await until(hockey[1], "document.querySelector('#notice')?.textContent.includes('Failed to fetch')");
+    await hockey[1].call('Network.setBlockedURLs', { urls: [] });
+    await until(hockey[1], "document.querySelector('#room')?.hidden === false");
     await Promise.all(hockey.map(client => until(client, live)));
     for (const client of hockey) assert.deepEqual(await client.run('window.runtimeErrors'), []);
     console.log('Air Hockey passed simultaneous desktop/touch input, 160ms added latency, disconnect pause, reconnect, and 390px layout.');

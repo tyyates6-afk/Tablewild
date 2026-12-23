@@ -194,6 +194,7 @@ async function request(action, poll = false) {
     notice();
   }
   let delay = 2200;
+  let retrySeat = false;
   try {
     const fly = capturePlay(room, action);
     const sentAt = performance.now();
@@ -295,13 +296,16 @@ async function request(action, poll = false) {
       return;
     }
     delay = 5000;
-    notice(poll && room ? 'Reconnecting… ' + error.message : error.message);
+    retrySeat = !room && action.type === 'sync' && Boolean(action.code)
+      && (!error.status || error.status === 429 || error.status >= 500);
+    notice((poll && room) || retrySeat ? 'Reconnecting… ' + error.message : error.message);
   } finally {
     if (seq === sequence) {
       busy = false;
       $('enter').disabled = false;
       $('manage').disabled = false;
       if (room) timer = setTimeout(sync, document.hidden ? 15000 : delay);
+      else if (retrySeat) timer = setTimeout(() => request(action, true), delay);
     }
   }
 }
