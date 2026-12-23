@@ -1,16 +1,6 @@
 import { canPlacePoolCue } from '../supabase/functions/tablewild-tabletop/pool-table.js';
 
-export const poolBook = {
-  title: 'Eight-Ball Pool',
-  setup: 'Two players use a full 15-ball rack. The 8 sits in the center and the rear corners hold one ball from each group. A random draw picks the breaker, who places the cue behind the head string. Other players watch.',
-  turn: 'Break without a call. Pocket an object ball legally to keep shooting on an open table. If none drops, four different object balls must reach a rail. On later shots, name a ball and pocket or call Safety. The first legal called pot assigns solids or stripes. Contact your own group first, then sink a ball or drive any ball to a rail. A foul gives your opponent ball in hand. Fouls and the 8 on the break bring up the applicable choices.',
-  controls: 'Tap the felt to select a cue position when you have ball in hand, then confirm. Tap again to aim. The position fields and angle and power sliders work with a keyboard. The table uses flat physics with no spin, jumps, or referee calls. Shots unlock when the balls stop.',
-  example: 'On an open table, call 12 into Upper middle. If 12 drops there with no foul, you get stripes and take another shot. A called safety passes play even if a ball drops.',
-  win: 'Clear your group, then call and legally pocket the 8 on a later shot. An early 8, an 8 in the wrong pocket, or an 8 pocketed with a foul loses the rack. The break has its own spotting and re-rack options.',
-  reference: 'https://wpapool.com/wp-content/uploads/2026/10/WPA-Rules-2026-10-21-211.pdf',
-  referenceLabel: 'WPA Rules of Play, section 4',
-  diagram: [['15', 'Break from behind the line'], ['1–7 / 9–15', 'Clear your group'], ['8', 'Call the winning pocket']],
-};
+export { poolBook } from './tabletop-rules.js';
 
 const copies = {
   accept: 'Accept table',

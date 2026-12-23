@@ -1,16 +1,4 @@
 import { games } from '../supabase/functions/tablewild-tabletop/catalog.js';
-import { chess, fleet, conquest } from './tabletop-boards.js';
-import { mafia, spoons, eights } from './tabletop-party.js';
-import { sketch } from './tabletop-ink.js';
-import { blackjack, lier, market } from './tabletop-more.js';
-import { war } from './tabletop-war.js';
-import { chickenFoot } from './tabletop-chicken-foot.js';
-import { purrgatory } from './tabletop-purrgatory.js';
-import { handAndFoot } from './tabletop-hand-and-foot.js';
-import { carpetball } from './tabletop-carpetball.js';
-import { hexSettlement } from './tabletop-hex-settlement.js';
-import { pool } from './tabletop-pool.js';
-import { airHockey } from './tabletop-air-hockey.js';
 
 export function seatDetails({ match: m, game }, p, item, node) {
   if (m.actor === p.id) item.classList.add('acting');
@@ -146,9 +134,42 @@ function holdem({ match: m, me }, { $, node, request, player }) {
   $('answers').append(controls);
 }
 
-const renderers = { chess, fleet, conquest, mafia, spoons, eights, sketch, holdem, blackjack, lier, market,
-  war, 'chicken-foot': chickenFoot, purrgatory, carpetball, pool, 'air-hockey': airHockey, 'hex-settlement': hexSettlement,
-  'hand-and-foot': handAndFoot };
+// Load the selected game only when its match is displayed. Native modules are
+// cached by the browser; failed imports can be retried on a later sync.
+const loaders = {
+  'chess': () => import('./tabletop-boards.js').then(module => module.chess),
+  'fleet': () => import('./tabletop-boards.js').then(module => module.fleet),
+  'conquest': () => import('./tabletop-boards.js').then(module => module.conquest),
+  'mafia': () => import('./tabletop-party.js').then(module => module.mafia),
+  'spoons': () => import('./tabletop-party.js').then(module => module.spoons),
+  'eights': () => import('./tabletop-party.js').then(module => module.eights),
+  'sketch': () => import('./tabletop-ink.js').then(module => module.sketch),
+  'blackjack': () => import('./tabletop-more.js').then(module => module.blackjack),
+  'lier': () => import('./tabletop-more.js').then(module => module.lier),
+  'market': () => import('./tabletop-more.js').then(module => module.market),
+  'war': () => import('./tabletop-war.js').then(module => module.war),
+  'chicken-foot': () => import('./tabletop-chicken-foot.js').then(module => module.chickenFoot),
+  'purrgatory': () => import('./tabletop-purrgatory.js').then(module => module.purrgatory),
+  'hand-and-foot': () => import('./tabletop-hand-and-foot.js').then(module => module.handAndFoot),
+  'carpetball': () => import('./tabletop-carpetball.js').then(module => module.carpetball),
+  'hex-settlement': () => import('./tabletop-hex-settlement.js').then(module => module.hexSettlement),
+  'pool': () => import('./tabletop-pool.js').then(module => module.pool),
+  'air-hockey': () => import('./tabletop-air-hockey.js').then(module => module.airHockey),
+};
+const renderers = { holdem };
+const pending = new Map();
+export function loadGame(game) {
+  if (game === 'blanks' || Object.hasOwn(renderers, game)) return Promise.resolve();
+  if (!Object.hasOwn(loaders, game)) return Promise.reject(new Error('Unknown tabletop game: ' + game));
+  if (!pending.has(game)) {
+    const task = loaders[game]().then(renderer => {
+      if (typeof renderer !== 'function') throw new Error('Game renderer unavailable: ' + game);
+      renderers[game] = renderer;
+    }).finally(() => pending.delete(game));
+    pending.set(game, task);
+  }
+  return pending.get(game);
+}
 export function renderGame(room, ui) {
   const { $, node, player } = ui;
   const { last } = room.match;

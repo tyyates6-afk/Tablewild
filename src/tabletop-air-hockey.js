@@ -1,12 +1,4 @@
-export const airHockeyBook = {
-  title: 'Air Hockey',
-  setup: 'Two players face each other across the center line. Each controls one mallet in their own half. The puck starts at center and spectators can watch the table live.',
-  turn: 'Both players move at the same time. Strike the puck toward the opposing goal and defend your own. After a goal, the mallets return to their starting positions and the puck resets on the side that conceded.',
-  controls: 'Move your pointer over the table or touch and drag. With keyboard focus on the table, hold the arrow keys or WASD to move. Play pauses if either player loses connection and resumes when both return.',
-  example: 'Deflect the puck by angling a strike off a side rail. It earns a point when it crosses the goal line inside the mouth. Outside the mouth, the end rail sends it back into play.',
-  win: 'The first player to reach seven goals wins. Both players can choose Rematch to reset the score and play again.',
-  diagram: [['●  |  ●', 'One mallet per half'], ['● → ◉', 'Strike the puck'], ['◉ → ]', 'Score through the mouth']],
-};
+export { airHockeyBook } from './tabletop-rules.js';
 
 const boards = new WeakMap();
 const directions = new Map([

@@ -10,17 +10,7 @@ const pipPatterns = [
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
 ];
 
-export const chickenFootBook = {
-  title: 'Chicken Foot',
-  setup: 'Two to eight players each get seven tiles from a double-12 set. The required opening double goes from 12–12 down to 0–0 over thirteen rounds. If it is still in the chicken yard, every player draws one tile per cycle. Finish the entire cycle when it appears, then its holder opens automatically. The shuffle is repeated before dealing if the opening double would be in a final draw cycle too short for everyone. Play starts clockwise from the opener.',
-  turn: 'Match one pip to an open end. The opening double must receive four matches before you can extend anywhere else. A later double sits crosswise and must receive three matching toes before anyone can play on other ends. If you have no match, draw one and play it if it fits. An unplayable draw ends your turn. Pass when the chicken yard is empty and you cannot play.',
-  controls: 'Tap a playable tile, then a highlighted end, or drag the tile to a highlighted end. Rotate flips the selected tile in your rack. A tile snaps to the board with its matching half inward. Drag the board to pan, and use pinch, the wheel or the zoom buttons to zoom.',
-  example: 'If you play 4–4 after the opening arms are filled, the next three tiles played must each have a 4. Then all open matching ends are available again.',
-  win: 'A round ends when a rack empties or nobody can play and the chicken yard is empty. Add the pips left on your tiles and count 0–0 as 50. Lowest total after thirteen rounds wins. Tied lowest totals share the win.',
-  diagram: [['4–4', 'Play a double'], ['4–1', 'Match a toe'], ['4–9', 'Fill all three']],
-  reference: 'https://www.pagat.com/domino/tree/chickenfoot.html',
-  referenceLabel: 'Pagat’s Chicken Foot rules reference',
-};
+export { chickenFootBook } from './tabletop-rules.js';
 
 function face(node, a, b) {
   const tile = node('span', '', 'cf-tile');

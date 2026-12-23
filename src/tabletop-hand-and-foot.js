@@ -1,13 +1,4 @@
-export const handAndFootBook = {
-  title: 'Hand and Foot',
-  setup: 'Two equal teams use one more deck than there are players, with a minimum of seven. Each deck has 54 cards including two jokers. Deal eleven hand cards and eleven private foot cards to each seat. The optional stack estimate starts on. Lock one cut per round for a 50-point team bonus if you cut exactly 22. The deal stays eleven plus eleven.',
-  turn: 'Draw two from either stock pile, or take five from the middle after your team has opened and you can immediately meld the top card using only your current cards. The other four join your active cards. A three on top blocks pickup. Meld, then discard one card. A discarded wild shuffles the middle pile into stock. Meld your last hand card to pick up your foot now, or discard it to pick up your foot at the start of your next turn.',
-  controls: 'Drag, tap, or use arrow keys to position the cut. Select cards and queue one or more melds, then play them together. For middle pickup, select any supporting cards and choose a new or existing meld. Select just one card to discard.',
-  example: 'A meld needs three to seven cards of one rank, including more naturals than wilds. Twos and jokers are wild and threes are discard-only. Seven naturals form a clean book. Four to six naturals with one to three wilds form a dirty book. Finished books are closed. A team may have several melds of the same rank.',
-  scoring: 'Aces and twos score 20, kings through eights score 10, sevens through fours score 5, and jokers score 50. Clean books earn 500 and dirty books 300, in addition to melded card points. Subtract unplayed cards in hands and feet. Red threes cost 100 and black threes cost 10 apiece. Add any stack bonuses. Opening minimums are 50 at 3,000 or below, 90 at 3,001–5,000, 120 at 5,001–7,000, and 150 at 7,001–10,000. Scores floor at zero unless the host enables negative scores before the match.',
-  win: 'Go out by finishing both piles after your team has two clean and two dirty books. Partner permission is unnecessary. At 10,000 or more after scoring both teams, the higher total wins. Equal qualifying totals tie. The middle starts empty each round. The opener rotates each round. If neither draw is available, recycle the middle and remaining stocks. If fewer than two cards remain available, score a blocked round.',
-  diagram: [['▰', 'Draw cards'], ['3–7', 'Build melds'], ['2 + 2', 'Books to go out']],
-};
+export { handAndFootBook } from './tabletop-rules.js';
 
 const drafts = new WeakMap();
 

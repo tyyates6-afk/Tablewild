@@ -1,12 +1,12 @@
 import { setupDiceTray } from './dice-tray.js';
 import { mountRulebook } from './tabletop-rules.js';
-import { capturePlay } from './tabletop-party.js';
+import { capturePlay } from './tabletop-card-flight.js';
 import { games, capacity, colorRules } from '../supabase/functions/tablewild-tabletop/catalog.js';
 import { send } from './tabletop-api.js';
 import { setupTableCall } from './table-call.js';
 import { setupFriends } from './friends.js';
 import { accountApi } from './account-api.js';
-import { renderGame } from './tabletop-games.js';
+import { loadGame, renderGame } from './tabletop-games.js';
 import { mountSeats } from './tabletop-seats.js';
 import { guestAppearance, mountWildlingEditor } from './wildling-editor.js';
 import { wildling } from './wildling.js';
@@ -206,6 +206,9 @@ async function request(action, poll = false) {
     lastLatency = Math.round(performance.now() - sentAt);
     if (serverTime) clockOffset = serverTime - Date.now();
     if (data.left) return lobby();
+    // Keep the lobby lightweight and load only the game whose match arrived.
+    if (data.match) await loadGame(data.game);
+    if (seq !== sequence) return;
     if (!room) {
       history.replaceState(null, '', locationBase + '#table=' + data.code);
       try { sessionStorage.setItem(activeKey, data.code); } catch {}

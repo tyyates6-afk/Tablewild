@@ -1,17 +1,7 @@
 import { wildling } from './wildling.js';
 import { wildlingColor } from '../supabase/functions/tablewild-tabletop/wildling-data.js';
 
-export const carpetballBook = {
-  title: 'Carpetball',
-  setup: 'Each end starts with seven colored balls. Arrange yours inside the nearest fifth of the felt without overlapping. Both players can see the layouts and adjust their own balls until both confirm Ready. Moving a ball clears your Ready confirmation. The first seat opens the match, and the starting side alternates in tiebreaks.',
-  turn: 'Players alternate cue throws from the launch line just beyond their own edge. After setup, colored balls can roll anywhere on the felt and bounce off the long rails. A ball that falls into either trough or out through a corner gap is eliminated. The cue is removed between throws. Use Forfeit own ball only if you intend to remove it.',
-  controls: 'Select a ball and tap a spot to place it. You can also type its coordinates. Set the cue position, aim and strength with the sliders, or drag toward your target on the felt to aim and set strength. Press Throw cue to release. Spectators can queue for one side. The winner stays and the losing side’s next spectator takes a seat. If a queued player disconnects and does not return, the host can remove their room seat.',
-  example: 'If you clear the other side after taking one more throw, your opponent gets a final reply to clear your remaining balls. The turn waits for all balls to settle.',
-  win: 'Clear the opposing side while keeping at least one of your own balls after equal throws. Tiebreak racks use three, five, then seven balls per side. Seven repeats on further ties. Both players can agree to a handshake draw.',
-  reference: 'https://www.carpetball.org/rules.html',
-  referenceLabel: 'National Carpetball Association rules',
-  diagram: [['● ● ●', 'Arrange your side'], ['○ → ●', 'Roll the cue'], ['○ ⇄ ○', 'Equal throws']],
-};
+export { carpetballBook } from './tabletop-rules.js';
 
 const drafts = new WeakMap();
 const endNames = ['Left', 'Right'];

@@ -1,14 +1,6 @@
 import { purrgatoryCards } from '../supabase/functions/tablewild-tabletop/purrgatory-cards.js';
 
-export const purrgatoryBook = {
-  title: 'Purrgatory',
-  setup: 'Seat two to five players. Each cat gets a private Lantern Ward and four other cards. The draw pile starts with one fewer Blacklace Rift than there are cats. Extra seats watch.',
-  turn: 'Play any number of legal cards, then draw once to end your turn. Veil Step ends your turn without a draw. Whisker Mirror reveals the next three cards to you alone. Cemetery Gale shuffles the draw pile. Silk Snare steals one random card from a living rival.',
-  controls: 'When you draw a Rift, choose Lantern Ward to save yourself or pass. Ghosts keep their hands and may ring a Grave Toll for the threatened cat or pass. You have 15 seconds. Your Ward wins first, then the closest ghost clockwise from you. Only the chosen card is discarded. The rescuer gets 25 seconds to secretly choose any deck slot, from next draw to bottom. A timeout buries the Rift in a random slot. The turn then passes clockwise to the next living cat.',
-  example: 'If nobody rescues you, you become a ghost and that Rift stays bound to you. On a later turn, a living cat can play Moonwake, choose your ghost, and bring you back with your hand. They secretly bury your bound Rift and continue their turn.',
-  win: 'Be the last living cat. When a Rift leaves only one living cat, the game ends immediately.',
-  diagram: [['✷', 'Draw a Rift', '#82384b'], ['♢', 'Ghost rings', '#664a87'], ['☾', 'Bury in secret', '#31584c']],
-};
+export { purrgatoryBook } from './tabletop-rules.js';
 
 function art(node, danger) {
   const moon = node('span', '', 'pur-moon');

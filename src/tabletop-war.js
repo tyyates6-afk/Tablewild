@@ -1,12 +1,4 @@
-export const warBook = {
-  title: 'War',
-  setup: 'Two players each receive 26 cards from a shuffled 52-card deck. Everyone can see the pile sizes. The cards and their order stay hidden until revealed. Other players watch.',
-  turn: 'Both players reveal their top card together. Ace is high and suits are equal. The higher card wins the pot and adds it to the bottom of their pile in random order. On a tie, each player stakes three cards face down and reveals a fourth. Repeat on another tie. If you have fewer than four cards, stake as many as possible while keeping your last card to reveal.',
-  controls: 'Both players tap Ready to start. Tap Reveal card to lock in your play. Both cards turn over once both players have locked in.',
-  example: 'Both players reveal an eight. They each add three hidden cards and then reveal again. A queen beats a ten and takes all ten cards.',
-  win: 'Collect all 52 cards. If a tie leaves only one player with cards to reveal, that player wins the pot and the match. If both run out on the same tie, the match is a draw and the pot goes back to its contributors.',
-  diagram: [['8 · 8', 'Tie'], ['◆◆◆ · ◆◆◆', 'Stake three cards each'], ['Q > 10', 'Queen takes all']],
-};
+export { warBook } from './tabletop-rules.js';
 
 const animatedResult = new WeakMap();
 const suits = { '♣': 'clubs', '♦': 'diamonds', '♥': 'hearts', '♠': 'spades' };

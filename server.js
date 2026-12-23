@@ -97,6 +97,7 @@ const files = {
   '/supabase/functions/tablewild-tabletop/wildling-data.js': ['supabase/functions/tablewild-tabletop/wildling-data.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop.js': ['src/tabletop.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop-games.js': ['src/tabletop-games.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-card-flight.js': ['src/tabletop-card-flight.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop-more.js': ['src/tabletop-more.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop-boards.js': ['src/tabletop-boards.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop-party.js': ['src/tabletop-party.js', 'text/javascript; charset=utf-8'],
