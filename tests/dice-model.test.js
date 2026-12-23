@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { d4OverheadPose, d4RestPose, readDie } from '../src/dice-model.js';
-import { evaluateRoll } from '../supabase/functions/tablewild-live/dice-engine.js';
+import { evaluateRoll, previewDice } from '../supabase/functions/tablewild-live/dice-engine.js';
 import { makeChatEntry, chatForViewer } from '../supabase/functions/tablewild-live/chat-data.js';
 
 const bytes = await readFile(new URL('../assets/dice/d4.glb', import.meta.url));
@@ -68,4 +68,12 @@ test('mixed public dice retain the authoritative results and color for all viewe
 
 test('corrupt model data is rejected for procedural fallback', () => {
   assert.throws(() => readDie(new ArrayBuffer(32)), /Invalid dice GLB/);
+});
+
+test('pending previews use the dice expression without generating results', () => {
+  assert.deepEqual(previewDice('2d4 + d100 + 3'), [{ sides: 4 }, { sides: 4 }, { sides: 100 }]);
+  assert.deepEqual(previewDice('d20', 'advantage'), [{ sides: 20 }, { sides: 20 }]);
+  assert.deepEqual(previewDice('d20! + 2', 'advantage'), [{ sides: 20 }]);
+  assert.equal(previewDice('100d4').length, 12);
+  assert.throws(() => previewDice('d4 +'));
 });

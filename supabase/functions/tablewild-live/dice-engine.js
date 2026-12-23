@@ -82,12 +82,23 @@ export function validateDiceExpression(input) {
   parseExpression(input);
 }
 
-export function evaluateRoll(input, { mode = "normal", random = Math.random } = {}) {
-  const { expression, terms } = parseExpression(input);
+function applyMode(terms, mode) {
   const diceTerms = terms.filter(term => term.sides !== undefined);
   const [die] = diceTerms;
   const canUseMode = diceTerms.length === 1 && die.sign === 1 && die.count === 1 && die.sides === 20 && !Object.keys(die.rules).length;
-  const appliedMode = canUseMode && ROLL_MODES.has(mode) ? mode : "normal";
+  return canUseMode && ROLL_MODES.has(mode) ? mode : "normal";
+}
+
+export function previewDice(input, mode) {
+  const { terms } = parseExpression(input);
+  const extra = applyMode(terms, mode) === "normal" ? 0 : 1;
+  return terms.flatMap(term => term.sides === undefined ? [] :
+    Array.from({ length: term.count + extra }, () => ({ sides: term.sides }))).slice(0, ANIMATION_DICE_LIMIT);
+}
+
+export function evaluateRoll(input, { mode = "normal", random = Math.random } = {}) {
+  const { expression, terms } = parseExpression(input);
+  const appliedMode = applyMode(terms, mode);
   const rollDie = sides => 1 + Math.min(sides - 1, Math.max(0, Math.floor(random() * sides)));
   let total = 0;
   let extra = 0;

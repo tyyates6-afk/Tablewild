@@ -1,4 +1,4 @@
-import { evaluateRoll, normalizePlayerColor } from '../supabase/functions/tablewild-live/dice-engine.js';
+import { evaluateRoll, normalizePlayerColor, previewDice } from '../supabase/functions/tablewild-live/dice-engine.js';
 import { setupDiceTray } from './dice-tray.js';
 export { evaluateRoll };
 
@@ -30,10 +30,12 @@ export function setupDice({ panel, onChange, onRoll, onPlayerColor, initialHisto
 
   try { motion.checked = localStorage.getItem('tablewild-3d-dice') !== 'off'; }
   catch { motion.checked = true; }
+  if (motion.checked) tray.warm();
 
   motion.addEventListener('change', () => {
     try { localStorage.setItem('tablewild-3d-dice', motion.checked ? 'on' : 'off'); } catch {}
     if (!motion.checked) tray.hide();
+    else tray.warm();
   });
 
   function updateColorPicker() {
@@ -77,7 +79,19 @@ export function setupDice({ panel, onChange, onRoll, onPlayerColor, initialHisto
     return element;
   }
 
-  function render() {
+  function historyItem(roll) {
+    const item = makeElement("li", "dice-history-item");
+    const heading = makeElement("div", "dice-history-top");
+    const modeLabel = roll.mode === "normal" ? "" : ` · ${roll.mode}`;
+    heading.append(
+      makeElement("span", "dice-history-expression", roll.expression + modeLabel),
+      makeElement("strong", "dice-history-total", String(roll.total)),
+    );
+    item.append(heading, makeElement("div", "dice-history-detail", roll.detail));
+    return item;
+  }
+
+  function render(prepend = false) {
     const [last] = history;
     total.textContent = last ? String(last.total) : "–";
     detail.textContent = last ? last.detail : "Roll a die to see the result.";
@@ -88,18 +102,11 @@ export function setupDice({ panel, onChange, onRoll, onPlayerColor, initialHisto
       historyList.replaceChildren(makeElement("li", "dice-history-empty", "No rolls yet."));
       return;
     }
-    const items = history.map(roll => {
-      const item = makeElement("li", "dice-history-item");
-      const heading = makeElement("div", "dice-history-top");
-      const modeLabel = roll.mode === "normal" ? "" : ` · ${roll.mode}`;
-      heading.append(
-        makeElement("span", "dice-history-expression", roll.expression + modeLabel),
-        makeElement("strong", "dice-history-total", String(roll.total)),
-      );
-      item.append(heading, makeElement("div", "dice-history-detail", roll.detail));
-      return item;
-    });
-    historyList.replaceChildren(...items);
+    if (prepend) {
+      historyList.querySelector('.dice-history-empty')?.remove();
+      historyList.prepend(historyItem(last));
+      if (historyList.childElementCount > HISTORY_LIMIT) historyList.lastElementChild.remove();
+    } else historyList.replaceChildren(...history.map(historyItem));
   }
 
   function showError(message = "") {
@@ -110,23 +117,32 @@ export function setupDice({ panel, onChange, onRoll, onPlayerColor, initialHisto
 
   async function roll(expression, label = '') {
     let result;
+    let preview;
     try {
+      if (onRoll && motion.checked) preview = tray.begin(previewDice(expression, mode), effectiveColor);
       result = onRoll ? await onRoll(expression, mode, label) : evaluateRoll(expression, { mode });
     } catch (failure) {
+      preview?.cancel();
       showError(failure.message);
       return;
     }
     showError();
     if (result === null) {
+      preview?.cancel();
       total.textContent = '–';
       detail.textContent = 'Blind roll sent to the GM.';
       latest.classList.add('is-empty');
       return null;
     }
+    if (!result) {
+      preview?.cancel();
+      return;
+    }
+    const visual = { ...result, color: result.color ?? effectiveColor };
+    if (!preview?.confirm(visual)) animate(visual);
     history = [{ ...result, timestamp: Date.now() }, ...history].slice(0, HISTORY_LIMIT);
-    render();
+    render(true);
     onChange?.(history);
-    animate({ ...result, color: result.color ?? effectiveColor });
     return result;
   }
 

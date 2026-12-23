@@ -131,33 +131,53 @@ function renderer({ parts, tips }) {
         gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 0, 0);
       };
     });
-    return tint => {
+    return (tint, neutral, bodyColor) => {
       bind.forEach(fn => fn());
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
-      gl.uniform4f(pigment, ...(i === 0 && tint ? tint : color), i);
+      const base = i === 0 || neutral ? tint ?? bodyColor : color;
+      gl.uniform4f(pigment, ...base, neutral ? 0 : i);
       gl.drawElements(gl.TRIANGLES, index.length, gl.UNSIGNED_SHORT, 0);
     };
   });
   if (gl.getError() !== gl.NO_ERROR) return null;
-  return (ctx, value, rotate, color, x, y, radius, lift) => {
+  const tintCache = new Map();
+  function draw(ctx, value, rotate, color, x, y, radius, lift) {
     if (gl.isContextLost()) return false;
-    const camera = d4OverheadPose(restPoses[value - 1].map(rotate));
-    const tint = color.toLowerCase() === '#bfa5ff' ? null :
-      [1,3,5].map(i => 0.005 + 0.16 * (parseInt(color.slice(i,i+2),16)/255) ** 2.2);
+    const camera = d4OverheadPose(restPoses[(value ?? 1) - 1].map(rotate));
+    if (!tintCache.has(color)) {
+      if (tintCache.size >= 64) tintCache.delete(tintCache.keys().next().value);
+      tintCache.set(color, color.toLowerCase() === '#bfa5ff' ? null :
+        [1,3,5].map(i => 0.005 + 0.16 * (parseInt(color.slice(i,i+2),16)/255) ** 2.2));
+    }
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.uniformMatrix3fv(pose, false, camera.flat());
-    draws.forEach(draw => draw(tint));
+    draws.forEach(draw => draw(tintCache.get(color), value === null, parts[0].color));
     drawContactShadow(ctx, x, y, radius, lift);
     // A small increase in scale conveys lift without shifting its footprint.
     const size = radius + lift * .2;
     ctx.drawImage(tile, x-size, y-size, size*2, size*2);
     return true;
-  };
+  }
+  // Warm shader execution and the WebGL-to-Canvas copy before publishing the
+  // renderer. Some drivers defer that work until the first actual draw.
+  const preview = document.createElement('canvas');
+  preview.width = preview.height = tile.width;
+  const context = preview.getContext('2d');
+  if (context) draw(context, null, vector => vector, '#bfa5ff', tile.width / 2, tile.height / 2, tile.width / 2, 0);
+  return draw;
 }
 
 let pending;
 export function loadD4() {
   pending ??= Promise.resolve().then(() => fetch(new URL('../assets/dice/d4.glb?tip=1', import.meta.url)))
-    .then(response => response.arrayBuffer()).then(readDie).then(renderer).catch(() => null);
+    .then(response => response.arrayBuffer()).then(readDie)
+    .then(die => new Promise(resolve => {
+      const prepare = () => {
+        try { resolve(renderer(die)); }
+        catch { resolve(null); }
+      };
+      if (window.requestIdleCallback) window.requestIdleCallback(prepare, { timeout: 1000 });
+      else setTimeout(prepare, 0);
+    })).catch(() => null);
   return pending;
 }

@@ -5,6 +5,7 @@ const defaultColor = '#bfa5ff';
 const phi = (1 + Math.sqrt(5)) / 2;
 const supported = new Set([4, 6, 8, 10, 12, 20]);
 const meshes = new Map();
+const alignedMeshes = new Map();
 const dot = (a, b) => a.reduce((sum, value, i) => sum + value * b[i], 0);
 const subtract = (a, b) => a.map((value, i) => value - b[i]);
 const cross = ([x, y, z], [a, b, c]) => [y * c - z * b, z * a - x * c, x * b - y * a];
@@ -76,24 +77,41 @@ function meshFor(sides) {
 }
 
 function makeDie(sides, face, labels, kept) {
-  const mesh = meshFor(sides);
-  const surface = mesh.faces[face];
-  const align = vector => [dot(vector, surface.horizontal), dot(vector, surface.vertical), dot(vector, surface.normal)];
+  const key = sides + ':' + (face ?? 0);
+  if (!alignedMeshes.has(key)) {
+    const mesh = meshFor(sides);
+    const surface = mesh.faces[face ?? 0];
+    const align = vector => [dot(vector, surface.horizontal), dot(vector, surface.vertical), dot(vector, surface.normal)];
+    alignedMeshes.set(key, {
+      points: mesh.points.map(align),
+      faces: mesh.faces.map(({ ids, normal }) => ({ ids, normal: align(normal) })),
+    });
+  }
+  const mesh = alignedMeshes.get(key);
   return {
-    d4: sides === 4 ? face + 1 : null,
-    points: mesh.points.map(align),
-    faces: mesh.faces.map(({ ids, normal }, index) => ({ ids, normal: align(normal), label: labels[index], result: index === face })),
+    customD4: sides === 4,
+    d4: sides === 4 && face !== null ? face + 1 : null,
+    points: mesh.points,
+    faces: mesh.faces.map((geometry, index) => ({ ...geometry, label: labels[index], result: index === face })),
     kept,
     spinSpeed: .85 + Math.random() * .3,
   };
 }
 
-function visualDice(roll, limit) {
+function visualDice(roll, limit, pending = false) {
   const result = [];
   let omitted = Math.max(0, (roll.diceCount || 0) - (roll.dice?.length || 0));
   for (const die of roll.dice ?? []) {
     const { sides, value, kept } = die ?? {};
-    if (!Number.isInteger(sides) || !Number.isInteger(value) || value < 1 || value > sides) continue;
+    if (!Number.isInteger(sides) || (!pending && (!Number.isInteger(value) || value < 1 || value > sides))) continue;
+    if (pending) {
+      const count = sides === 100 ? 2 : 1;
+      if (result.length + count <= limit) {
+        const shape = sides === 100 ? 10 : supported.has(sides) ? sides : 6;
+        for (let i = 0; i < count; i++) result.push(makeDie(shape, null, []));
+      } else omitted++;
+      continue;
+    }
     if (sides === 100 && result.length + 2 <= limit) {
       const percentile = value % 100;
       result.push(makeDie(10, Math.floor(percentile / 10), ['00','10','20','30','40','50','60','70','80','90'], kept),
@@ -124,9 +142,9 @@ function rotation(angles) {
 function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled, model }) {
   const transform = rotation;
   ctx.globalAlpha = die.kept === false && settled ? 0.48 : 1;
-  if (die.d4 && model && model(ctx, die.d4, transform, color, x, y, radius, height)) {
+  if (die.customD4 && model && model(ctx, die.d4, transform, color, x, y, radius, height)) {
     ctx.globalAlpha = 1;
-    return true;
+    return die.d4 !== null;
   }
   ctx.beginPath();
   ctx.ellipse(x + 4, y + radius * 0.72, radius * (0.86 - height / 450), radius * 0.3, 0, 0, Math.PI * 2);
@@ -223,7 +241,11 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
   const active = new Set();
   let context, width, height, ratio, request, cleanup, lastFrame;
   let modelLoading, model;
+  let warmScheduled = false;
+  let layoutDirty = true;
+  let captionDirty = true;
   let previousPath = -1;
+  const pendingLimit = .72;
 
   function hide() {
     active.clear();
@@ -265,17 +287,8 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     element.style.setProperty('--dice-caption-bottom', (visible ? height - bottom + (bottom - top) * .09 : height * .09) + 'px');
   }
 
-  function play(roll, name = '') {
-    if (!Array.isArray(roll?.dice) || !roll.dice.length) return;
-    context ??= canvas.getContext('2d');
-    if (!context) return;
-
-    const compact = (element.hidden ? window.innerWidth : element.clientWidth) < 430;
-    const { result, omitted } = visualDice(roll, compact ? 8 : 12);
-    if (!result.length) return;
-    const hasD4 = result.some(die => die.d4);
-    if (hasD4 && !modelLoading) {
-      // The procedural die is ready for the first frame while the GLB loads.
+  function prepareModel() {
+    if (!modelLoading) {
       modelLoading = loadD4().then(loaded => {
         model = loaded;
         if (!loaded) return;
@@ -285,58 +298,112 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
         scheduleFrame();
       });
     }
+  }
+
+  function warm() {
+    if (warmScheduled) return;
+    warmScheduled = true;
+    const prepare = () => {
+      context ??= canvas.getContext('2d');
+      for (const sides of supported) makeDie(sides, null, []);
+      prepareModel();
+    };
+    if (window.requestIdleCallback) window.requestIdleCallback(prepare, { timeout: 1000 });
+    else setTimeout(prepare, 0);
+  }
+
+  function setDice(animation, roll) {
+    const { result, omitted } = visualDice(roll, animation.compact ? 8 : 12, animation.pending);
+    const oldDice = animation.result ?? [];
+    animation.result = result;
+    animation.omitted = omitted;
+    animation.total = roll.total;
+    animation.color = /^#[\da-f]{6}$/i.test(roll.color) ? roll.color : defaultColor;
+    animation.hasD4 = result.some(die => die.customD4);
+    animation.columns = Math.min(result.length, animation.compact ? 4 : 6);
+    animation.rows = Math.ceil(result.length / animation.columns);
+    animation.poses = result.map((die, i) => {
+      if (oldDice[i]) die.spinSpeed = oldDice[i].spinSpeed;
+      return animation.poses?.[i] ?? { offsetX: 0, offsetY: 0, kickX: 0, kickY: 0,
+        tumbleX: 0, tumbleY: 0, rockX: 0, rockY: 0 };
+    });
+    if (animation.hasD4) prepareModel();
+    return result.length > 0;
+  }
+
+  function play(roll, name = '', pending = false) {
+    if (!Array.isArray(roll?.dice) || !roll.dice.length) return;
+    context ??= canvas.getContext('2d');
+    if (!context) return;
+    const compact = (width || window.innerWidth) < 430;
+    const animation = { compact, name, pending };
+    if (!setDice(animation, roll)) return;
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const duration = reduced || document.hidden ? 0 : 1310;
-    const columns = Math.min(result.length, compact ? 4 : 6);
+    animation.duration = reduced || document.hidden ? 0 : 1310;
     const occupied = new Set(Array.from(active, animation => animation.path));
     const available = throwPaths.filter((path, index) => index !== previousPath && !occupied.has(path));
     previousPath = available.length
       ? throwPaths.indexOf(available[Math.floor(Math.random() * available.length)])
       : chooseThrowPath(previousPath);
-    active.add({
-      result, omitted, name, total: roll.total, hasD4, compact, columns,
-      rows: Math.ceil(result.length / columns), path: throwPaths[previousPath],
-      color: /^#[\da-f]{6}$/i.test(roll.color) ? roll.color : defaultColor,
-      started: performance.now(), duration,
-      poses: result.map(() => ({ offsetX: 0, offsetY: 0, kickX: 0, kickY: 0,
-        tumbleX: 0, tumbleY: 0, rockX: 0, rockY: 0 })),
-    });
+    animation.path = throwPaths[previousPath];
+    animation.started = performance.now();
+    active.add(animation);
+    if (element.hidden) captionDirty = true;
     element.hidden = false;
     scheduleFrame();
+    return animation;
+  }
+
+  function begin(dice, color) {
+    const animation = play({ dice, color }, '', true);
+    if (!animation) return;
+    function cancel() {
+      if (!active.delete(animation)) return;
+      animation.caption?.remove();
+      if (active.size) scheduleFrame();
+      else hide();
+    }
+    function confirm(roll) {
+      if (!active.has(animation)) return false;
+      const now = performance.now();
+      const elapsed = Math.min(now - animation.started, animation.duration * pendingLimit);
+      animation.pending = false;
+      animation.started = now - elapsed;
+      animation.caption?.remove();
+      animation.caption = undefined;
+      animation.sprite = null;
+      if (!setDice(animation, roll)) cancel();
+      else scheduleFrame();
+      return true;
+    }
+    return { cancel, confirm };
   }
 
   function positionRoll(animation, now, step) {
     const { result, columns, rows, path, radius, landingX, landingY, duration, started } = animation;
     const fixed = animation.expiresAt !== undefined;
-    const time = duration ? Math.max(0, Math.min(1, (now - started) / duration)) : 1;
+    const cap = animation.pending ? pendingLimit : 1;
+    const time = duration ? Math.max(0, Math.min(cap, (now - started) / duration)) : 1;
+    animation.time = time;
     const remaining = (1 - time) ** 2;
-    result.forEach((die, i) => {
+    const damping = Math.exp(-step / 100);
+    result.forEach((_, i) => {
       const row = Math.floor(i / columns);
       const column = i % columns;
       const inRow = Math.min(columns, result.length - row * columns);
       const targetX = landingX + (column - (inRow - 1) / 2) * radius * 2.44;
       const targetY = landingY + (row - (rows - 1) / 2) * radius * 2.32 + Math.sin(i*4)*radius*.18;
       const progress = 1 - remaining * (1 + .14 * (i % 5) * time);
-      const [launchX, launchY] = path.launch.map(value => value === 0 || value === 1 ? value :
-        value + ((i % 5) - 2) * .045);
+      const spread = ((i % 5) - 2) * .045;
+      const [startX, startY] = path.launch;
+      const launchX = startX === 0 || startX === 1 ? startX : startX + spread;
+      const launchY = startY === 0 || startY === 1 ? startY : startY + spread;
       const pad = radius * 1.14;
       const x = rebound(launchX, targetX, pad, width-pad, path.tiles[0], progress);
       const y = rebound(launchY, targetY, pad, height-pad, path.tiles[1], progress);
-      let lift = Math.abs(Math.sin(time * Math.PI * 4)) * remaining;
-      let rest = [0.19, -0.24, (i % 3 - 1) * 0.12];
-      if (die.d4 && model) {
-        // Rock briefly around the face-down resting pose.
-        const hop = Math.min(3, Math.floor((1 - Math.sqrt(1 - time)) * 4));
-        const span = 7 - 2 * hop;
-        const t = (time * 16 - hop * (8 - hop)) / span;
-        lift = 4 * t * (1 - t) * (span / 7) ** 2;
-        const rock = Math.sin(time * Math.PI * 9) * (1-time) * 0.3;
-        rest = [rock, 0, 0];
-      }
       const pose = animation.poses[i];
       const oldX = pose.x ?? x, oldY = pose.y ?? y;
       if (!fixed && step) {
-        const damping = Math.exp(-step / 100);
         pose.offsetX = (pose.offsetX + pose.kickX * step) * damping;
         pose.offsetY = (pose.offsetY + pose.kickY * step) * damping;
         pose.kickX *= damping;
@@ -357,21 +424,28 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       pose.minY = pad;
       pose.maxY = height - pad;
       confineDie(pose);
-      pose.lift = radius * lift;
-      pose.angles = rest.map((angle, axis) => angle + path.spin[axis] * die.spinSpeed * remaining);
-      pose.rockFade = Math.min(1, (1 - time) * 8);
     });
   }
 
   function paintRoll(ctx, animation, settled) {
-    const { result, poses, radius, color } = animation;
+    const { result, poses, radius, color, time, path } = animation;
+    const remaining = (1 - time) ** 2;
+    const rockFade = Math.min(1, (1 - time) * 8);
+    const ordinaryLift = Math.abs(Math.sin(time * Math.PI * 4)) * remaining;
+    const hop = Math.min(3, Math.floor((1 - Math.sqrt(1 - time)) * 4));
+    const span = 7 - 2 * hop;
+    const t = (time * 16 - hop * (8 - hop)) / span;
+    const d4Lift = 4 * t * (1 - t) * (span / 7) ** 2;
+    const d4Rock = Math.sin(time * Math.PI * 9) * (1 - time) * .3;
     let tipVisible = false;
     result.forEach((die, index) => {
       const pose = poses[index];
-      const angles = [...pose.angles];
-      angles[0] += Math.max(-2, Math.min(2, pose.rockX)) * pose.rockFade;
-      angles[1] += Math.max(-2, Math.min(2, pose.rockY)) * pose.rockFade;
-      const height = Math.max(0, Math.min(pose.y - pose.minY, pose.lift));
+      const custom = die.customD4 && model;
+      const rest = custom ? [d4Rock, 0, 0] : [.19, -.24, (index % 3 - 1) * .12];
+      const angles = rest.map((angle, axis) => angle + path.spin[axis] * die.spinSpeed * remaining);
+      angles[0] += Math.max(-2, Math.min(2, pose.rockX)) * rockFade;
+      angles[1] += Math.max(-2, Math.min(2, pose.rockY)) * rockFade;
+      const height = Math.max(0, Math.min(pose.y - pose.minY, radius * (custom ? d4Lift : ordinaryLift)));
       if (drawDie(ctx, die, { x: pose.x, y: pose.y, radius, height,
         rotation: rotation(angles), color, settled, model })) tipVisible = true;
     });
@@ -402,8 +476,14 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
 
   function frame(now) {
     request = undefined;
-    fitCanvas();
-    positionCaption();
+    if (layoutDirty) {
+      fitCanvas();
+      layoutDirty = false;
+    }
+    if (captionDirty) {
+      positionCaption();
+      captionDirty = false;
+    }
     context.clearRect(0, 0, width, height);
     for (const animation of active) {
       if (now >= animation.expiresAt) {
@@ -443,6 +523,17 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     let nextCleanup = Infinity;
     for (const animation of active) {
       const { duration, started, name, total, omitted } = animation;
+      if (animation.pending) {
+        const flying = now - started < duration * pendingLimit;
+        paintRoll(context, animation, false);
+        moving ||= flying;
+        if (!flying && !animation.caption) {
+          animation.caption = element.ownerDocument.createElement('span');
+          animation.caption.textContent = 'Waiting for roll…';
+          output.append(animation.caption);
+        }
+        continue;
+      }
       if (now - started < duration) {
         paintRoll(context, animation, false);
         moving = true;
@@ -466,10 +557,13 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     else {
       // Resting dice are static. Wake only when a roll expires or another starts.
       lastFrame = undefined;
-      cleanup = setTimeout(scheduleFrame, Math.max(0, nextCleanup - performance.now()));
+      if (Number.isFinite(nextCleanup)) cleanup = setTimeout(scheduleFrame, Math.max(0, nextCleanup - performance.now()));
     }
   }
 
-  window.addEventListener('resize', scheduleFrame);
-  return { play, hide };
+  window.addEventListener('resize', () => {
+    layoutDirty = captionDirty = true;
+    scheduleFrame();
+  });
+  return { play, begin, warm, hide };
 }

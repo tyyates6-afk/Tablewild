@@ -1,6 +1,6 @@
 {
   "name": "tablewild",
-  "version": "1.1.13-beta",
+  "version": "1.1.14-beta",
   "private": true,
   "type": "module",
   "scripts": {
