@@ -10,10 +10,29 @@ import { spoons, eights } from './classic-cards.js';
 import { sketch } from './sketch.js';
 import { conquest } from './conquest.js';
 import { chess } from './chess.js';
+import { war } from './war.js';
+import { chickenFoot } from './chicken-foot.js';
+import { purrgatory } from './purrgatory.js';
+import { carpetball } from './carpetball.js';
+import { hexSettlement } from './hex-settlement.js';
+import { pool } from './pool.js';
+import { airHockey } from './air-hockey.js';
 import { requireMove } from './validation.js';
 import { wildlingColor } from './wildling-data.js';
 
-const engines = { blanks, holdem, blackjack, lier, market, mafia, fleet, spoons, eights, sketch, conquest, chess };
+const engines = { blanks, holdem, blackjack, lier, market, mafia, fleet, spoons, eights, sketch, conquest, chess,
+  war, 'chicken-foot': chickenFoot, purrgatory, carpetball, pool, 'air-hockey': airHockey, 'hex-settlement': hexSettlement };
+
+function roomContext(players) {
+  return { host: players[0]?.id, players: players.map(player => player.id) };
+}
+
+export function handleRoomDeparture(room, id, now) {
+  const engine = engines[room.game];
+  if (!engine.roomLeave) return false;
+  engine.roomLeave(room.match, id, now, roomContext(room.players));
+  return true;
+}
 
 export function handleDeparture(room, id, now) {
   const engine = engines[room.game];
@@ -38,7 +57,7 @@ export function move({ match, game, players }, id, action, now) {
     requireMove(match.phase === 'play' && match.actor === id, 'Wait for your turn.');
   }
   const previousRoll = match.rolls?.at(-1);
-  engine.move(match, id, action, now);
+  engine.move(match, id, action, now, roomContext(players));
   const roll = match.rolls?.at(-1);
   if (roll && roll !== previousRoll) {
     for (const side of roll.attack ? [roll.attack, roll.defense] : [roll]) {

@@ -1,10 +1,55 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { serveCampaignInbox } from './campaign-inbox.js';
+import { handler } from './supabase/functions/tablewild-tabletop/service.js';
 
 const host = '127.0.0.1';
 const port = Number(process.env.PORT || 4173);
+const localTabletop = process.env.TABLEWILD_LOCAL_TABLETOP === '1';
+const rooms = new Map();
+const handleTabletop = handler({
+  async create(code, state) {
+    const now = Date.now();
+    for (const [key, row] of rooms) if (row.expires <= now) rooms.delete(key);
+    if (rooms.size >= 100 || rooms.has(code)) throw new Error('Local room limit');
+    rooms.set(code, { state, revision: 1, expires: now + 86400000 });
+  },
+  async read(code) {
+    const row = rooms.get(code);
+    if (row?.expires > Date.now()) return structuredClone(row);
+  },
+  async commit(code, revision, state) {
+    if (rooms.get(code)?.revision !== revision) return false;
+    if (state.players.length) rooms.set(code, { state, revision: revision + 1, expires: Date.now() + 86400000 });
+    else rooms.delete(code);
+    return true;
+  },
+}, async () => null);
+
+async function serveTabletop(request, response) {
+  const origin = 'http://' + host + ':' + server.address().port;
+  if (request.headers.host !== new URL(origin).host
+    || (request.headers.origin && request.headers.origin !== origin)) {
+    response.writeHead(403).end();
+    return;
+  }
+  try {
+    const input = new Request(origin + '/local-tabletop', {
+      method: request.method, headers: request.headers,
+      ...(request.method === 'POST' && { body: Readable.toWeb(request), duplex: 'half' }),
+    });
+    const result = await handleTabletop(input);
+    response.writeHead(result.status, Object.fromEntries(result.headers));
+    if (result.body) await pipeline(Readable.fromWeb(result.body), response);
+    else response.end();
+  } catch {
+    if (!response.headersSent) response.writeHead(503);
+    response.end();
+  }
+}
 function localBuildInfo() {
   const options = { cwd: new URL('.', import.meta.url), encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
   try {
@@ -25,6 +70,23 @@ const files = {
   '/src/dice-board.css': ['src/dice-board.css', 'text/css; charset=utf-8'],
   '/src/tabletop-rules.css': ['src/tabletop-rules.css', 'text/css; charset=utf-8'],
   '/src/tabletop-rules.js': ['src/tabletop-rules.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-war.js': ['src/tabletop-war.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-war.css': ['src/tabletop-war.css', 'text/css; charset=utf-8'],
+  '/src/tabletop-chicken-foot.js': ['src/tabletop-chicken-foot.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-chicken-foot.css': ['src/tabletop-chicken-foot.css', 'text/css; charset=utf-8'],
+  '/src/tabletop-purrgatory.js': ['src/tabletop-purrgatory.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-purrgatory.css': ['src/tabletop-purrgatory.css', 'text/css; charset=utf-8'],
+  '/src/tabletop-carpetball.js': ['src/tabletop-carpetball.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-carpetball.css': ['src/tabletop-carpetball.css', 'text/css; charset=utf-8'],
+  '/src/tabletop-pool.js': ['src/tabletop-pool.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-pool.css': ['src/tabletop-pool.css', 'text/css; charset=utf-8'],
+  '/src/tabletop-air-hockey.js': ['src/tabletop-air-hockey.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-air-hockey.css': ['src/tabletop-air-hockey.css', 'text/css; charset=utf-8'],
+  '/supabase/functions/tablewild-tabletop/pool-table.js': ['supabase/functions/tablewild-tabletop/pool-table.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-hex-settlement.js': ['src/tabletop-hex-settlement.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-hex-settlement.css': ['src/tabletop-hex-settlement.css', 'text/css; charset=utf-8'],
+  '/supabase/functions/tablewild-tabletop/hex-island.js': ['supabase/functions/tablewild-tabletop/hex-island.js', 'text/javascript; charset=utf-8'],
+  '/supabase/functions/tablewild-tabletop/purrgatory-cards.js': ['supabase/functions/tablewild-tabletop/purrgatory-cards.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop.css': ['src/tabletop.css', 'text/css; charset=utf-8'],
   '/src/tabletop-room.css': ['src/tabletop-room.css', 'text/css; charset=utf-8'],
   '/src/tabletop-seats.js': ['src/tabletop-seats.js', 'text/javascript; charset=utf-8'],
@@ -122,6 +184,10 @@ const files = {
 };
 
 const server = createServer(async (request, response) => {
+  if (localTabletop && request.url.split('?', 1)[0] === '/local-tabletop') {
+    await serveTabletop(request, response);
+    return;
+  }
   if (request.url.split('?', 1)[0] === '/campaign-helper') {
     await serveCampaignInbox(request, response, new URL(request.url, 'http://localhost'));
     return;

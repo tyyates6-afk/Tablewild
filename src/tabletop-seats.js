@@ -50,7 +50,8 @@ export function mountSeats(stage, list, node) {
       const upper = index < back;
       const count = upper ? back : front;
       const slot = upper ? index : index - back;
-      const width = 24 / count;
+      const start = Math.round(slot * 24 / count);
+      const end = Math.round((slot + 1) * 24 / count);
       let seat = seats.get(player.id);
       if (!seat) {
         const el = node('li', '', 'table-seat');
@@ -69,13 +70,14 @@ export function mountSeats(stage, list, node) {
         seat.key = key;
       }
       const { el, caption } = seat;
-      el.style.gridColumn = (slot * width + 1) + ' / span ' + width;
+      el.style.gridColumn = (start + 1) + ' / span ' + (end - start);
       el.style.gridRow = upper ? 1 : 3;
       el.style.setProperty('--seat-offset', Math.abs(slot - (count - 1) / 2) * 13 + 'px');
       el.classList.toggle('seat-far', upper);
       el.classList.toggle('seat-near', !upper);
       el.classList.toggle('local-seat', player.id === room.me);
       el.classList.toggle('acting', room.match?.actor === player.id);
+      el.classList.toggle('ghost-seat', room.game === 'purrgatory' && !!room.match?.ghosts?.includes(player.id));
       const labels = node('div', '', 'seat-labels');
       if (room.host === player.id) labels.append(node('small', 'Host'));
       if (room.match?.judge === player.id) labels.append(node('small', 'Judge', 'gold'));

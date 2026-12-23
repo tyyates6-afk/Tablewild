@@ -3,6 +3,13 @@ import { chess, fleet, conquest } from './tabletop-boards.js';
 import { mafia, spoons, eights } from './tabletop-party.js';
 import { sketch } from './tabletop-ink.js';
 import { blackjack, lier, market } from './tabletop-more.js';
+import { war } from './tabletop-war.js';
+import { chickenFoot } from './tabletop-chicken-foot.js';
+import { purrgatory } from './tabletop-purrgatory.js';
+import { carpetball } from './tabletop-carpetball.js';
+import { hexSettlement } from './tabletop-hex-settlement.js';
+import { pool } from './tabletop-pool.js';
+import { airHockey } from './tabletop-air-hockey.js';
 
 export function seatDetails({ match: m, game }, p, item, node) {
   if (m.actor === p.id) item.classList.add('acting');
@@ -11,6 +18,17 @@ export function seatDetails({ match: m, game }, p, item, node) {
     return;
   }
   if (game === 'chess') return item.append(node('b', m.order[0] === p.id ? 'White' : 'Black'));
+  if (game === 'war') return item.append(node('b', m.counts[p.id] + ' cards'));
+  if (game === 'chicken-foot') return item.append(node('b', m.counts[p.id] + ' tiles'), node('small', p.score + ' pips'));
+  if (game === 'purrgatory') return item.append(node('b', m.ghosts.includes(p.id) ? 'Ghost' : 'Alive'),
+    node('small', m.counts[p.id] + ' cards'));
+  if (game === 'carpetball') return item.append(node('b', m.counts[p.id] + ' balls'));
+  if (game === 'hex-settlement') return item.append(node('b', p.score + ' renown'));
+  if (game === 'air-hockey') return item.append(node('b', p.score + ' goals'));
+  if (game === 'pool') {
+    const group = m.groups[p.id];
+    return item.append(node('b', group ? group + ' · ' + m.counts[group] + ' left' : 'Open table'));
+  }
   if (game === 'mafia') {
     const label = m.alive.includes(p.id) ? (m.winningSide ? m.reveals[p.id] : 'Alive') : 'Out · ' + m.reveals[p.id];
     return item.append(node('b',label));
@@ -123,14 +141,16 @@ function holdem({ match: m, me }, { $, node, request, player }) {
   $('answers').append(controls);
 }
 
-const renderers = { chess, fleet, conquest, mafia, spoons, eights, sketch, holdem, blackjack, lier, market };
+const renderers = { chess, fleet, conquest, mafia, spoons, eights, sketch, holdem, blackjack, lier, market,
+  war, 'chicken-foot': chickenFoot, purrgatory, carpetball, pool, 'air-hockey': airHockey, 'hex-settlement': hexSettlement };
 export function renderGame(room, ui) {
   const { $, node, player } = ui;
   const { last } = room.match;
-  if (room.game !== 'sketch') $('center').replaceChildren();
+  const persistent = room.game === 'sketch' || room.game === 'air-hockey';
+  if (!persistent) $('center').replaceChildren();
   renderers[room.game](room, { ...ui, pokerCards, button });
   if (last && room.game !== 'conquest') $('center').append(node('p', player(last.id).name + ' ' + last.text, 'last'));
-  if (player(room.me).waiting && room.game !== 'sketch') {
+  if (player(room.me).waiting && !persistent) {
     const out = player(room.me).out;
     $('center').append(node('p', out ? 'Out of chips · Watching'
       : games.find(g => g.id === room.game).fixed || ['market','lier'].includes(room.game) ? 'Watching until the next game' : 'Watching until the next deal'));

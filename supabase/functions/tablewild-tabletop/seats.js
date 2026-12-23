@@ -1,5 +1,5 @@
-export function seated(room) {
-  const order = room.players.map(p => p.id);
+export function seated(room, players = room.players) {
+  const order = players.map(p => p.id);
   room.match = {
     order, round: 1, turn: crypto.randomUUID(), phase: 'play', actor: null, advanceAt: null,
     hands: Object.fromEntries(order.map(id => [id, []])),

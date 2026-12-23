@@ -2,6 +2,8 @@ import { accountApi } from './account-api.js';
 import { recordBackendRevision } from './version.js';
 
 const endpoint = 'https://ulmohuyglnwvyrwktqfz.supabase.co/functions/v1/tablewild-tabletop';
+const local = globalThis.location?.hostname === '127.0.0.1'
+  && new URLSearchParams(location.search).get('localTabletop') === '1';
 let guestKey;
 
 function seatKey() {
@@ -15,11 +17,11 @@ function seatKey() {
 }
 
 export async function send(action) {
-  const token = await accountApi.accessToken();
+  const token = local ? null : await accountApi.accessToken();
   const headers = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = 'Bearer ' + token;
   else headers['X-Tablewild-Key'] = seatKey();
-  const response = await fetch(endpoint, {
+  const response = await fetch(local ? '/local-tabletop' : endpoint, {
     method: 'POST', headers, body: JSON.stringify(action),
     cache: 'no-store', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(15000),
   });

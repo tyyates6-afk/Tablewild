@@ -2,7 +2,19 @@
 
 The early releases below are reconstructed from Git history. The versioning baseline was **v1.1.11 Beta** at `3f9fd70`. Published test and fix checkpoints count as patch releases. Substantial feature milestones advance the minor version and reset the patch to zero, as with the completed dice set in v1.2.0. The current version lives in `package.json`.
 
-## v1.3.0 Beta — next release
+## v1.4.0 Beta — local development
+
+- Play War with two players, synchronized ready and reveal controls, private shuffled piles, and an illustrated rulebook.
+- Play thirteen rounds of Chicken Foot with private racks, four opening branches, three toes on later doubles, and a zoomable board and score ledger.
+- Play Purrgatory with two to five players. Draw from a private deck, respond to Rifts, and revive ghosts with secret reinsertion.
+- Play Carpetball with seven-ball opening racks, equal-throw replies, shared shot replays, and optional winner-stays spectator lines. A tie in the seven-ball tiebreak pauses before the provisional extension.
+- Play Eight-Ball Pool with called shots, solids and stripes, ball in hand, and break options and fouls based on WPA rules.
+- Play Air Hockey to seven with simultaneous mallet controls, server-validated goals, connection status, and a pause if either player disconnects.
+- Play Hex Settlement with a generated island, snake-order founding draft, shared production dice, private supplies and plans, and confirmed player trades.
+- Add Hand and Foot’s confirmed private dealing and scoring components for future integration.
+- Send messages in Tabletop room chat. Run isolated two-client games against the opt-in local room server.
+
+## v1.3.0 Beta — previous development milestone
 
 - Choose a quick-roll quantity up to 100. Each click creates a separate roll, and dice from one click share a result.
 - Render dice directly on the overhead WebGL overlay, with scattered landings and a smooth transition from pending previews to confirmed faces. Tabletop rolls use the originating Wildling’s color.

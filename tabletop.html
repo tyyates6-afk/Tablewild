@@ -12,6 +12,13 @@
   <link rel="stylesheet" href="./src/dice-board.css">
   <link rel="stylesheet" href="./src/version.css">
   <link rel="stylesheet" href="./src/tabletop-rules.css">
+  <link rel="stylesheet" href="./src/tabletop-war.css">
+  <link rel="stylesheet" href="./src/tabletop-chicken-foot.css">
+  <link rel="stylesheet" href="./src/tabletop-purrgatory.css">
+  <link rel="stylesheet" href="./src/tabletop-carpetball.css">
+  <link rel="stylesheet" href="./src/tabletop-pool.css">
+  <link rel="stylesheet" href="./src/tabletop-air-hockey.css">
+  <link rel="stylesheet" href="./src/tabletop-hex-settlement.css">
   <script type="module" src="./src/tabletop.js"></script>
   <script type="module" src="./src/version.js"></script>
 </head>
@@ -73,6 +80,14 @@
         </div>
       </div>
       <details class="table-emotes"><summary>Emotes</summary><div id="emote-buttons"></div></details>
+      <details class="table-chat">
+        <summary>Table chat</summary>
+        <ol id="table-messages" role="log" aria-label="Table messages"></ol>
+        <form id="table-chat-form">
+          <input id="table-message" aria-label="Message to the table" maxlength="240" required>
+          <button type="submit">Send</button>
+        </form>
+      </details>
       <span class="sr-only" id="emote-status" role="status"></span>
       <section id="hand" hidden>
         <div class="hand-bar">

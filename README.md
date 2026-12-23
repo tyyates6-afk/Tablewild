@@ -42,6 +42,10 @@ Use **Manage table** to return everyone to the game selector or remove a disconn
 
 The standalone page uses the `tablewild-tabletop` Edge Function and its own migration. Only the function reads the complete room. The shared `catalog.js` contains game descriptions, `room.js` handles membership, and `games.js` dispatches actions to each game's rules module. Each game provides its own player view. Card games use `deck.js` for draws and shuffling. Run `node --test tests/tabletop.test.js tests/tabletop-games.test.js` to exercise them without a network connection.
 
+For isolated multiplayer development on Windows, start the server in PowerShell with `$env:TABLEWILD_LOCAL_TABLETOP='1'` followed by `npm start`. Open [local Tabletop Mode](http://127.0.0.1:4173/tabletop.html?localTabletop=1), create a room, and open the invite in a second tab or browser profile. Local rooms use guest seats and stay in memory until the server exits. Run `node tests/tabletop-browser.mjs` for an isolated multiplayer browser check with Chrome installed.
+
+Game engines call `seated(room, players)` to establish the active order and scores. `start` builds authoritative state, `move` validates each action, and `view` explicitly projects public state and the requesting seat’s private data and legal actions. Sequential actions consume the current turn token. Simultaneous engines validate their own participants and consume the token when their decision window ends. Optional `next` resolves timed transitions and `leave` can preserve a match when an active seat departs. The browser renders the projected view and submits action intent. Room membership, chat, seat identity and optimistic write retries belong to the room service.
+
 ## Use the table
 
 - **Campaigns.** The home page lists your campaigns. Pick **GM mode** or **Player mode** on any campaign card. Use **New campaign** to start with a blank table. The previous saved table appears as your first campaign.

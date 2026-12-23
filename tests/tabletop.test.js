@@ -12,6 +12,24 @@ function table(count = 3) {
   return room;
 }
 
+test('table chat is shared with spectators and retains a bounded backlog on reconnect', () => {
+  const room = table();
+  const turn = room.match.turn;
+  updateRoom(room, 'watch', { type: 'join', name: 'Watcher' }, 0);
+  assert.throws(() => updateRoom(room, 'unknown', { type: 'table-chat', text: 'Hi' }, 0));
+  assert.throws(() => updateRoom(room, 'watch', { type: 'table-chat', text: '  ' }, 0));
+  assert.throws(() => updateRoom(room, 'watch', { type: 'table-chat', text: 'a'.repeat(241) }, 0));
+  updateRoom(room, 'watch', { type: 'table-chat', text: ' hello  table ' }, 0);
+  assert.throws(() => updateRoom(room, 'watch', { type: 'table-chat', text: 'Again' }, 1));
+  assert.equal(viewRoom(room, 'seat0', 1).chat.at(-1).text, 'hello table');
+  for (let i = 1; i <= 40; i++) updateRoom(room, 'seat0', { type: 'table-chat', text: String(i) }, i * 750);
+  const reconnected = viewRoom(room, 'watch', 31000);
+  assert.equal(reconnected.chat.length, 40);
+  assert.equal(reconnected.chat.at(-1).name, 'Host');
+  assert.equal(reconnected.chat.at(-1).text, '40');
+  assert.equal(reconnected.match.turn, turn);
+});
+
 test('draw and recycle only discarded cards', () => {
   const pile = deck([1, 2, 3]);
   const [held, played] = draw(pile, 2);

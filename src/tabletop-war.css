@@ -1,0 +1,83 @@
+.war-table {
+  --war-card-width: clamp(40px, 11vw, 82px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .86fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: clamp(6px, 2vw, 22px);
+  max-width: 690px;
+  margin: auto;
+}
+
+.war-seat, .war-pot {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: clamp(8px, 1.5vw, 16px);
+  padding: clamp(8px, 2vw, 20px) 4px;
+  min-width: 0;
+  border: 1px solid #d6c5ef;
+  border-radius: clamp(12px, 3vw, 24px);
+  overflow-wrap: anywhere;
+}
+
+.war-seat { background: #f9f6ffad }
+.war-pot { align-content: center; background: #f0e9fc; border-style: dashed }
+.war-seat h3, .war-pot h2 { margin: 0; font-size: clamp(.9rem, 2.3vw, 1.2rem) }
+.war-pile { display: flex; align-items: center; justify-content: center; gap: clamp(5px, 1.5vw, 13px) }
+.war-pile .war-count { font-size: clamp(.72rem, 1.7vw, .98rem); font-weight: 700 }
+.war-pot .war-count { font-size: clamp(.92rem, 2vw, 1.15rem) }
+.war-seat-state, .war-pot small { line-height: 1.25 }
+
+.war-back {
+  border: 2px solid #ede3ff;
+  background: repeating-linear-gradient(45deg, #d6c0f540 0 1px, transparent 1px 6px),
+    repeating-linear-gradient(-45deg, #d6c0f540 0 1px, transparent 1px 6px),
+    linear-gradient(140deg, #764bb0, #352569);
+}
+
+.war-stack, .war-pot-stack {
+  display: block;
+  width: clamp(18px, 4vw, 32px);
+  aspect-ratio: .72;
+  border-radius: 5px;
+}
+.war-pot-stack { width: clamp(24px, 6vw, 44px) }
+.war-stack-layered { box-shadow: 2px 2px #9e80cb, 4px 4px #65489b }
+.war-stack-empty { border: 1px dashed #9477b8 }
+
+.war-card-slot {
+  width: var(--war-card-width);
+  aspect-ratio: .72;
+  border: 1px dashed #a690c063;
+  border-radius: 8px;
+  perspective: 420px;
+}
+.war-card-revealed { border: 0 }
+.war-flip { position: relative; width: 100%; height: 100%; transform-style: preserve-3d }
+.war-flip-in { animation: war-flip .44s cubic-bezier(.24,.66,.25,1) both }
+.war-flip > :is(.war-front,.war-back) {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  border-radius: 8px;
+  backface-visibility: hidden;
+}
+.war-flip > .war-back { transform: rotateY(180deg) }
+.war-front .poker-card { width: 100%; height: 100% }
+.war-winning-card .poker-card { outline: 2px solid #ac7027; outline-offset: 2px }
+
+#room[data-game=war] .war-action { min-width: min(12rem, 100%); min-height: 44px }
+
+@keyframes war-flip {
+  from { transform: rotateY(180deg) scale(.88) }
+  to { transform: rotateY(0) scale(1) }
+}
+
+@media (max-width: 420px) {
+  .war-pile { flex-direction: column }
+  .war-table { gap: 5px }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .war-flip-in { animation: none }
+}

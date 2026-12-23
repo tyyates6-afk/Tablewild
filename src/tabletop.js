@@ -14,9 +14,14 @@ const game = id => games.find(g => g.id === id);
 const player = id => room.players.find(p => p.id === id);
 const invite = new URLSearchParams(location.hash.slice(1)).get('table');
 const activeKey = 'tablewild-active-table';
+const locationBase = location.pathname + location.search;
 let room, timer, busy = false, joining = false, sequence = 0;
 let selected = [];
 let clockOffset = 0;
+let lastMessage;
+let realtimeInput;
+let realtimeResync = false;
+let lastLatency = null;
 
 function node(tag, text, className = '') {
   const el = document.createElement(tag);
@@ -48,8 +53,21 @@ for (const [emote, label] of Object.entries(emotes)) {
   $('emote-buttons').append(button);
 }
 
-function gameplayView({ players, gestures, ...data }) {
+function gameplayView({ players, gestures, chat, ...data }) {
   return { ...data, players: players.map(({ appearance, ...seat }) => seat) };
+}
+
+function drawChat(messages = []) {
+  const latest = messages.at(-1)?.id;
+  if (latest === lastMessage) return;
+  lastMessage = latest;
+  const list = $('table-messages');
+  list.replaceChildren(...messages.map(({ name, text }) => {
+    const row = node('li', '');
+    row.append(node('strong', name), document.createTextNode(' ' + text));
+    return row;
+  }));
+  list.scrollTop = list.scrollHeight;
 }
 
 function notice(message = '') {
@@ -74,7 +92,11 @@ function warning(id, spec) {
 }
 
 const rulesFor = (spec, colorMode) => spec.id === 'eights' && colorMode ? colorRules : spec.rules;
-const playerLimit = spec => spec.id === 'chess' ? '2 players · Up to 6 spectators' : spec.min + '–' + capacity + ' players';
+const playerLimit = spec => {
+  const max = spec.max ?? (spec.id === 'chess' ? 2 : capacity);
+  const players = (spec.min === max ? max : spec.min + '–' + max) + ' players';
+  return max === capacity ? players : players + ' · Up to ' + (capacity - spec.min) + ' spectators';
+};
 function describe() {
   const spec = game($('game').value);
   $('power').parentElement.hidden = spec.id !== 'eights';
@@ -108,13 +130,18 @@ function lobby() {
   seating.clear();
   $('emote-status').textContent = '';
   selected = [];
+  realtimeInput = null;
+  realtimeResync = false;
+  lastLatency = null;
   clearTimeout(timer);
   $('settings').close();
   $('play-card').close();
   $('entry').hidden = $('home').hidden = false;
   $('room').hidden = $('tools').hidden = true;
   for (const id of ['cards', 'answers', 'players', 'center', 'seats', 'status', 'hint']) $(id).replaceChildren();
-  history.replaceState(null, '', location.pathname);
+  history.replaceState(null, '', locationBase);
+  drawChat();
+  $('table-message').value = '';
   try { sessionStorage.removeItem(activeKey); } catch {}
   mode(false);
 }
@@ -132,15 +159,17 @@ async function request(action, poll = false) {
   let delay = 2200;
   try {
     const fly = capturePlay(room, action);
+    const sentAt = performance.now();
     const { serverTime, ...data } = await send({
       code: room?.code, selection: room?.selection, turn: room?.match?.turn,
       appearance: guestAppearance(), ...action,
     });
     if (seq !== sequence) return;
+    lastLatency = Math.round(performance.now() - sentAt);
     if (serverTime) clockOffset = serverTime - Date.now();
     if (data.left) return lobby();
     if (!room) {
-      history.replaceState(null, '', '#table=' + data.code);
+      history.replaceState(null, '', locationBase + '#table=' + data.code);
       try { sessionStorage.setItem(activeKey, data.code); } catch {}
       $('entry').hidden = $('home').hidden = true;
       $('room').hidden = $('tools').hidden = false;
@@ -154,18 +183,28 @@ async function request(action, poll = false) {
     if (!room || room.game !== data.game || room.powerups !== data.powerups) {
       closeBook?.();
       closeBook = mountRulebook({ gameId: data.game, anchor: $('title').parentElement, powerups: data.powerups });
-      if (['conquest', 'market'].includes(data.game)) dice.warm();
+      if (['conquest', 'market', 'hex-settlement'].includes(data.game)) dice.warm();
     }
-    if (fresh) dice.hide();
+    if (fresh) {
+      dice.hide();
+      realtimeInput = null;
+      realtimeResync = false;
+    }
     // A seated observer can receive the start and first throw in one poll.
     const lastRoll = !room ? Infinity : fresh ? 0 : room.match?.rolls?.at(-1)?.id ?? 0;
     room = data;
+    drawChat(room.chat);
+    if (action.type === 'table-chat' && $('table-message').value.trim() === action.text) $('table-message').value = '';
     seating.draw(room);
     seating.animate(room, Date.now() + clockOffset);
     $('table-stage').classList.toggle('holding-private', !!room.match?.hand?.length
       && ['blanks', 'eights', 'holdem', 'lier', 'spoons', 'blackjack'].includes(room.game));
     if (room.match && ['sketch','spoons'].includes(room.game)) delay = room.game === 'sketch' ? 850 : 600;
-    if (room.match?.phase === 'play' && room.game === 'conquest') delay = 1000;
+    if (room.match?.phase === 'play' && ['conquest', 'hex-settlement'].includes(room.game)) delay = 1000;
+    if (room.match?.phase === 'play' && ['carpetball', 'pool'].includes(room.game)) delay = 550;
+    if (room.match && room.match.phase !== 'finished' && room.game === 'air-hockey') {
+      delay = room.match.order.includes(room.me) ? 65 : 130;
+    }
     if (changed) {
       // Keep a bid in progress when another bidder submits.
       const price = !newTurn && $('answers').querySelector('input');
@@ -203,7 +242,7 @@ async function request(action, poll = false) {
         dice.play({
           dice: event.dice.map(value => ({ sides: 6, value })),
           color: event.color ?? (seat && wildlingColor(seat)),
-          total: room.game === 'market' ? a + ' + ' + b + ' = ' + (a+b) : a + ' vs ' + b,
+          total: ['market', 'hex-settlement'].includes(room.game) ? a + ' + ' + b + ' = ' + (a+b) : a + ' vs ' + b,
         }, event.name ?? seat?.name);
       }
     }
@@ -211,6 +250,11 @@ async function request(action, poll = false) {
   } catch (error) {
     if (seq !== sequence) return;
     if ([401, 403, 404].includes(error.status) && room) lobby();
+    if (poll && room?.game === 'air-hockey' && action.type !== 'sync' && [400, 409].includes(error.status)) {
+      realtimeResync = true;
+      delay = 90;
+      return;
+    }
     delay = 5000;
     notice(poll && room ? 'Reconnecting… ' + error.message : error.message);
   } finally {
@@ -222,7 +266,12 @@ async function request(action, poll = false) {
     }
   }
 }
-function sync() { if (room) request({ type: 'sync' }, true); }
+function sync() {
+  if (!room || busy) return;
+  const input = !document.hidden && !realtimeResync && realtimeInput?.();
+  realtimeResync = false;
+  request(input || { type: 'sync' }, true);
+}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 
 function render() {
@@ -242,7 +291,7 @@ function render() {
     : room.powerups ? match && !match.colorDeck ? 'Power-ups on' : 'Color Clash' : spec.format;
   $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + format;
   $('room-code').textContent = room.code;
-  $('start').hidden = !waiting || me !== host;
+  $('start').hidden = !waiting || me !== host || (Boolean(match) && Boolean(spec.rematchInGame));
   $('start').disabled = missing > 0;
   $('start').textContent = match ? 'Play again' : 'Start game';
   $('hand').hidden = true;
@@ -264,7 +313,11 @@ function render() {
     return;
   }
 
-  if (room.game !== 'blanks') return renderGame(room, { $, node, request, player, now: () => Date.now() + clockOffset });
+  if (room.game !== 'blanks') return renderGame(room, {
+    $, node, request, player, now: () => Date.now() + clockOffset,
+    setRealtimeInput: read => { realtimeInput = read; },
+    latency: () => lastLatency,
+  });
 
   const judging = match.judge === me;
   const canPick = match.phase === 'judge' && judging;
@@ -326,6 +379,11 @@ function markCards() {
 }
 
 $('submit').onclick = () => request({ type: 'play', cards: [...selected] });
+$('table-chat-form').onsubmit = event => {
+  event.preventDefault();
+  const text = $('table-message').value.trim();
+  if (text) request({ type: 'table-chat', text });
+};
 $('start').onclick = () => request({ type: 'start' });
 $('claim').onclick = () => request({ type: 'claim' });
 $('leave').onclick = () => {

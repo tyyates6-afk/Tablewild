@@ -571,3 +571,14 @@ header #edit-wildling:hover { border-color: var(--accent) }
   .city-board .market-dice { min-width: 55px; font-size: 1.35rem }
   .city-board .market-pieces b { min-width: 9px; padding: 1px }
 }
+.table-chat { width: min(100%, 38rem); margin: .75rem auto; }
+.table-chat summary { cursor: pointer; }
+#table-messages { max-height: 12rem; overflow: auto; padding: 0; list-style: none; overflow-wrap: anywhere; }
+#table-messages li { margin-block: .4rem; }
+#table-messages strong { margin-inline-end: .35rem; color: #e5bcff; }
+#table-chat-form { display: flex; gap: .5rem; padding: 0; border: 0; background: none; box-shadow: none; }
+#table-message { flex: 1; min-width: 0; }
+.table-seat.ghost-seat .seat-figure {
+  opacity: .66;
+  filter: grayscale(.75) drop-shadow(0 0 10px #b7a6ff);
+}

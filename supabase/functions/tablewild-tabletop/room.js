@@ -1,5 +1,5 @@
 import { games, capacity } from './catalog.js';
-import { start, nextRound, move, viewMatch, handleDeparture } from './games.js';
+import { start, nextRound, move, viewMatch, handleDeparture, handleRoomDeparture } from './games.js';
 import { requireMove } from './validation.js';
 import { emotes, normalizeWildling, publicGesture, seatWildling } from './wildling-data.js';
 
@@ -34,8 +34,10 @@ function removePlayer(room, id, now) {
   room.players.splice(index, 1);
   if (!index) room.hostSeen = now;
   const match = room.match;
-  if (!match?.hands[id]) return;
+  if (!match) return;
   const { min } = games.find(g => g.id === room.game);
+  if (room.players.length >= min && handleRoomDeparture(room, id, now)) return;
+  if (!match.hands[id]) return;
   if (room.players.length < min || match.phase === 'finished'
     || (room.game === 'market' && match.order.length <= min)) {
     selectGame(room, room.game);
@@ -72,6 +74,16 @@ export function updateRoom(room, identity, action, now) {
     case 'join':
     case 'sync':
     case 'appearance': return changed;
+    case 'table-chat': {
+      const text = typeof action.text === 'string' ? action.text.trim().replace(/\s+/g, ' ') : '';
+      requireMove(text && text.length <= 240, 'Enter a message up to 240 characters.');
+      requireMove(now - (me.lastMessageAt ?? -Infinity) >= 750, 'Wait a moment before sending again.');
+      me.lastMessageAt = now;
+      room.chat = [...(room.chat ?? []).slice(-39), {
+        id: crypto.randomUUID(), name: me.name, seat: me.id, text, at: now,
+      }];
+      break;
+    }
     case 'emote': {
       requireMove(typeof action.emote === 'string' && Object.hasOwn(emotes, action.emote), 'Choose an emote.');
       requireMove(now - (me.lastEmoteAt ?? -Infinity) >= 1200, 'Give your Wildling a moment.');
@@ -96,6 +108,8 @@ export function updateRoom(room, identity, action, now) {
       } else if (action.type === 'switch') selectGame(room, action.game, action.powerups, action.conquestMode);
       else {
         requireMove(!room.match || room.match.phase === 'finished', 'A game is already running.');
+        requireMove(!room.match || !games.find(game => game.id === room.game).rematchInGame,
+          'Use the next match control at the table.');
         start(room, 1, null, now);
         room.selection = crypto.randomUUID();
       }
@@ -121,6 +135,7 @@ export function viewRoom(room, identity, now) {
     me: me.id, host: room.players[0].id, game: room.game, selection: room.selection,
     canClaim: now - room.hostSeen > 120000, powerups: !!room.powerups,
     conquestMode: room.conquestMode ?? 'classic',
+    chat: room.chat ?? [],
     gestures: (room.gestures ?? []).filter(event => now - event.at < 8000),
     players: room.players.map(({ id, name, appearance }) => ({
       id, name, appearance: appearance ?? seatWildling(id),

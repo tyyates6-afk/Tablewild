@@ -1,4 +1,19 @@
+import { warBook } from './tabletop-war.js';
+import { chickenFootBook } from './tabletop-chicken-foot.js';
+import { purrgatoryBook } from './tabletop-purrgatory.js';
+import { carpetballBook } from './tabletop-carpetball.js';
+import { hexSettlementBook } from './tabletop-hex-settlement.js';
+import { poolBook } from './tabletop-pool.js';
+import { airHockeyBook } from './tabletop-air-hockey.js';
+
 export const books = {
+  war: warBook,
+  'chicken-foot': chickenFootBook,
+  purrgatory: purrgatoryBook,
+  carpetball: carpetballBook,
+  pool: poolBook,
+  'air-hockey': airHockeyBook,
+  'hex-settlement': hexSettlementBook,
   "blanks": {
     "title": "Cards Against People",
     "setup": "Each player receives ten white cards. The game deals a black prompt and assigns a judge.",
@@ -230,7 +245,7 @@ export function mountRulebook({ gameId, powerups, anchor }) {
     reference.href = book.reference;
     reference.target = '_blank';
     reference.rel = 'noopener noreferrer';
-    reference.textContent = 'Hasbro’s Risk rules reference';
+    reference.textContent = book.referenceLabel ?? 'Rules reference';
     dialog.append(reference);
   }
   document.body.append(dialog);
