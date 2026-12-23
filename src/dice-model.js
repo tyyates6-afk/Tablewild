@@ -1,6 +1,8 @@
-// Only the export profile in tools/export-d4.py is supported. No scene graph,
+export const diceModelNames = ['d4', 'd6', 'd8', 'd10', 'd12', 'd20', 'd10-tens', 'd10-ones'];
+
+// Only the dice asset export profile is supported. No scene graph,
 // textures, interleaving, compression or runtime glTF dependency.
-export function readDie(buffer) {
+export function readDie(buffer, kind = 'd4') {
   const header = new DataView(buffer);
   const length = header.getUint32(12, true);
   if (header.getUint32(0,true) !== 0x46546c67 || header.getUint32(4,true) !== 2 ||
@@ -18,13 +20,25 @@ export function readDie(buffer) {
   }
   const parts = model.meshes[0].primitives;
   if (parts.length !== 2) throw Error('Expected body and engraving');
-  // Ignore cached single-face models. Their result convention is incompatible.
-  const tips = [1, 2, 3, 4].map(value => {
-    const matrix = model.nodes[0].extras?.['tip' + value];
+  const extras = model.nodes[0].extras ?? {};
+  function pose(key) {
+    const matrix = extras[key];
     if (!Array.isArray(matrix) || matrix.length !== 9 || !matrix.every(Number.isFinite))
-      throw Error('Missing d4 tip pose');
+      throw Error('Missing dice pose ' + key);
     return [matrix.slice(0, 3), matrix.slice(3, 6), matrix.slice(6)];
-  });
+  }
+  let tips, faces;
+  if (kind === 'd4') {
+    // Keep the original tip-reading d4 asset and its calibrated poses.
+    tips = [1, 2, 3, 4].map(value => pose('tip' + value));
+    faces = new Map(tips.map((tip, i) => [String(i + 1), d4RestPose(tip)]));
+  } else {
+    const sides = Number(/^d(\d+)/.exec(kind)?.[1]);
+    const glyphs = Array.from({ length: sides }, (_, i) =>
+      kind === 'd10-tens' ? i + '0' : String(kind === 'd10-ones' ? i : i + 1));
+    if (!glyphs.length) throw Error('Unknown die ' + kind);
+    faces = new Map(glyphs.map(label => [label, pose('face_' + label)]));
+  }
   const geometry = parts.map(({ attributes, indices, material }) => {
     const position = data(attributes.POSITION), normal = data(attributes.NORMAL), index = data(indices, true);
     if (!index.length || index.length % 3 || position.length !== normal.length ||
@@ -32,7 +46,7 @@ export function readDie(buffer) {
     const color = model.materials[material].pbrMetallicRoughness.baseColorFactor.slice(0,3);
     return { position, normal, index, color };
   });
-  return { parts: geometry, tips };
+  return { parts: geometry, tips, faces };
 }
 
 const modelScale = 0.98;
@@ -66,9 +80,8 @@ function drawContactShadow(ctx, x, y, radius, lift) {
   ctx.restore();
 }
 
-function renderer({ parts, tips }) {
-  const restPoses = tips.map(d4RestPose);
-  // Reuse one tiny transparent depth buffer for every d4 on the 2D board.
+function renderer() {
+  // One shader and transparent depth buffer are shared by the entire set.
   const tile = document.createElement('canvas');
   tile.width = tile.height = 192;
   const gl = tile.getContext('webgl', { alpha: true, antialias: true, powerPreference: 'low-power' });
@@ -120,64 +133,89 @@ function renderer({ parts, tips }) {
     gl.bufferData(target, data, gl.STATIC_DRAW);
     return buffer;
   }
-  const draws = parts.map(({ position, normal, index, color }, i) => {
-    const indices = upload(gl.ELEMENT_ARRAY_BUFFER, index);
-    const bind = Object.entries({ position, normal }).map(([name, data]) => {
-      const location = gl.getAttribLocation(program, name);
-      const buffer = upload(gl.ARRAY_BUFFER, data);
-      gl.enableVertexAttribArray(location);
-      return () => {
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 0, 0);
+  const tintCache = new Map();
+  let warmed = false;
+
+  function prepare({ parts, faces }) {
+    if (gl.isContextLost()) return null;
+    const draws = parts.map(({ position, normal, index, color }, i) => {
+      const indices = upload(gl.ELEMENT_ARRAY_BUFFER, index);
+      const bind = Object.entries({ position, normal }).map(([name, data]) => {
+        const location = gl.getAttribLocation(program, name);
+        const buffer = upload(gl.ARRAY_BUFFER, data);
+        gl.enableVertexAttribArray(location);
+        return () => {
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          gl.vertexAttribPointer(location, 3, gl.FLOAT, false, 0, 0);
+        };
+      });
+      return (tint, neutral, bodyColor) => {
+        bind.forEach(fn => fn());
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
+        const base = i === 0 || neutral ? tint ?? bodyColor : color;
+        gl.uniform4f(pigment, ...base, neutral ? 0 : i);
+        gl.drawElements(gl.TRIANGLES, index.length, gl.UNSIGNED_SHORT, 0);
       };
     });
-    return (tint, neutral, bodyColor) => {
-      bind.forEach(fn => fn());
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices);
-      const base = i === 0 || neutral ? tint ?? bodyColor : color;
-      gl.uniform4f(pigment, ...base, neutral ? 0 : i);
-      gl.drawElements(gl.TRIANGLES, index.length, gl.UNSIGNED_SHORT, 0);
-    };
-  });
-  if (gl.getError() !== gl.NO_ERROR) return null;
-  const tintCache = new Map();
-  function draw(ctx, value, rotate, color, x, y, radius, lift) {
-    if (gl.isContextLost()) return false;
-    const camera = d4OverheadPose(restPoses[(value ?? 1) - 1].map(rotate));
-    if (!tintCache.has(color)) {
-      if (tintCache.size >= 64) tintCache.delete(tintCache.keys().next().value);
-      tintCache.set(color, color.toLowerCase() === '#bfa5ff' ? null :
-        [1,3,5].map(i => 0.005 + 0.16 * (parseInt(color.slice(i,i+2),16)/255) ** 2.2));
+    if (gl.getError() !== gl.NO_ERROR) return null;
+    const neutral = faces.values().next().value;
+
+    function draw(ctx, label, rotate, color, x, y, radius, lift) {
+      if (gl.isContextLost()) return false;
+      const target = label == null ? neutral : faces.get(String(label));
+      if (!target) return false;
+      const camera = d4OverheadPose(target.map(rotate));
+      if (!tintCache.has(color)) {
+        if (tintCache.size >= 64) tintCache.delete(tintCache.keys().next().value);
+        tintCache.set(color, color.toLowerCase() === '#bfa5ff' ? null :
+          [1,3,5].map(i => 0.005 + 0.16 * (parseInt(color.slice(i,i+2),16)/255) ** 2.2));
+      }
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.uniformMatrix3fv(pose, false, camera.flat());
+      draws.forEach(draw => draw(tintCache.get(color), label == null, parts[0].color));
+      drawContactShadow(ctx, x, y, radius, lift);
+      // A small increase in scale conveys lift without shifting its footprint.
+      const size = radius + lift * .2;
+      ctx.drawImage(tile, x-size, y-size, size*2, size*2);
+      return true;
     }
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.uniformMatrix3fv(pose, false, camera.flat());
-    draws.forEach(draw => draw(tintCache.get(color), value === null, parts[0].color));
-    drawContactShadow(ctx, x, y, radius, lift);
-    // A small increase in scale conveys lift without shifting its footprint.
-    const size = radius + lift * .2;
-    ctx.drawImage(tile, x-size, y-size, size*2, size*2);
-    return true;
+    // Warm shared shader execution and the WebGL-to-Canvas copy once.
+    if (!warmed) {
+      warmed = true;
+      const preview = document.createElement('canvas');
+      preview.width = preview.height = tile.width;
+      const context = preview.getContext('2d');
+      if (context) draw(context, null, vector => vector, '#bfa5ff', tile.width / 2, tile.height / 2, tile.width / 2, 0);
+    }
+    return draw;
   }
-  // Warm shader execution and the WebGL-to-Canvas copy before publishing the
-  // renderer. Some drivers defer that work until the first actual draw.
-  const preview = document.createElement('canvas');
-  preview.width = preview.height = tile.width;
-  const context = preview.getContext('2d');
-  if (context) draw(context, null, vector => vector, '#bfa5ff', tile.width / 2, tile.height / 2, tile.width / 2, 0);
-  return draw;
+  return prepare;
 }
 
-let pending;
-export function loadD4() {
-  pending ??= Promise.resolve().then(() => fetch(new URL('../assets/dice/d4.glb?tip=1', import.meta.url)))
-    .then(response => response.arrayBuffer()).then(readDie)
+const loading = new Map();
+let prepareModel;
+export function loadDiceModel(name) {
+  if (!diceModelNames.includes(name) || prepareModel === null) return Promise.resolve(null);
+  if (loading.has(name)) return loading.get(name);
+  const file = name === 'd4' ? 'd4.glb?tip=1' : name + '.glb';
+  const pending = fetch(new URL('../assets/dice/' + file, import.meta.url))
+    .then(response => {
+      if (!response.ok) throw Error('Dice asset unavailable');
+      return response.arrayBuffer();
+    }).then(buffer => readDie(buffer, name))
     .then(die => new Promise(resolve => {
       const prepare = () => {
-        try { resolve(renderer(die)); }
+        try {
+          if (prepareModel === undefined) prepareModel = renderer();
+          resolve(prepareModel?.(die) ?? null);
+        }
         catch { resolve(null); }
       };
       if (window.requestIdleCallback) window.requestIdleCallback(prepare, { timeout: 1000 });
       else setTimeout(prepare, 0);
     })).catch(() => null);
+  loading.set(name, pending);
   return pending;
 }
+
+export const loadD4 = () => loadDiceModel('d4');

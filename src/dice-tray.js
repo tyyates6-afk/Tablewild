@@ -1,4 +1,4 @@
-import { loadD4 } from './dice-model.js';
+import { diceModelNames, loadDiceModel } from './dice-model.js';
 import { confineDie, resolveDiceContacts } from './dice-collisions.js';
 
 const defaultColor = '#bfa5ff';
@@ -76,7 +76,7 @@ function meshFor(sides) {
   return mesh;
 }
 
-function makeDie(sides, face, labels, kept) {
+function makeDie(sides, face, labels, kept, asset = 'd' + sides) {
   const key = sides + ':' + (face ?? 0);
   if (!alignedMeshes.has(key)) {
     const mesh = meshFor(sides);
@@ -89,8 +89,8 @@ function makeDie(sides, face, labels, kept) {
   }
   const mesh = alignedMeshes.get(key);
   return {
-    customD4: sides === 4,
-    d4: sides === 4 && face !== null ? face + 1 : null,
+    asset,
+    label: face === null ? null : labels[face],
     points: mesh.points,
     faces: mesh.faces.map((geometry, index) => ({ ...geometry, label: labels[index], result: index === face })),
     kept,
@@ -98,7 +98,7 @@ function makeDie(sides, face, labels, kept) {
   };
 }
 
-function visualDice(roll, limit, pending = false) {
+export function visualDice(roll, limit, pending = false) {
   const result = [];
   let omitted = Math.max(0, (roll.diceCount || 0) - (roll.dice?.length || 0));
   for (const die of roll.dice ?? []) {
@@ -107,18 +107,20 @@ function visualDice(roll, limit, pending = false) {
     if (pending) {
       const count = sides === 100 ? 2 : 1;
       if (result.length + count <= limit) {
-        const shape = sides === 100 ? 10 : supported.has(sides) ? sides : 6;
-        for (let i = 0; i < count; i++) result.push(makeDie(shape, null, []));
+        if (sides === 100) {
+          result.push(makeDie(10, null, [], undefined, 'd10-tens'), makeDie(10, null, [], undefined, 'd10-ones'));
+        } else if (supported.has(sides)) result.push(makeDie(sides, null, []));
+        else result.push(makeDie(6, null, [], undefined, null));
       } else omitted++;
       continue;
     }
     if (sides === 100 && result.length + 2 <= limit) {
       const percentile = value % 100;
-      result.push(makeDie(10, Math.floor(percentile / 10), ['00','10','20','30','40','50','60','70','80','90'], kept),
-        makeDie(10, percentile % 10, ['0','1','2','3','4','5','6','7','8','9'], kept));
+      result.push(makeDie(10, Math.floor(percentile / 10), ['00','10','20','30','40','50','60','70','80','90'], kept, 'd10-tens'),
+        makeDie(10, percentile % 10, ['0','1','2','3','4','5','6','7','8','9'], kept, 'd10-ones'));
     } else if (result.length < limit && sides !== 100) {
       if (supported.has(sides)) result.push(makeDie(sides, value - 1, Array.from({ length: sides }, (_, index) => String(index + 1)), kept));
-      else result.push(makeDie(6, 0, [String(value), 'd' + sides], kept));
+      else result.push(makeDie(6, 0, [String(value), 'd' + sides], kept, null));
     } else omitted += 1;
   }
   return { result, omitted };
@@ -142,9 +144,9 @@ function rotation(angles) {
 function drawDie(ctx, die, { x, y, radius, height, rotation, color, settled, model }) {
   const transform = rotation;
   ctx.globalAlpha = die.kept === false && settled ? 0.48 : 1;
-  if (die.customD4 && model && model(ctx, die.d4, transform, color, x, y, radius, height)) {
+  if (model?.(ctx, die.label, transform, color, x, y, radius, height)) {
     ctx.globalAlpha = 1;
-    return die.d4 !== null;
+    return die.asset === 'd4' && die.label !== null;
   }
   ctx.beginPath();
   ctx.ellipse(x + 4, y + radius * 0.72, radius * (0.86 - height / 450), radius * 0.3, 0, 0, Math.PI * 2);
@@ -240,7 +242,8 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
   const output = element.querySelector('output');
   const active = new Set();
   let context, width, height, ratio, request, cleanup, lastFrame;
-  let modelLoading, model;
+  const models = new Map();
+  const loading = new Map();
   let warmScheduled = false;
   let layoutDirty = true;
   let captionDirty = true;
@@ -287,17 +290,19 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     element.style.setProperty('--dice-caption-bottom', (visible ? height - bottom + (bottom - top) * .09 : height * .09) + 'px');
   }
 
-  function prepareModel() {
-    if (!modelLoading) {
-      modelLoading = loadD4().then(loaded => {
-        model = loaded;
+  function prepareModel(asset) {
+    if (!asset) return Promise.resolve();
+    if (!loading.has(asset)) {
+      loading.set(asset, loadDiceModel(asset).then(loaded => {
         if (!loaded) return;
+        models.set(asset, loaded);
         for (const animation of active) {
-          if (animation.hasD4) animation.sprite = null;
+          if (animation.assets.has(asset)) animation.sprite = null;
         }
         scheduleFrame();
-      });
+      }));
     }
+    return loading.get(asset);
   }
 
   function warm() {
@@ -306,7 +311,11 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     const prepare = () => {
       context ??= canvas.getContext('2d');
       for (const sides of supported) makeDie(sides, null, []);
-      prepareModel();
+      void (async () => {
+        await prepareModel('d4');
+        if (window.navigator?.connection?.saveData) return;
+        for (const asset of diceModelNames.slice(1)) await prepareModel(asset);
+      })();
     };
     if (window.requestIdleCallback) window.requestIdleCallback(prepare, { timeout: 1000 });
     else setTimeout(prepare, 0);
@@ -319,7 +328,7 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     animation.omitted = omitted;
     animation.total = roll.total;
     animation.color = /^#[\da-f]{6}$/i.test(roll.color) ? roll.color : defaultColor;
-    animation.hasD4 = result.some(die => die.customD4);
+    animation.assets = new Set(result.map(die => die.asset).filter(Boolean));
     animation.columns = Math.min(result.length, animation.compact ? 4 : 6);
     animation.rows = Math.ceil(result.length / animation.columns);
     animation.poses = result.map((die, i) => {
@@ -327,7 +336,7 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
       return animation.poses?.[i] ?? { offsetX: 0, offsetY: 0, kickX: 0, kickY: 0,
         tumbleX: 0, tumbleY: 0, rockX: 0, rockY: 0 };
     });
-    if (animation.hasD4) prepareModel();
+    for (const asset of animation.assets) prepareModel(asset);
     return result.length > 0;
   }
 
@@ -440,7 +449,8 @@ export function setupDiceTray(element, board = document.querySelector('.board-sh
     let tipVisible = false;
     result.forEach((die, index) => {
       const pose = poses[index];
-      const custom = die.customD4 && model;
+      const model = models.get(die.asset);
+      const custom = Boolean(model);
       const rest = custom ? [d4Rock, 0, 0] : [.19, -.24, (index % 3 - 1) * .12];
       const angles = rest.map((angle, axis) => angle + path.spin[axis] * die.spinSpeed * remaining);
       angles[0] += Math.max(-2, Math.min(2, pose.rockX)) * rockFade;

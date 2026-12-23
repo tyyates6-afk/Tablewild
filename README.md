@@ -99,7 +99,7 @@ To secure a player slot with a Tablewild account, open the named invite, sign in
 
 To invite an accepted friend directly, start a live room and open **Friends → Invite to room** next to their name. Choose the player slot that already owns their character sheet or create a new slot. They can open **Friends → Room invitations → Join room** on their account. Room invitations expire when the GM ends the room.
 
-The frontend can be served by GitHub Pages. When hosting the GM view on localhost, enter the published Tablewild URL in the invite dialog so the link opens from another device. The hosted room syncs the current scene, grid, token movement, and shared handouts. The Dice panel keeps a personal history in each view and shows recent public rolls from the live room under **Shared rolls**.
+The frontend can be served by GitHub Pages. When hosting the GM view on localhost, enter the published Tablewild URL in the invite dialog so the link opens from another device. The hosted room syncs the current scene, grid, token movement, and shared handouts. The Dice panel keeps a personal history in each view and shows recent public rolls from the live room under **Shared rolls**. The engraved dice assets and their editable Blender sources are described in [TableWild dice assets](tools/dice-assets.md).
 
 If the connection drops, the table shows its status and tries to reconnect. Select **Retry connection** to check sooner. GM edits made in the open table sync after the room connection returns. If a new invite could not connect, select **Retry joining room** from the campaign home page.
 

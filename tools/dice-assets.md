@@ -1,15 +1,22 @@
-# Tablewild dice assets
+# TableWild dice assets
 
-Run from the repository root with Blender 5.3. Pass the source file as an absolute path.
+The runtime loads the GLBs in `assets/dice/`. The editable Blender sources are in `assets/dice/blender/`. The source includes the body, bevel and engraving modifiers, the Boolean cutter mesh, and a hidden collection containing the editable text used to make those cutters. Edit a cutter directly or replace it with a mesh made from the edited text before exporting it.
 
-    blender -b --factory-startup --disable-autoexec "PATH/TO/Tablewild D4 - Tip Read.blend" --python-exit-code 1 -P tools/export-d4.py
-    node --test tests/dice-model.test.js
+## Build and export
 
-The exporter reads object D4, evaluates its bevel and Boolean modifiers, centers it on the four original corners and scales its outer radius to one. It exports only the evaluated die, leaving the cutter, lights and camera behind. The blend file is never saved.
+Run from the repository root with Blender 5.3. Rebuild all generated face-reading dice from the script, or export a single edited source without regenerating the Blender file.
 
-## Adding another die
+    blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tools/build-dice-set.py
+    blender -b --factory-startup --disable-autoexec --python-exit-code 1 -P tools/build-dice-set.py -- --export d20
+    node --test tests/dice-model.test.js tests/dice-set.test.js
 
-1. Adapt the object name, center calculation and output filename. Keep a single untransformed mesh in glTF Y-up coordinates. Keep the body first and the engraved material second. Use uncompressed, tightly packed float32 positions and normals and unsigned 16-bit triangle indices. The lightweight loader handles only this profile.
-2. Register the GLB in server.js. Use a relative module URL so static hosting works under a subdirectory. Keep the procedural die for missing assets and unavailable WebGL.
-3. The D4 object property `Corner values` maps vertex indices 0 through 3 to results 3, 1, 4, 2. The exporter stores four column-major rotation matrices in the GLB node extras (tip1 through tip4). Each puts the matching tip at the top and shows two of its three matching engravings. Recheck the property if the vertex order changes. For other dice, align the winning face and its upright direction instead.
-4. Drive orientation only from the individual die value. Keep modifiers, dropped dice, colors and visibility in the existing roll pipeline. Check all faces in Chrome at rest, then update the geometry regression measurements only after verifying the actual glyphs. Test mixed rolls and WebGL-disabled fallback.
+The d4 uses the original tip-reading geometry and an independent exporter.
+
+    blender -b --factory-startup --disable-autoexec assets/dice/blender/d4.blend --python-exit-code 1 -P tools/export-d4.py
+
+## Asset format
+
+- Each GLB contains a single untransformed mesh with separate plum body and lilac engraving materials. The renderer recolors the body for player colors. Keep positions and normals as packed float32 and triangle indices as unsigned 16-bit. No textures or animation tracks are needed.
+- The face-reading dice have a `face_<label>` property for each engraved result. Each is a column-major rotation from model space to world space, with the selected face outward along world up and its glyph upright in the overhead view. The d4 uses the original `tip1` through `tip4` metadata. Keep the keys aligned with the actual engravings when editing the mesh.
+- Standalone d10 faces are 1–10. A percentile roll uses `d10-tens` for 00–90 and `d10-ones` for 0–9, with 00 and 0 representing 100. Both render from the same authoritative percentile value.
+- Register new GLBs in `server.js`. When the model is unavailable, confirm the procedural version still displays the same result. Check each exported pose overhead and test mixed, percentile, and large pools.

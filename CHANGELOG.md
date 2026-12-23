@@ -1,8 +1,12 @@
 # TableWild changelog
 
-The early releases below are reconstructed from Git history. The versioning baseline was **v1.1.11 Beta** at `3f9fd70`. Published test and fix checkpoints count as patch releases. Substantial feature milestones advance the minor version and reset the patch to zero. For example, the completed custom dice set is planned for v1.2.0. The current version lives in `package.json`.
+The early releases below are reconstructed from Git history. The versioning baseline was **v1.1.11 Beta** at `3f9fd70`. Published test and fix checkpoints count as patch releases. Substantial feature milestones advance the minor version and reset the patch to zero, as with the completed dice set in v1.2.0. The current version lives in `package.json`.
 
-## v1.1.14 Beta — next release
+## v1.2.0 Beta — next release
+
+- Completed the engraved 3D dice set with d6, d8, d10, d12, d20, and matching tens and ones dice for percentile rolls. Each die lands in its authoritative result pose under the overhead camera and supports player colors and procedural fallback.
+
+## v1.1.14 Beta
 
 - Launch dice on the next animation frame while the authoritative result is pending. Warm the custom d4 renderer and reuse geometry, materials, and the existing flight when the result arrives.
 
