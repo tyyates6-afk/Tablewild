@@ -44,10 +44,10 @@ const tableCall = setupTableCall($('call-panel'), {
   async saveDiscordVoice(url) {
     const code = room?.code;
     if (!code) throw new Error('Join the table to edit its Discord link.');
-    await send({ type: 'discord-voice', code, url });
-    if (room?.code === code) {
-      tableCall.setDiscordVoice(url, room.me === room.host);
-      sync();
+    try {
+      await send({ type: 'discord-voice', code, url });
+    } finally {
+      if (room?.code === code) sync();
     }
   },
 });
@@ -83,7 +83,7 @@ for (const [emote, label] of Object.entries(emotes)) {
   $('emote-buttons').append(button);
 }
 
-function gameplayView({ players, gestures, chat, discordVoiceUrl, ...data }) {
+function gameplayView({ players, gestures, chat, discordVoiceUrl, discordVoiceEditor, ...data }) {
   return { ...data, players: players.map(({ appearance, ...seat }) =>
     data.game === 'carpetball' ? { ...seat, color: wildlingColor({ ...seat, appearance }) } : seat) };
 }
@@ -232,7 +232,7 @@ async function request(action, poll = false) {
     const lastRoll = !room ? Infinity : fresh ? 0 : room.match?.rolls?.at(-1)?.id ?? 0;
     room = data;
     tableCall.setRoom(room.code, true);
-    tableCall.setDiscordVoice(room.discordVoiceUrl ?? null, room.me === room.host);
+    tableCall.setDiscordVoice(room.discordVoiceUrl ?? null, room.me === room.host || room.me === room.discordVoiceEditor);
     drawChat(room.chat);
     if (action.type === 'table-chat' && $('table-message').value.trim() === action.text) $('table-message').value = '';
     seating.draw(room);
@@ -461,6 +461,10 @@ $('manage').onclick = () => {
   $('change-power').checked = room.powerups;
   $('change-conquest-format').value = room.conquestMode ?? 'classic';
   $('change').onchange();
+  const discordEditor = $('discord-voice-editor');
+  discordEditor.replaceChildren(new Option('Host only', ''), ...room.players
+    .filter(p => p.id !== room.me).map(p => new Option(p.name, p.id)));
+  discordEditor.value = room.discordVoiceEditor ?? '';
   $('seats').replaceChildren(...room.players.filter(p => p.id !== room.me).map(p => {
     const row = node('div', p.name);
     const remove = node('button', 'Remove');
@@ -474,6 +478,10 @@ $('manage').onclick = () => {
     return row;
   }));
   $('settings').showModal();
+};
+$('discord-voice-editor').onchange = ({ target }) => {
+  $('settings').close();
+  request({ type: 'discord-voice-editor', playerId: target.value || null });
 };
 $('close').onclick = () => $('settings').close();
 $('change').onchange = () => {

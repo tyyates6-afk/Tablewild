@@ -162,6 +162,39 @@ try {
     await until(guest, "document.querySelector('#friends-dialog').open && !!document.querySelector('.friends-auth-tabs')");
     await guest.run("document.querySelector('#friends-dialog').close()");
     assert.equal(await guest.run("document.querySelector('#call-discord-settings').hidden"), true);
+    const guestWrite = (type, data) => guest.run(`fetch('/local-tabletop', {
+      method: 'POST',
+      headers: { 'X-Tablewild-Key': sessionStorage.getItem('tablewild-tabletop-seat') },
+      body: JSON.stringify({ type: ${JSON.stringify(type)}, code: location.hash.slice(7), ...${JSON.stringify(data)} }),
+    }).then(response => response.status)`);
+    const changeEditor = async (index) => {
+      await click(host, 'manage');
+      await host.run(`(() => {
+        const select = document.querySelector('#discord-voice-editor');
+        select.selectedIndex = ${index};
+        select.dispatchEvent(new Event('change'));
+      })()`);
+      await until(host, "!document.querySelector('#manage').disabled");
+    };
+    const submitLink = (client, value) => client.run(`
+      document.querySelector('#call-panel').open = true;
+      document.querySelector('#call-discord-url').value = ${JSON.stringify(value)};
+      document.querySelector('#call-discord-save').click();
+    `);
+    const delegatedLink = 'https://discord.gg/PlayerVoice';
+    assert.equal(await guestWrite('discord-voice', { url: delegatedLink }), 403);
+    await changeEditor(1);
+    await until(guest, "!document.querySelector('#call-discord-settings').hidden");
+    assert.equal(await guest.run("document.querySelector('#manage').hidden"), true);
+    assert.equal(await guestWrite('discord-voice-editor', { playerId: null }), 403);
+    await submitLink(guest, delegatedLink);
+    await until(host, `document.querySelector('#call-discord-join').href === ${JSON.stringify(delegatedLink)}`);
+    await submitLink(host, '');
+    await until(guest, "document.querySelector('#call-discord-join').hidden");
+    await changeEditor(0);
+    assert.equal(await guestWrite('discord-voice', { url: delegatedLink }), 403);
+    await until(guest, "document.querySelector('#call-discord-settings').hidden");
+    console.log('Discord delegation passed grant, player update, host removal, and server rejection before grant and after revoke.');
     await host.run(`
       document.querySelector('#call-panel').open = true;
       document.querySelector('#call-discord-url').value = 'https://discord.gg/Tablewild';

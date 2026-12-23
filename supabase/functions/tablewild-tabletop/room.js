@@ -42,6 +42,7 @@ function removePlayer(room, id, now) {
   const index = room.players.findIndex(p => p.id === id);
   requireMove(index >= 0, 'That player has left.');
   room.players.splice(index, 1);
+  if (!index || room.discordVoiceEditor === id) room.discordVoiceEditor = null;
   if (room.tableCall) room.tableCall = removeCallParticipant(room.tableCall, id, now);
   if (!index) room.hostSeen = now;
   const match = room.match;
@@ -85,8 +86,17 @@ export function updateRoom(room, identity, action, now) {
     case 'join':
     case 'sync':
     case 'appearance': return changed;
+    case 'discord-voice-editor': {
+      if (!host) throw Object.assign(new Error('Only the host can assign a Discord link editor.'), { status: 403 });
+      const { playerId } = action;
+      requireMove(playerId === null || room.players.some(p => p !== me && p.id === playerId), 'Choose a seated player.');
+      room.discordVoiceEditor = playerId;
+      break;
+    }
     case 'discord-voice': {
-      if (!host) throw Object.assign(new Error('Only the host can change the Discord link.'), { status: 403 });
+      if (!host && room.discordVoiceEditor !== me.id) {
+        throw Object.assign(new Error('You do not have permission to change the Discord link.'), { status: 403 });
+      }
       const url = parseDiscordVoiceUrl(action.url);
       requireMove(action.url === null || url, 'Enter a Discord voice channel or invite link.');
       room.discordVoiceUrl = url;
@@ -114,6 +124,7 @@ export function updateRoom(room, identity, action, now) {
       requireMove(!host && now - room.hostSeen > 120000, 'The host is still active.');
       room.players = [me, ...room.players.filter(p => p !== me)];
       room.hostSeen = now;
+      room.discordVoiceEditor = null;
       break;
     case 'remove':
     case 'switch':
@@ -154,6 +165,7 @@ export function viewRoom(room, identity, now) {
     canClaim: now - room.hostSeen > 120000, powerups: !!room.powerups,
     conquestMode: room.conquestMode ?? 'classic',
     discordVoiceUrl: room.discordVoiceUrl ?? null,
+    discordVoiceEditor: room.discordVoiceEditor ?? null,
     chat: room.chat ?? [],
     gestures: (room.gestures ?? []).filter(event => now - event.at < 8000),
     players: room.players.map(({ id, name, appearance }) => ({
