@@ -1,4 +1,5 @@
 export const goal = 5;
+export const handAndFootCapacity = 10;
 export const colorRules = 'Match the color, number or symbol. If stuck, draw one card. Wilds set the next color. Wild Draw Four requires no card of the current color. First empty hand wins.';
 export const games = [
   { id: 'blanks', title: 'Cards Against People', min: 3, hand: 10, format: 'First to ' + goal + ' points',
@@ -41,5 +42,8 @@ export const games = [
     rules: 'Move your mallet in your own half and strike the puck into the opposite goal. Both players move at once. First to seven wins.' },
   { id: 'hex-settlement', title: 'Hex Settlement', min: 3, max: 4, format: 'Build and trade', fixed: true,
     rules: 'Build camps around a changing island. Roll for supplies, trade, expand your routes, and upgrade your buildings. Reach eight renown to win.' },
+  { id: 'hand-and-foot', title: 'Hand and Foot', min: 2, max: handAndFootCapacity, roomCapacity: handAndFootCapacity, evenSeats: true, fixed: true,
+    format: 'Team rummy · 10,000 points',
+    rules: 'Use at least seven decks. Meld with your team, finish your hand and foot, and collect two clean and two dirty books before going out.' },
 ];
 export const capacity = 8;

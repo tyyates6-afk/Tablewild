@@ -93,9 +93,10 @@ function warning(id, spec) {
 
 const rulesFor = (spec, colorMode) => spec.id === 'eights' && colorMode ? colorRules : spec.rules;
 const playerLimit = spec => {
-  const max = spec.max ?? (spec.id === 'chess' ? 2 : capacity);
+  const roomCapacity = spec.roomCapacity ?? capacity;
+  const max = spec.max ?? (spec.id === 'chess' ? 2 : roomCapacity);
   const players = (spec.min === max ? max : spec.min + '–' + max) + ' players';
-  return max === capacity ? players : players + ' · Up to ' + (capacity - spec.min) + ' spectators';
+  return max === roomCapacity ? players : players + ' · Up to ' + (roomCapacity - spec.min) + ' spectators';
 };
 function describe() {
   const spec = game($('game').value);
@@ -279,6 +280,8 @@ function render() {
   const spec = game(room.game);
   const waiting = !match || match.phase === 'finished';
   const missing = spec.min - players.length;
+  const uneven = spec.evenSeats && players.length % 2 !== 0;
+  const handFoot = room.game === 'hand-and-foot';
   $('manage').hidden = me !== host;
   if (me !== host) $('settings').close();
   $('claim').hidden = !room.canClaim || me === host;
@@ -292,8 +295,9 @@ function render() {
   $('round').textContent = (match ? unit + match.round : 'Room lobby') + ' · ' + format;
   $('room-code').textContent = room.code;
   $('start').hidden = !waiting || me !== host || (Boolean(match) && Boolean(spec.rematchInGame));
-  $('start').disabled = missing > 0;
+  $('start').disabled = missing > 0 || uneven;
   $('start').textContent = match ? 'Play again' : 'Start game';
+  $('hand-foot-settings').hidden = !handFoot || !waiting || me !== host;
   $('hand').hidden = true;
   $('hand').querySelector('.claim-submit')?.remove();
   $('submit').hidden = true;
@@ -309,7 +313,8 @@ function render() {
   if (!match) {
     $('center').replaceChildren(node('div', '✦', 'stack'), node('h2', 'Invite your friends'), node('p', rulesFor(spec, room.powerups)));
     $('status').textContent = missing > 0 ? 'Waiting for ' + missing + ' more ' + (missing === 1 ? 'player' : 'players')
-      : me === host ? 'Ready to deal' : 'Waiting for the host to start';
+      : uneven ? 'Hand and Foot needs an even number of players.'
+        : me === host ? 'Ready to deal' : 'Waiting for the host to start';
     return;
   }
 
@@ -384,7 +389,17 @@ $('table-chat-form').onsubmit = event => {
   const text = $('table-message').value.trim();
   if (text) request({ type: 'table-chat', text });
 };
-$('start').onclick = () => request({ type: 'start' });
+$('hand-foot-settings').onsubmit = event => {
+  event.preventDefault();
+  $('start').click();
+};
+$('start').onclick = () => {
+  if (room.game !== 'hand-and-foot') return request({ type: 'start' });
+  request({ type: 'start', settings: {
+    estimate: $('hand-foot-estimate').checked,
+    negativeScores: $('hand-foot-negative').checked,
+  } });
+};
 $('claim').onclick = () => request({ type: 'claim' });
 $('leave').onclick = () => {
   if (confirm('Leave this table? An active round may be redealt.')) request({ type: 'leave' });

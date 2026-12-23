@@ -4,7 +4,9 @@ import { requireMove } from './validation.js';
 import { emotes, normalizeWildling, publicGesture, seatWildling } from './wildling-data.js';
 
 function selectGame(room, game, powerups = room.powerups, conquestMode = room.conquestMode) {
-  requireMove(games.some(g => g.id === game), 'Select a game.');
+  const spec = games.find(g => g.id === game);
+  requireMove(spec, 'Select a game.');
+  requireMove(room.players.length <= (spec.roomCapacity ?? capacity), 'Remove extra seats before switching to this game.');
   room.game = game;
   room.powerups = game === 'eights' && powerups === true;
   room.conquestMode = game === 'conquest' && conquestMode === 'quick' ? 'quick' : 'classic';
@@ -16,7 +18,8 @@ function join(room, identity, name, appearance) {
   name = typeof name === 'string' ? name.trim().replace(/\s+/g, ' ') : '';
   requireMove(name && name.length <= 24, 'Enter a name up to 24 characters.');
   requireMove(!room.players.some(p => p.name.toLowerCase() === name.toLowerCase()), 'That name is taken.');
-  requireMove(room.players.length < capacity, 'This table is full.');
+  const spec = games.find(g => g.id === room.game);
+  requireMove(room.players.length < (spec.roomCapacity ?? capacity), 'This table is full.');
   room.players.push({ id: crypto.randomUUID(), identity, name,
     ...(appearance && { appearance: normalizeWildling(appearance) }) });
 }
@@ -38,7 +41,7 @@ function removePlayer(room, id, now) {
   const { min } = games.find(g => g.id === room.game);
   if (room.players.length >= min && handleRoomDeparture(room, id, now)) return;
   if (!match.hands[id]) return;
-  if (room.players.length < min || match.phase === 'finished'
+  if (room.players.length < min || room.game === 'hand-and-foot' || match.phase === 'finished'
     || (room.game === 'market' && match.order.length <= min)) {
     selectGame(room, room.game);
     return;
@@ -110,7 +113,7 @@ export function updateRoom(room, identity, action, now) {
         requireMove(!room.match || room.match.phase === 'finished', 'A game is already running.');
         requireMove(!room.match || !games.find(game => game.id === room.game).rematchInGame,
           'Use the next match control at the table.');
-        start(room, 1, null, now);
+        start(room, 1, null, now, action.settings);
         room.selection = crypto.randomUUID();
       }
       break;

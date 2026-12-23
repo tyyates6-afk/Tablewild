@@ -6,6 +6,7 @@ import { blackjack, lier, market } from './tabletop-more.js';
 import { war } from './tabletop-war.js';
 import { chickenFoot } from './tabletop-chicken-foot.js';
 import { purrgatory } from './tabletop-purrgatory.js';
+import { handAndFoot } from './tabletop-hand-and-foot.js';
 import { carpetball } from './tabletop-carpetball.js';
 import { hexSettlement } from './tabletop-hex-settlement.js';
 import { pool } from './tabletop-pool.js';
@@ -22,6 +23,10 @@ export function seatDetails({ match: m, game }, p, item, node) {
   if (game === 'chicken-foot') return item.append(node('b', m.counts[p.id] + ' tiles'), node('small', p.score + ' pips'));
   if (game === 'purrgatory') return item.append(node('b', m.ghosts.includes(p.id) ? 'Ghost' : 'Alive'),
     node('small', m.counts[p.id] + ' cards'));
+  if (game === 'hand-and-foot') {
+    const { hand, foot } = m.counts[p.id];
+    return item.append(node('b', m.phase === 'setup' ? hand ? 'Dealt' : 'Estimating' : hand + foot + ' cards'));
+  }
   if (game === 'carpetball') return item.append(node('b', m.counts[p.id] + ' balls'));
   if (game === 'hex-settlement') return item.append(node('b', p.score + ' renown'));
   if (game === 'air-hockey') return item.append(node('b', p.score + ' goals'));
@@ -142,7 +147,8 @@ function holdem({ match: m, me }, { $, node, request, player }) {
 }
 
 const renderers = { chess, fleet, conquest, mafia, spoons, eights, sketch, holdem, blackjack, lier, market,
-  war, 'chicken-foot': chickenFoot, purrgatory, carpetball, pool, 'air-hockey': airHockey, 'hex-settlement': hexSettlement };
+  war, 'chicken-foot': chickenFoot, purrgatory, carpetball, pool, 'air-hockey': airHockey, 'hex-settlement': hexSettlement,
+  'hand-and-foot': handAndFoot };
 export function renderGame(room, ui) {
   const { $, node, player } = ui;
   const { last } = room.match;

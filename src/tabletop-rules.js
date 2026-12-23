@@ -1,6 +1,7 @@
 import { warBook } from './tabletop-war.js';
 import { chickenFootBook } from './tabletop-chicken-foot.js';
 import { purrgatoryBook } from './tabletop-purrgatory.js';
+import { handAndFootBook } from './tabletop-hand-and-foot.js';
 import { carpetballBook } from './tabletop-carpetball.js';
 import { hexSettlementBook } from './tabletop-hex-settlement.js';
 import { poolBook } from './tabletop-pool.js';
@@ -10,6 +11,7 @@ export const books = {
   war: warBook,
   'chicken-foot': chickenFootBook,
   purrgatory: purrgatoryBook,
+  'hand-and-foot': handAndFootBook,
   carpetball: carpetballBook,
   pool: poolBook,
   'air-hockey': airHockeyBook,
@@ -231,7 +233,7 @@ export function mountRulebook({ gameId, powerups, anchor }) {
   dialog.append(head);
   for (const [key,title] of Object.entries({ setup:'Setup', turn:book.attack ? 'Reinforcement' : 'On your turn',
     attack:'Attack and defense', capture:'Occupation', fortify:'Fortification', controls:'Controls',
-    example:'Example', win:'How to win' })) {
+    example:'Example', scoring:'Scoring', win:'How to win' })) {
     if (!book[key]) continue;
     if (key === 'example') dialog.append(illustrate(book.diagram));
     const p = document.createElement('p');

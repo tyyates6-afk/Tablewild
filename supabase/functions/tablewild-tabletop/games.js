@@ -17,11 +17,21 @@ import { carpetball } from './carpetball.js';
 import { hexSettlement } from './hex-settlement.js';
 import { pool } from './pool.js';
 import { airHockey } from './air-hockey.js';
+import { handAndFoot } from './hand-and-foot.js';
 import { requireMove } from './validation.js';
 import { wildlingColor } from './wildling-data.js';
 
 const engines = { blanks, holdem, blackjack, lier, market, mafia, fleet, spoons, eights, sketch, conquest, chess,
-  war, 'chicken-foot': chickenFoot, purrgatory, carpetball, pool, 'air-hockey': airHockey, 'hex-settlement': hexSettlement };
+  war, 'chicken-foot': chickenFoot, purrgatory, carpetball, pool, 'air-hockey': airHockey, 'hex-settlement': hexSettlement,
+  'hand-and-foot': {
+    ...handAndFoot,
+    start(room, _round, _interrupted, _now, settings) {
+      const teams = [[], []];
+      room.players.forEach(({ id }, index) => teams[index % 2].push(id));
+      handAndFoot.start(room, teams, settings);
+    },
+  },
+};
 
 function roomContext(players) {
   return { host: players[0]?.id, players: players.map(player => player.id) };
@@ -40,10 +50,10 @@ export function handleDeparture(room, id, now) {
   else start(room, room.match.round + 1, room.match, now);
 }
 
-export function start(room, round = 1, interrupted = null, now = Date.now()) {
+export function start(room, round = 1, interrupted = null, now = Date.now(), settings) {
   const spec = games.find(g => g.id === room.game);
   requireMove(room.players.length >= spec.min, 'Invite more players before starting.');
-  engines[room.game].start(room, round, interrupted, now);
+  engines[room.game].start(room, round, interrupted, now, settings);
 }
 
 export function nextRound({ match, players, game }, now) {

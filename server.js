@@ -75,6 +75,7 @@ const files = {
   '/src/tabletop-chicken-foot.js': ['src/tabletop-chicken-foot.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop-chicken-foot.css': ['src/tabletop-chicken-foot.css', 'text/css; charset=utf-8'],
   '/src/tabletop-purrgatory.js': ['src/tabletop-purrgatory.js', 'text/javascript; charset=utf-8'],
+  '/src/tabletop-hand-and-foot.js': ['src/tabletop-hand-and-foot.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop-purrgatory.css': ['src/tabletop-purrgatory.css', 'text/css; charset=utf-8'],
   '/src/tabletop-carpetball.js': ['src/tabletop-carpetball.js', 'text/javascript; charset=utf-8'],
   '/src/tabletop-carpetball.css': ['src/tabletop-carpetball.css', 'text/css; charset=utf-8'],
